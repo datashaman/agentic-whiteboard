@@ -76,6 +76,10 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 		mux.HandleFunc("GET /{$}", index)
 		mux.HandleFunc("GET /boards/{slug}", index)
 		mux.HandleFunc("GET /boards/{slug}/{$}", index)
+		for _, view := range []string{"tasks", "entries", "activity", "files"} {
+			mux.HandleFunc("GET /boards/{slug}/"+view, index)
+			mux.HandleFunc("GET /boards/{slug}/"+view+"/{$}", index)
+		}
 		mux.HandleFunc("GET /assets/app.js", serveFile("assets/app.js"))
 		mux.HandleFunc("GET /assets/styles.css", serveFile("assets/styles.css"))
 	}

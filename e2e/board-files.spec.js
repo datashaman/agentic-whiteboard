@@ -18,6 +18,20 @@ test("board files can be uploaded, listed and downloaded using board access", as
   await connect(process.env.WHITEBOARD_E2E_BROWSER_TOKEN);
   const files = page.getByRole("region", { name: "Files", exact: true });
   await expect(files.getByText("No files uploaded yet.")).toBeVisible();
+  await page.goto(path + "?view=files");
+  await expect(files).toBeVisible();
+  await expect(page).toHaveURL(path + "/files");
+  await page.reload();
+  await expect(files).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).not.toBeFocused();
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  await expect(page).toHaveURL(path + "/activity");
+  await page.goBack();
+  await expect(files).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("region", { name: "Activity", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Files", exact: true }).click();
+
   const choose = files.getByLabel("Choose a file");
   await choose.setInputFiles({ name, mimeType: "text/plain", buffer: bytes });
   await files.getByRole("button", { name: "Upload", exact: true }).click();
