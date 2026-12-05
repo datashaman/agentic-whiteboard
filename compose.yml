@@ -57,10 +57,18 @@ services:
     command:
       - |
         umask 077
-        if [ ! -e /keys/filestore.key ] && [ ! -e /certs/filestore.pem ]; then
-          openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+        if ! openssl pkey -in /keys/filestore.key -check -noout >/dev/null 2>&1; then
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /keys/filestore.key.new
+          mv /keys/filestore.key.new /keys/filestore.key
+        fi
+        openssl pkey -in /keys/filestore.key -pubout -out /run/key.pub
+        if ! openssl x509 -in /certs/filestore.pem -checkend 0 -noout >/dev/null 2>&1 ||
+           ! openssl x509 -in /certs/filestore.pem -pubkey -noout > /run/cert.pub ||
+           ! cmp -s /run/key.pub /run/cert.pub; then
+          openssl req -x509 -key /keys/filestore.key -days 365 \
             -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' \
-            -keyout /keys/filestore.key -out /certs/filestore.pem
+            -out /certs/filestore.pem.new
+          mv /certs/filestore.pem.new /certs/filestore.pem
         fi
         chmod 644 /certs/filestore.pem
         printf '%s\n' "$$FILE_STORE_REVIEWER_PASSWORD" | htpasswd -iBc /run/filestore-users reviewer

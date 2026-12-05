@@ -81,3 +81,5 @@ curl --silent --output /dev/null --write-out '%{http_code}\n' \
 ```
 
 Keep passwords in the client runtime. Put stable file references in the board payload, and retain each referenced version for the time you expect to recover work from Activity. If a worker stops mid-job, check Activity for a result before reposting the original work.
+
+If the Compose filestore certificate expires, run `docker compose restart files`, wait for `docker compose up -d --wait files` to succeed, then run `docker compose restart files-write`. The first listener renews the certificate and the second reloads it. Copy the new certificate and trust it in each reviewer client. The files volume keeps the transcript and reports.

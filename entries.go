@@ -480,14 +480,7 @@ func waitForEntry(ctx context.Context, wait time.Duration, attempt func(context.
 		if !errors.Is(err, pgx.ErrNoRows) && !shortTimeout {
 			return result, err
 		}
-		deadline, _ := waitCtx.Deadline()
-		remaining := time.Until(deadline)
-		if remaining <= 25*time.Millisecond {
-			<-waitCtx.Done()
-			break
-		}
-		// Leave time for one last check before the wait budget expires.
-		timer := time.NewTimer(min(delay, remaining-25*time.Millisecond))
+		timer := time.NewTimer(delay)
 		select {
 		case <-waitCtx.Done():
 			timer.Stop()
@@ -498,5 +491,12 @@ func waitForEntry(ctx context.Context, wait time.Duration, attempt func(context.
 	if err := ctx.Err(); err != nil {
 		return entry{}, err
 	}
-	return entry{}, pgx.ErrNoRows
+	// Check once at the deadline, including Posts committed during the last sleep.
+	finalCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer cancel()
+	result, err := attempt(finalCtx)
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return entry{}, pgx.ErrNoRows
+	}
+	return result, err
 }

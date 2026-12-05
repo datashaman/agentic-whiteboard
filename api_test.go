@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -830,4 +831,19 @@ func TestServeOptionalBuiltUIAlongsideHeadlessAPI(t *testing.T) {
 	request("/boards/demo", 200, assets["/"])
 	request("/assets/does-not-exist", 404, "")
 	f.call(t, "GET", "demo/", token, "", "", 200, nil)
+}
+
+func TestWaitChecksAtDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready := time.Now().Add(12 * time.Millisecond)
+		_, err := waitForEntry(context.Background(), 20*time.Millisecond, func(context.Context) (entry, error) {
+			if time.Now().Before(ready) {
+				return entry{}, pgx.ErrNoRows
+			}
+			return entry{ID: "1"}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
 }

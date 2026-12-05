@@ -78,3 +78,23 @@ test('rejects unsafe board URLs', () => {
   assert.equal(new Whiteboard('http://127.0.0.1:8080/api/boards/demo/', 't').url, 'http://127.0.0.1:8080/api/boards/demo');
   assert.equal(new Whiteboard('/api/boards/demo', 't').url, '/api/boards/demo');
 });
+
+test('identical concurrent Takes require independent operation identities', async () => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const keys = [];
+  const board = new Whiteboard(url, 'token', { fetch: async (_, init) => {
+    keys.push(init.headers.get('Idempotency-Key'));
+    started.resolve();
+    await finish.promise;
+    return new Response(null, { status: 204 });
+  } });
+  const target = { pattern: {} };
+  const first = board.take(target);
+  await started.promise;
+  await assert.rejects(board.take(target), /identical request/);
+  const second = board.take(target, { key: 'second' });
+  finish.resolve();
+  await Promise.all([first, second]);
+  assert.equal(new Set(keys).size, 2);
+});
