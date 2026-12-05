@@ -82,6 +82,9 @@ func TestLocalFiles(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	if call("GET", "", reader, 200) != "[]\n" {
+		t.Fatal("new board must have an empty file list")
+	}
 	call(http.MethodPut, "draft", token, 201)
 	call("PUT", "draft", token, 409)
 	if call("GET", "draft", reader, 200) != "bytes" {
@@ -99,4 +102,8 @@ func TestLocalFiles(t *testing.T) {
 	}
 	call("GET", "escape", token, 404)
 	call("PUT", "escape", token, 409)
+	if call("GET", "", reader, 200) != "[\"draft\"]\n" {
+		t.Fatal("list must contain regular files only")
+	}
+	call("GET", "", "wrong", 401)
 }

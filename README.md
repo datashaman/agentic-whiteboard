@@ -25,7 +25,7 @@ directory = "./artifacts"
 
 Use `whiteboard serve --config /path/to/whiteboard.toml` to select another config. Use the same config for board and token commands. Relative directories resolve beside the config, including the default database directory. Startup rejects overlapping database and artifact directories, including symlink aliases.
 
-Each board has a private subdirectory under the artifact root. Upload a new named file with `PUT /files/{board}/{filename}` and a board token with Post permission. Read it with GET and Read permission. For example:
+Each board has a private subdirectory under the artifact root. Open **Files** on the board to browse and download files with Read access, or upload with Post access. Use **Copy link** to reference a file in an entry. From the command line, upload a new named file with `PUT /files/{board}/{filename}` and a board token with Post permission. Read it with GET and Read permission. For example:
 
 ```sh
 curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" \

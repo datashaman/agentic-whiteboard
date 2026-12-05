@@ -242,3 +242,16 @@ dialog .hint { margin-top: 4px; }
   summary { grid-template-columns: 8px minmax(0, 1fr); gap: 4px 12px; }
   .summary-meta { grid-column: 2; justify-content: flex-start; }
 }
+
+.file-list { list-style: none; padding: 0; }
+.file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+}
+.file-row + .file-row { border-top: 1px solid var(--edge); }
+.file-row > span { overflow-wrap: anywhere; min-width: 0; }
+#artifact { min-width: 0; max-width: 100%; }

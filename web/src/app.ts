@@ -7,6 +7,8 @@ import { issueLabel, issueOf } from './tasks';
 
 interface Session {
   api: Whiteboard;
+  token: string;
+  fileLoad?: AbortController;
   view: BoardView;
   disclosure?: AbortController;
   activityCheck?: AbortController;
@@ -64,6 +66,11 @@ const taskFilters = Array.from(tasks.querySelectorAll<HTMLButtonElement>('[data-
 const lanes = Array.from(document.querySelectorAll<HTMLElement>('[data-lane]'));
 const entryList = element('entry-list');
 const eventList = element('event-list');
+const fileList = element('file-list');
+const fileStatus = element('file-status');
+const fileForm = element<HTMLFormElement>('file-upload');
+const artifact = element<HTMLInputElement>('artifact');
+const uploadButton = element<HTMLButtonElement>('upload-artifact');
 const createBoardDialog = element<HTMLDialogElement>('create-board');
 const createBoardForm = element<HTMLFormElement>('create-board-form');
 const createBoardFields = element<HTMLFieldSetElement>('create-board-fields');
@@ -156,6 +163,7 @@ function disconnect(reason = '') {
   active?.view.cancel();
   active?.disclosure?.abort();
   active?.activityCheck?.abort();
+  active?.fileLoad?.abort();
   saveConnection();
   active = undefined;
   workspace.hidden = true;
@@ -165,6 +173,9 @@ function disconnect(reason = '') {
   takenEntry.close();
   entryList.replaceChildren();
   eventList.replaceChildren();
+  fileList.replaceChildren();
+  fileForm.reset();
+  message(fileStatus);
   renderActivityNotice(false);
   for (const lane of lanes) lane.querySelector('.cards')!.replaceChildren();
   payloadEditor.value = '{}';
@@ -404,7 +415,7 @@ function renderRecords(session: Session) {
   session.disclosure?.abort();
   entryList.replaceChildren();
   eventList.replaceChildren();
-  if (current.view === 'tasks' || !has(session, 'read')) return;
+  if ((current.view !== 'entries' && current.view !== 'activity') || !has(session, 'read')) return;
 
   if (!data) {
     list.append(node('p', 'empty', loading ? 'Loading entries…' : 'Entries unavailable'));
@@ -455,19 +466,24 @@ function renderActivityNotice(available: boolean) {
 function render(session: Session) {
   const { current, board, loading } = session.view;
   const read = has(session, 'read');
-  const view = read || has(session, 'take') ? current.view : undefined;
+  const files = board.localFiles && (read || has(session, 'post'));
+  const canView = current.view === 'files' ? files : read || has(session, 'take');
+  const view = canView ? current.view : undefined;
+  fileForm.hidden = !has(session, 'post');
+  uploadButton.disabled = session.mutating;
   archivedBanner.hidden = !board.archived;
   if (board.archived && composer.open) {
     composer.close();
     boardName.focus();
   }
-  element('view-bar').hidden = !view;
+  element('view-bar').hidden = !view && !files;
   for (const item of viewButtons) {
-    item.hidden = !read && item.dataset.view !== 'entries';
+    item.hidden = item.dataset.view === 'files' ? !files
+      : item.dataset.view === 'entries' ? !read && !has(session, 'take') : !read;
     item.setAttribute('aria-pressed', String(item.dataset.view === view));
     element(item.dataset.view!).hidden = item.dataset.view !== view;
   }
-  element('issue-filter').hidden = !read;
+  element('issue-filter').hidden = !read || view === 'files';
   element('post-access').hidden = Boolean(view) || board.archived;
   element('browse-form').hidden = !read;
   element('take-form').hidden = read || !has(session, 'take');
@@ -501,16 +517,103 @@ async function focusActivity(session: Session, focus: ActivityFocus) {
   }
 }
 
+function filePath(session: Session, name?: string) {
+  const path = '/files/' + encodeURIComponent(session.view.board.id);
+  return name === undefined ? path : path + '/' + encodeURIComponent(name);
+}
+
+async function fileRequest(session: Session, path: string, options: RequestInit = {}) {
+  const response = await fetch(path, {
+    ...options, headers: { Authorization: 'Bearer ' + session.token },
+    cache: 'no-store', redirect: 'error', credentials: 'omit',
+    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(45_000)]) : AbortSignal.timeout(45_000),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new APIError(response.status, error.code, error.message ?? 'The file request failed.');
+  }
+  return response;
+}
+
+async function downloadFile(session: Session, name: string, control: HTMLButtonElement) {
+  control.disabled = true;
+  try {
+    const response = await fileRequest(session, filePath(session, name));
+    const blob = await response.blob();
+    if (active !== session) return;
+    const url = URL.createObjectURL(blob);
+    const link = node('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    report(session, error);
+  } finally {
+    control.disabled = false;
+  }
+}
+
 async function refresh(session: Session) {
   session.activityCheck?.abort();
+  session.fileLoad?.abort();
+  const load = session.fileLoad = new AbortController();
+  const filesSelected = session.view.current.view === 'files';
   try {
+    if (filesSelected) message(fileStatus, has(session, 'read') ? 'Loading files…' : 'Read access is required to list files.');
     await session.view.refresh(() => {
       if (active === session) render(session);
     });
+    if (load.signal.aborted || !filesSelected || !has(session, 'read')) return;
+    const response = await fileRequest(session, filePath(session), { signal: load.signal });
+    const names: string[] = await response.json();
+    if (load.signal.aborted) return;
+    const fragment = document.createDocumentFragment();
+    for (const name of names) {
+      const row = node('li', 'file-row');
+      const controls = node('div', 'controls');
+      controls.append(
+        button('Download', control => void downloadFile(session, name, control)),
+        button('Copy link', async () => {
+          try {
+            await navigator.clipboard.writeText(new URL(filePath(session, name), location.origin).href);
+            if (active === session) announce('Copied link for ' + name + '.');
+          } catch (error) {
+            report(session, error);
+          }
+        }),
+      );
+      controls.firstElementChild?.setAttribute('aria-label', 'Download ' + name);
+      controls.lastElementChild?.setAttribute('aria-label', 'Copy link for ' + name);
+      row.append(node('span', '', name), controls);
+      fragment.append(row);
+    }
+    fileList.replaceChildren(fragment);
+    message(fileStatus, names.length ? '' : 'No files uploaded yet.');
   } catch (error) {
+    if (load.signal.aborted) return;
+    if (filesSelected) message(fileStatus);
     report(session, error);
   }
 }
+
+fileForm.onsubmit = async event => {
+  event.preventDefault();
+  const session = active;
+  const file = artifact.files?.[0];
+  if (!session || !file || !has(session, 'post')) return;
+  await mutate(session, uploadButton, async () => {
+    try {
+      await fileRequest(session, filePath(session, file.name), { method: 'PUT', body: file });
+      if (active !== session) return;
+      fileForm.reset();
+      announce('Uploaded ' + file.name + '.');
+      await refresh(session);
+    } catch (error) {
+      report(session, error);
+    }
+  });
+};
 
 async function checkActivity(session: Session) {
   const { view } = session;
@@ -601,7 +704,7 @@ async function connect({ slug, token }: BoardConnection) {
   try {
     const api = new Whiteboard('/api/boards/' + encodeURIComponent(slug), token, { keys: sessionKeys });
     const board = await api.details();
-    const session: Session = { api, view: new BoardView(api, board), mutating: false };
+    const session: Session = { api, token: token.trim(), view: new BoardView(api, board), mutating: false };
     const query = new URLSearchParams(urlBoardSlug === board.id ? location.search : '');
     let focus: ActivityFocus | undefined;
     let linkError = '';

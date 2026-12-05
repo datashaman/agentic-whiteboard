@@ -22,14 +22,16 @@ type boardAccess struct {
 	Actor             string   `json:"actor"`
 	Permissions       []string `json:"permissions"`
 	Archived          bool     `json:"archived"`
+	LocalFiles        bool     `json:"localFiles,omitempty"`
 	tokenID           int64
 	archiveGeneration int64
 }
 
 type api struct {
-	store entryStore
-	db    *pgxpool.Pool
-	local *localStore
+	store      entryStore
+	localFiles bool
+	db         *pgxpool.Pool
+	local      *localStore
 }
 
 func newHandler(db *pgxpool.Pool, webDir string, creation *boardCreation) http.Handler {
@@ -101,6 +103,7 @@ func (a *api) board(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, r, err)
 		return
 	}
+	access.LocalFiles = a.localFiles
 	writeJSON(w, http.StatusOK, access)
 }
 
