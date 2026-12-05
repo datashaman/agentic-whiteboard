@@ -29,7 +29,7 @@ test("Access manages both UI-issued and CLI-issued credentials", async ({ page, 
   const cli = promisify(execFile);
   const executable = process.env.WHITEBOARD_E2E_EXECUTABLE;
   const options = { cwd: process.env.WHITEBOARD_E2E_WORKDIR };
-  const { stdout } = await cli(executable, ["token", "issue", slug, "CLI observer", "read"], options);
+  const { stdout } = await cli(executable, ["access", "issue", slug, "CLI observer", "read"], options);
   const cliToken = JSON.parse(stdout);
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(panel.getByText("CLI observer", { exact: true })).toBeVisible();
@@ -119,13 +119,16 @@ test("Access manages both UI-issued and CLI-issued credentials", async ({ page, 
   const registry = await (await request.get(tokens, { headers: auth(manager) })).json();
   expect(registry.filter(record => record.name.toUpperCase() === name.toUpperCase())
     .map(record => record.revoked)).toEqual([true, false]);
+  const replacement = await replacements.find(response => response.status() === 201).json();
+  await cli(executable, ["access", "revoke", slug, replacement.id], options);
+  expect((await request.get(api, { headers: auth(replacement.token) })).status()).toBe(401);
   const legacy = await request.post(api + "/agents", { headers: auth(manager), data: { name: "Legacy worker" } });
   expect(legacy.status()).toBe(201);
   const legacyToken = await legacy.json();
   const active = await (await request.get(tokens, { headers: auth(manager) })).json();
   expect(active).toContainEqual(expect.objectContaining({ id: legacyToken.id, name: "Legacy worker" }));
   expect((await request.delete(api + "/agents/" + legacyToken.id, { headers: auth(manager) })).status()).toBe(204);
-  const { stdout: list } = await cli(executable, ["token", "list", slug], options);
+  const { stdout: list } = await cli(executable, ["access", "list", slug], options);
   expect(JSON.parse(list)).toContainEqual(expect.objectContaining({ id: cliToken.id, revoked: true }));
 
   await open.click();

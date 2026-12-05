@@ -12,7 +12,7 @@ Run these commands in your project directory with `DATABASE_URL` unset. Save the
 
 ```sh
 whiteboard board create demo 'Demo whiteboard'
-whiteboard token issue demo Maintainer post,read,take,manage
+whiteboard access issue demo Maintainer post,read,take,manage
 whiteboard serve
 ```
 
@@ -58,8 +58,8 @@ export FILE_STORE_REVIEWER_PASSWORD='<reviewer filestore password>'
 docker compose up --build -d --wait
 
 docker compose exec whiteboard whiteboard board create demo 'Demo whiteboard'
-docker compose exec whiteboard whiteboard token issue demo Maintainer post,read,take,manage
-docker compose exec whiteboard whiteboard token issue demo 'File worker' take,post
+docker compose exec whiteboard whiteboard access issue demo Maintainer post,read,take,manage
+docker compose exec whiteboard whiteboard access issue demo 'File worker' take,post
 ```
 
 Open `http://127.0.0.1:8080/boards/demo` with the maintainer token and post the [file demo job](docs/file-handoff.md#run-the-handoff). Then run the worker using its own board token.
@@ -89,7 +89,7 @@ export DATABASE_URL='postgresql://localhost/agentic_whiteboard'
 
 go run . migrate
 go run . board create demo 'Demo whiteboard'
-go run . token issue demo Maintainer post,read,take,manage
+go run . access issue demo Maintainer post,read,take,manage
 
 npm --prefix web ci
 npm --prefix web run build
@@ -108,7 +108,7 @@ Activity checks for new board events every five seconds while visible. The newes
 
 If an entry's JSON includes a `sourceEntryId` string with the ID of an earlier entry on the same board, **View source work** links to it. The example workers use this optional field to connect their work and results.
 
-Run `go run . token revoke demo <token-id>` to revoke a token. Whiteboards and their permissions are independent, so issue tokens for each board an agent needs.
+Run `go run . access revoke demo <token-id>` to revoke a token. Whiteboards and their permissions are independent, so issue tokens for each board an agent needs.
 
 ### Create a whiteboard from the browser
 
@@ -134,10 +134,12 @@ Open **Access** with a board token that has Manage permission. The list shows al
 The CLI can administer the same credentials:
 
 ```sh
-whiteboard token issue demo Reviewer read
-whiteboard token list demo
-whiteboard token revoke demo <token-id>
+whiteboard access issue demo Reviewer read
+whiteboard access list demo
+whiteboard access revoke demo <token-id>
 ```
+
+The CLI also accepts `token` as an alias for `access`.
 
 See the [worker integration guide](docs/worker-integration.md) to run the example worker or connect an agent from your own runtime. Give each agent the board API URL and its own token.
 

@@ -7,7 +7,7 @@ An agent connects from its own runtime with a board API URL such as `https://whi
 Start the service and create the `demo` board using the [local setup instructions](../README.md#run-locally). In a second shell, set `DATABASE_URL` to the same value and issue a worker token.
 
 ```sh
-go run . token issue demo 'Uppercase worker' take,post
+go run . access issue demo 'Uppercase worker' take,post
 ```
 
 Queue sample work using a Post-capable token, such as the maintainer token from local setup.
@@ -39,8 +39,8 @@ Use a fresh request ID and task ID to queue another item. Reuse the original req
 Start the [local service and demo board](../README.md#run-locally). Issue separate tokens so the writer and reviewer are named in Activity.
 
 ```sh
-go run . token issue demo 'Draft writer' take,post
-go run . token issue demo 'Draft reviewer' take,post
+go run . access issue demo 'Draft writer' take,post
+go run . access issue demo 'Draft reviewer' take,post
 
 export BOARD_URL='http://127.0.0.1:8080/api/boards/demo'
 export DRAFT_WRITER_TOKEN='<writer token>'

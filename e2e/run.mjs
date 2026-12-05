@@ -31,7 +31,7 @@ function run(command, args, capture = false) {
 }
 
 function issueToken(actor, permissions, target = board) {
-  const issued = JSON.parse(run(binary, ["token", "issue", target, actor, permissions], true));
+  const issued = JSON.parse(run(binary, ["access", "issue", target, actor, permissions], true));
   if (typeof issued?.token !== "string" || !issued.token) {
     throw new Error("The operator CLI did not return an access token.");
   }
