@@ -63,7 +63,7 @@ try {
       chunks.push(chunk);
     }
     const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-    const report = new URL("report-" + randomUUID() + ".txt", store);
+    const report = new URL(`report-entry-${workID}-${randomUUID()}.txt`, store);
     const upload = await fileRequest(report, "PUT", text.toUpperCase());
     await upload.body?.cancel();
 

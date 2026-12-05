@@ -110,7 +110,7 @@ test("a private file moves through work and Activity under separate permissions"
       const payload = JSON.parse(await activity.getByLabel("Entry JSON").innerText());
       expect(payload.sourceEntryId).toBe(original.id);
       const uri = payload.report.uri;
-      expect(uri).toMatch(/^https:\/\//);
+      expect(uri.startsWith(storeURL + "report-entry-" + original.id + "-")).toBe(true);
       const link = activity.getByRole("link", { name: "Open " + uri, exact: true });
       await expect(link).toHaveAttribute("href", uri);
       return { page, link, uri };

@@ -90,7 +90,7 @@ Start with the [draft-and-review handoff](worker-integration.md#run-a-draft-and-
 
 To hand the reviewed draft to the file worker, upload the revision text as a transcript. Post an `uppercase-file` job with the same task, the transcript URI, and the draft review's entry ID as `sourceEntryId`. The worker links its result to the file job it actually took.
 
-If the file worker stops after PUT and before Post, Activity shows the claim and input URI. The randomly named report can exist with no board record of its URI. Inspect the filestore and worker evidence before deciding whether to publish a verified file manually or repost the job. Reposting produces another file. Keep any unlinked file for reconciliation.
+If the file worker stops after PUT and before Post, Activity shows the claim and input URI. Use the taken work entry ID to look for `report-entry-<id>-*.txt` in the configured filestore directory. For a replacement claim, use the replacement entry ID. Check that the candidate contains the uppercase transcript and that Activity has no result for that claim. A maintainer can then Post a result with the same task, the taken entry ID as `sourceEntryId`, and the verified read URL as `report.uri`. If the output cannot be verified, repost the work and retain the unlinked file for reconciliation. Older reports have only a random suffix and require separate evidence to identify.
 
 For human acceptance, open the result's report with the reviewer login and check its contents against the reviewed draft. With the editor's board token, post an entry such as the following, substituting the actual task, result ID, and verified report URI.
 
