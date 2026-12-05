@@ -161,12 +161,13 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 | History | `GET /history` | Read |
 | Inspect an entry | `GET /entries/{id}`, including entries already taken | Read |
 | Repost a taken entry | `POST /entries/{id}/repost` with `{}` and an `Idempotency-Key` | Read and Post |
-| Overview | `GET /overview`, with `tasks=1` for the Tasks view | Read |
+| Tasks | `GET /tasks`, with `filter=open` or `filter=result` | Read |
+| Overview | `GET /overview`, with `issuesOnly=1` for the issue picker | Read |
 | List credentials | `GET /tokens`, including revoked credentials | Manage |
 | Issue a credential | `POST /tokens` with `name` and a `permissions` array containing any of `read`, `post`, `take`, and `manage` | Manage |
 | Revoke a credential | `DELETE /tokens/{id}` for another credential on the board | Manage |
 
-Patterns match the specified top-level fields by JSON value. An empty pattern matches all live entries. Read and Take pick the oldest match and return HTTP 204 when a pattern has no match after the requested wait. Post and Take require an idempotency key. Use a fresh key for each new operation and reuse it when retrying that operation.
+Patterns match the specified top-level fields by JSON value. An empty pattern matches all live entries. Read and Take pick the oldest match and return HTTP 204 when a completed lookup finds no match after the requested wait. If the final database lookup times out, the server returns HTTP 503 with code `lookup_timed_out` and the client can retry. Post and Take require an idempotency key. Use a fresh key for each new operation and reuse it when retrying that operation.
 
 JSON matching distinguishes isolated UTF-16 surrogate escapes from the replacement character, including in object keys. Before upgrading an existing installation, stop the old writers, run `whiteboard migrate`, then start the updated server. The migration rebuilds affected match data and Post retry records from the original payload. Older Take records retained only their normalized pattern, so retries of those ambiguous historical Takes keep their original comparison behavior and return the recorded entry.
 
@@ -174,7 +175,9 @@ Set **Available until** in the browser, or send an RFC 3339 `expiresAt` timestam
 
 Omitting `expiresAt` leaves the entry available until taken. A past deadline posts an entry that is immediately expired. The timestamp is stored at microsecond precision. Retrying a Post with the same key keeps its original deadline. A successful Take is still recorded if the deadline passes afterward. Repost keeps a taken entry's deadline and returns `entry_expired` after it passes. Use a fresh Post when you want to offer the same work again with a new deadline.
 
-Browse and History return up to 50 records per page. If the response has a `nextCursor`, pass it as the `cursor` query parameter with the same Browse pattern or History selection to fetch the next page. Pass `summary=1` to list only the fields the browser uses for titles and task navigation. Open a record to fetch its full JSON.
+Browse, History, and Tasks return up to 50 items per page. If the response has a `nextCursor`, pass it as the `cursor` query parameter with the same filters. For Browse and History, pass `summary=1` to fetch the fields used for titles and task navigation. Open a record to fetch its full JSON.
+
+Browse, History, and Tasks accept an optional `issue` query parameter containing a JSON string or number. For example, `issue=42` selects the numeric issue and `issue=%2242%22` selects the text issue. Use `issue=%22%22` to select items with no issue. Browse and History also accept a JSON string in the `task` parameter. The original `GET /overview` and `tasks=1` responses remain available to existing clients.
 
 Repost copies the stored JSON exactly and returns the new entry with HTTP 201. History reports `repostedFrom` on the replacement's Post and Take, and `latestRepost` on the original Take. Both fields are entry IDs.
 

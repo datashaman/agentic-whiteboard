@@ -115,6 +115,10 @@ func (a *api) overview(w http.ResponseWriter, r *http.Request, access boardAcces
 	}
 	// The Tasks view needs older work and results to derive status accurately.
 	// Other views need only the work identities used for issue attribution.
+	if r.URL.Query().Get("issuesOnly") == "1" {
+		writeJSON(w, http.StatusOK, map[string]any{"events": []event{}, "issues": issues})
+		return
+	}
 	tasks := r.URL.Query().Get("tasks") == "1"
 	fields := summaryFields
 	if !tasks {

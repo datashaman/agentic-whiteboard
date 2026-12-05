@@ -53,9 +53,11 @@ func TestDeadlinePassesWhileBoardIsArchived(t *testing.T) {
 	_, token := f.token(t, "demo", "Maintainer", "read,post,take")
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	var deadline time.Time
-	if err := f.db.QueryRow(ctx, "SELECT clock_timestamp() + interval '2 seconds'").Scan(&deadline); err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(2 * time.Second)
+	if f.db != nil {
+		if err := f.db.QueryRow(ctx, "SELECT clock_timestamp() + interval '2 seconds'").Scan(&deadline); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var original, replacement entry
 	f.call(t, "POST", "demo/entries", token, "post",
@@ -68,7 +70,9 @@ func TestDeadlinePassesWhileBoardIsArchived(t *testing.T) {
 		t.Fatalf("repost changed the availability window: %+v", replacement)
 	}
 	f.operator(t, "board", "archive", "demo")
-	if _, err := f.db.Exec(ctx, "SELECT pg_sleep_until($1)", deadline); err != nil {
+	if f.db == nil {
+		time.Sleep(time.Until(deadline))
+	} else if _, err := f.db.Exec(ctx, "SELECT pg_sleep_until($1)", deadline); err != nil {
 		t.Fatal(err)
 	}
 	f.operator(t, "board", "reopen", "demo")
@@ -91,6 +95,9 @@ func TestDeadlinePassesWhileBoardIsArchived(t *testing.T) {
 
 func TestPatternTakeSkipsEntryThatExpiresWhileWaitingForItsLock(t *testing.T) {
 	f := newAPIFixture(t)
+	if f.local != nil {
+		t.Skip("PostgreSQL row locks")
+	}
 	_, token := f.token(t, "demo", "Maintainer", "read,post,take")
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()

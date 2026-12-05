@@ -71,13 +71,17 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 		return
 	}
 	if a.local != nil {
-		a.local.browse(w, r, access.ID, pattern, cursor)
+		a.browseLocal(w, r, access.ID, pattern, cursor)
+		return
+	}
+	scope, args, err := a.recordScope(r, "entries", []any{access.ID, pattern, cursor, pageSize + 1})
+	if err != nil {
+		writeFailure(w, r, err)
 		return
 	}
 	fields, summary := listFields(r)
 	rows, err := a.db.Query(r.Context(),
-		"SELECT id::text, "+fields+", posted_at, "+expiryFields+filterEntries+" AND id > $3 ORDER BY entries.id LIMIT $4",
-		access.ID, pattern, cursor, pageSize+1)
+		"SELECT id::text, "+fields+", posted_at, "+expiryFields+filterEntries+" AND id > $3"+scope+" ORDER BY entries.id LIMIT $4", args...)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -492,7 +496,7 @@ func waitForEntry(ctx context.Context, wait time.Duration, attempt func(context.
 	defer cancel()
 	result, err := attempt(finalCtx)
 	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-		return entry{}, pgx.ErrNoRows
+		return entry{}, &apiError{http.StatusServiceUnavailable, "lookup_timed_out", "The final lookup could not complete. Retry the request."}
 	}
 	return result, err
 }

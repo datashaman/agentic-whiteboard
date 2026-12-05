@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -12,7 +14,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
@@ -123,7 +128,7 @@ func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
 			err = closeErr
 		}
 		if err == nil {
-			err = files.Link(tmp, name)
+			err = a.publishUpload(r.Context(), access, func() error { return files.Link(tmp, name) })
 		}
 		if errors.Is(err, os.ErrExist) {
 			writeError(w, 409, "file_exists", "file already exists")
@@ -140,6 +145,51 @@ func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
 		}
 		w.WriteHeader(201)
 	}
+}
+
+func (a *api) publishUpload(ctx context.Context, access boardAccess, publish func() error) error {
+	var state pgx.Row
+	var id int64
+	var err error
+	if a.local != nil {
+		// Keep the write lock until the filesystem operation returns, even if the client disconnects.
+		tx, beginErr := a.local.db.BeginTx(context.WithoutCancel(ctx), nil)
+		if beginErr != nil {
+			return beginErr
+		}
+		defer tx.Rollback()
+		err = tx.QueryRowContext(ctx, "SELECT id FROM tokens WHERE board=$1 AND id=$2 AND NOT revoked", access.ID, access.tokenID).Scan(&id)
+		if err == nil {
+			state = tx.QueryRowContext(ctx, boardState, access.ID)
+		}
+	} else {
+		tx, beginErr := a.db.Begin(ctx)
+		if beginErr != nil {
+			return beginErr
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = tx.Rollback(cleanup)
+		}()
+		err = tx.QueryRow(ctx, "SELECT id FROM tokens WHERE board=$1 AND id=$2 AND revoked_at IS NULL FOR SHARE", access.ID, access.tokenID).Scan(&id)
+		if err == nil {
+			state = tx.QueryRow(ctx, boardState+" FOR SHARE", access.ID)
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) {
+		return unauthorized
+	}
+	if err != nil {
+		return err
+	}
+	if err := access.checkArchive(state); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return publish()
 }
 
 func validFileName(name string) bool {

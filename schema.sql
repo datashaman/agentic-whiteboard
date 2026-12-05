@@ -55,6 +55,10 @@ ALTER TABLE entries ADD COLUMN IF NOT EXISTS reposted_from bigint REFERENCES ent
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS expires_at timestamptz;
 CREATE INDEX IF NOT EXISTS entries_reposts ON entries (board, reposted_from, id DESC) WHERE reposted_from IS NOT NULL;
 
+CREATE INDEX IF NOT EXISTS entries_task ON entries (board,
+    (CASE WHEN jsonb_typeof(match_data -> '"kind"')='string' THEN match_data ->> '"kind"' END),
+    (md5(CASE WHEN jsonb_typeof(match_data -> '"task"')='string' THEN match_data ->> '"task"' END)));
+
 CREATE TABLE IF NOT EXISTS events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     board text NOT NULL,
@@ -70,6 +74,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS events_board_order ON events (board, at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS events_entry_operation ON events (board, entry_id, operation);
 
 CREATE INDEX IF NOT EXISTS events_token_activity ON events (board, token_id, at DESC);
 

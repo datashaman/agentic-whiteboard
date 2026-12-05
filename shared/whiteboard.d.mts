@@ -91,11 +91,15 @@ export class Whiteboard {
   repost(entryId: string, options?: MutationOptions): Promise<Entry>;
   /** Resolves null when nothing matches within waitMs. */
   read(pattern: JSONObject, options?: { waitMs?: number; signal?: AbortSignal }): Promise<Entry | null>;
-  browse(pattern: JSONObject, options?: { cursor?: string; summary?: boolean; signal?: AbortSignal }): Promise<EntryPage>;
-  history(options?: { cursor?: string; entryId?: string; summary?: boolean; signal?: AbortSignal }): Promise<EventPage>;
+  browse(pattern: JSONObject, options?: { cursor?: string; summary?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EntryPage>;
+  history(options?: { cursor?: string; entryId?: string; summary?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EventPage>;
   /** Includes entries already taken. */
   entry(id: string, options?: { signal?: AbortSignal }): Promise<Entry>;
-  overview(options?: { tasks?: boolean; signal?: AbortSignal }): Promise<Overview>;
+  overview(options?: { tasks?: boolean; issuesOnly?: boolean; signal?: AbortSignal }): Promise<Overview>;
+  tasks(options?: { cursor?: string; filter?: 'open' | 'result'; issue?: string; signal?: AbortSignal }): Promise<{
+    cards: { entry: Entry; lane: 'available' | 'taken' | 'result'; actor: string; takenAt?: string }[];
+    nextCursor?: string;
+  }>;
   listSchemas(options?: { cursor?: string; signal?: AbortSignal }): Promise<SchemaPage>;
   registerSchema(id: string, definition: JSONObject, options?: { signal?: AbortSignal }): Promise<BoardSchema>;
 }

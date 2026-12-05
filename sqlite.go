@@ -12,6 +12,7 @@ import (
 
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -40,8 +41,11 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
  CREATE TABLE IF NOT EXISTS board_schemas(board TEXT NOT NULL REFERENCES boards, id TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(board,id));
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, board TEXT NOT NULL REFERENCES boards,payload BLOB NOT NULL, match_data TEXT NOT NULL, posted_at INTEGER NOT NULL,expires_at INTEGER,live INTEGER NOT NULL DEFAULT 1,reposted_from INTEGER REFERENCES entries);
  CREATE INDEX IF NOT EXISTS live_entries ON entries(board,id) WHERE live;
+ CREATE INDEX IF NOT EXISTS entries_reposts ON entries(reposted_from) WHERE reposted_from IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS entries_task ON entries(board,`+localTextField("match_data", "kind")+`, `+localTextField("match_data", "task")+`);
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards,token_id INTEGER NOT NULL REFERENCES tokens,entry_id INTEGER NOT NULL REFERENCES entries,operation TEXT NOT NULL,request_key BLOB NOT NULL,inputs TEXT NOT NULL,at INTEGER NOT NULL,UNIQUE(board,token_id,request_key));
  CREATE INDEX IF NOT EXISTS board_history ON events(board,at DESC,id DESC);
+ CREATE INDEX IF NOT EXISTS events_entry_operation ON events(board,entry_id,operation);
  CREATE INDEX IF NOT EXISTS events_token_activity ON events(board,token_id,at DESC);`)
 	if err != nil {
 		db.Close()
@@ -152,6 +156,11 @@ func sortedJSON(data json.RawMessage) (string, error) {
 
 // Parse canonical fields with the same JSON depth and string semantics as Post.
 func init() {
+	blank := regexp.MustCompile(blankTask)
+	sqlite.MustRegisterDeterministicScalarFunction("board_task", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		task, _ := args[0].(string)
+		return strings.HasPrefix(task, `"`) && !blank.MatchString(task), nil
+	})
 	sqlite.MustRegisterDeterministicScalarFunction("board_matches", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		if args[1] == "{}" {
 			return true, nil
@@ -307,11 +316,12 @@ func (s *localStore) checkArchive(ctx context.Context, a boardAccess) error {
 }
 
 func (s *localStore) post(ctx context.Context, a boardAccess, key [32]byte, inputs, payload, match json.RawMessage, expiry *time.Time) (entry, error) {
+	validation := validateEntrySchema(payload, func(id string) pgx.Row {
+		return s.db.QueryRowContext(ctx, schemaDefinition, a.ID, id)
+	})
 	return s.change(ctx, a, key, "post", inputs, func(t *localTx) (entry, error) {
-		if err := validateEntrySchema(payload, func(id string) pgx.Row {
-			return t.QueryRowContext(ctx, schemaDefinition, a.ID, id)
-		}); err != nil {
-			return entry{}, err
+		if validation != nil {
+			return entry{}, validation
 		}
 		return t.post(payload, match, expiry)
 	})

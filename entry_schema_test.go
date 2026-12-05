@@ -131,4 +131,9 @@ func TestBoardSchemaRegistration(t *testing.T) {
 	if taken.ID != posted.ID || replayed.ID != posted.ID {
 		t.Fatalf("posted %s, took %s, replayed %s", posted.ID, taken.ID, replayed.ID)
 	}
+	const otherDefinition = `{"id":"board/bug-report@1","definition":{"required":["other"]}}`
+	f.call(t, "POST", "other/schemas", other, "", otherDefinition, 201, nil)
+	f.call(t, "POST", "other/entries", other, "bug", valid, 400, nil)
+	f.call(t, "POST", "other/entries", other, "bug", `{"payload":{"schema":"board/bug-report@1","other":true}}`, 201, nil)
+	f.call(t, "POST", "demo/entries", poster, "still-valid", valid, 201, nil)
 }

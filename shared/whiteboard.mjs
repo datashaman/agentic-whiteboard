@@ -190,20 +190,24 @@ export class Whiteboard {
     return request(this.#config, this.url + '/read', { body, signal, waitMs });
   }
 
-  browse(pattern, { cursor, summary, signal } = {}) {
-    return request(this.#config, this.url + '/browse' + query({ summary, cursor }), { body: '{"pattern":' + jsonText(pattern) + '}', signal });
+  browse(pattern, { cursor, summary, issue, task, signal } = {}) {
+    return request(this.#config, this.url + '/browse' + query({ summary, cursor, issue, task }), { body: '{"pattern":' + jsonText(pattern) + '}', signal });
   }
 
-  history({ cursor, entryId, summary, signal } = {}) {
-    return request(this.#config, this.url + '/history' + query({ summary, cursor, entryId }), { signal });
+  history({ cursor, entryId, summary, issue, task, signal } = {}) {
+    return request(this.#config, this.url + '/history' + query({ summary, cursor, entryId, issue, task }), { signal });
   }
 
   entry(id, { signal } = {}) {
     return request(this.#config, this.url + '/entries/' + encodeURIComponent(id), { signal });
   }
 
-  overview({ tasks, signal } = {}) {
-    return request(this.#config, this.url + '/overview' + query({ tasks }), { signal });
+  overview({ tasks, issuesOnly, signal } = {}) {
+    return request(this.#config, this.url + '/overview' + query({ tasks, issuesOnly }), { signal });
+  }
+
+  tasks({ cursor, filter, issue, signal } = {}) {
+    return request(this.#config, this.url + '/tasks' + query({ cursor, filter, issue }), { signal });
   }
 
   listSchemas({ cursor, signal } = {}) {

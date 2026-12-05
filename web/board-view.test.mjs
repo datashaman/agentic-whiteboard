@@ -18,7 +18,11 @@ function deferred() {
 function viewWith(reader) {
   return new BoardView({
     details: async () => board,
-    overview: async () => ({ issues: ['alpha', 'beta'], events: [] }),
+    overview: async options => {
+      assert.equal(options.issuesOnly, true);
+      return { issues: ['alpha', 'beta'], events: [] };
+    },
+    tasks: async () => ({ cards: [] }),
     history: async () => ({ events: [] }),
     browse: async () => ({ entries: [] }),
     ...reader,
@@ -27,26 +31,24 @@ function viewWith(reader) {
 
 test('Refresh keeps the selected Activity page and focused record until navigation', async () => {
   const recent = event('10', entry('7', 'alpha'));
-  const unrelated = event('8', entry('5', 'beta'));
   const older = event('6', entry('3', 'alpha'));
   const focused = event('2', entry('1', 'beta'), 'take');
   const requests = [];
-  const view = viewWith({ history: async ({ cursor, entryId: id }) => {
-    requests.push([cursor, id]);
+  const view = viewWith({ history: async ({ cursor, entryId: id, issue }) => {
+    requests.push([cursor, id, issue]);
     if (id) return { events: [focused] };
-    if (cursor === recent.id) return { events: [unrelated], nextCursor: unrelated.id };
-    if (cursor === unrelated.id) return { events: [older] };
+    if (cursor === recent.id) return { events: [older] };
     return { events: [recent], nextCursor: recent.id };
   } });
 
-  view.select({ type: 'issue', issue: 'alpha' });
+  view.select({ type: 'issue', issue: 's:alpha' });
   view.select({ type: 'view', view: 'activity' });
   await view.refresh(silent);
   view.select({ type: 'page', direction: 'next' });
   view.select({ type: 'focus', focus: { entryId: '1', operation: 'take' } });
   await view.refresh(silent);
   await view.refresh(silent);
-  assert.deepEqual(requests.slice(-3), [[recent.id, undefined], [undefined, '1'], [unrelated.id, undefined]]);
+  assert.deepEqual(requests.slice(-2), [[recent.id, undefined, JSON.stringify('alpha')], [undefined, '1', undefined]]);
   assert.deepEqual(view.data.events, [older]);
   assert.equal(view.focusedRecord, focused);
   assert.deepEqual(view.activity, [focused, older]);
@@ -129,13 +131,14 @@ test('a page failure retains matching results and applies archive status as soon
   let archived = false;
   const view = viewWith({
     details: async () => ({ ...board, archived }),
-    browse: async (_pattern, { cursor }) => {
+    browse: async (_pattern, { issue }) => {
+      assert.equal(issue, JSON.stringify('alpha'));
       if (!archived) return { entries: [good] };
-      return cursor ? failedPage.promise : { entries: [entry('3', 'beta')], nextCursor: '3' };
+      return failedPage.promise;
     },
   });
   view.select({ type: 'view', view: 'entries' });
-  view.select({ type: 'issue', issue: 'alpha' });
+  view.select({ type: 'issue', issue: 's:alpha' });
   await view.refresh(silent);
   archived = true;
   const refreshing = assert.rejects(view.refresh(() => {
@@ -148,7 +151,7 @@ test('a page failure retains matching results and applies archive status as soon
   await refreshing;
   assert.deepEqual(view.data.entries, [good]);
 
-  view.select({ type: 'issue', issue: 'beta' });
+  view.select({ type: 'issue', issue: 's:beta' });
   assert.equal(view.data, undefined);
 });
 

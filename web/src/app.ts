@@ -240,7 +240,7 @@ function refreshIssueOptions(session: Session) {
   values.delete('');
   issue.replaceChildren(
     new Option('All issues', ''),
-    ...Array.from(values).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    ...Array.from(values).sort((a, b) => a.slice(2).localeCompare(b.slice(2), undefined, { numeric: true }))
       .map(value => new Option(issueLabel(value), value)),
   );
   issue.value = selected;
@@ -273,7 +273,7 @@ function renderTasks(session: Session) {
     if (!visible || lane.hidden) continue;
     const matches = cards.filter(card => card.lane === lane.dataset.lane && (!current.issue || card.ref.issue === current.issue));
     count.textContent = String(matches.length);
-    count.setAttribute('aria-label', matches.length + ' tasks');
+    count.setAttribute('aria-label', matches.length + ' tasks on this page');
     if (!matches.length) {
       const empty = data ? 'No tasks' : loading ? 'Loading tasks…' : 'Tasks unavailable';
       container.append(node('p', 'empty', empty));
@@ -299,6 +299,9 @@ function renderTasks(session: Session) {
       container.append(control);
     }
   }
+  tasks.querySelector('.record-pages')?.remove();
+  const pages = renderPages(session);
+  if (visible && pages) tasks.append(pages);
 }
 
 function timestamp(iso: string) {
@@ -476,6 +479,13 @@ function renderRecords(session: Session) {
     if (!entries.length) list.append(node('p', 'empty', 'No live entries match this selection on this page.'));
   }
 
+  const pages = renderPages(session);
+  if (pages) list.append(pages);
+  if (restoreFocus) list.querySelector<HTMLElement>('details[open] > summary')?.focus();
+}
+
+function renderPages(session: Session) {
+  const { current, data, loading } = session.view;
   if (current.pages.length || data?.nextCursor) {
     const pages = node('div', 'record-pages');
     const previous = button('Previous page', () => void navigate(session, { type: 'page', direction: 'previous' }));
@@ -483,9 +493,8 @@ function renderRecords(session: Session) {
     const next = button('Next page', () => void navigate(session, { type: 'page', direction: 'next' }));
     next.disabled = loading || !data?.nextCursor;
     pages.append(previous, node('span', '', 'Page ' + (current.pages.length + 1)), next);
-    list.append(pages);
+    return pages;
   }
-  if (restoreFocus) list.querySelector<HTMLElement>('details[open] > summary')?.focus();
 }
 
 function renderActivityNotice(available: boolean) {

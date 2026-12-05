@@ -31,7 +31,7 @@ func localSummary(data []byte, tasks bool) (json.RawMessage, error) {
 	return decodeSummary(b)
 }
 
-func (s *localStore) browse(w http.ResponseWriter, r *http.Request, board string, p json.RawMessage, cursor int64) {
+func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, p json.RawMessage, cursor int64) {
 	pattern, err := sortedJSON(p)
 	if err != nil {
 		writeFailure(w, r, err)
@@ -42,7 +42,12 @@ func (s *localStore) browse(w http.ResponseWriter, r *http.Request, board string
 	if summary {
 		fields = "e.id,e.match_data,e.posted_at,e.expires_at,e.live"
 	}
-	rows, err := s.db.QueryContext(r.Context(), "SELECT "+fields+localMatch+" AND e.id>? ORDER BY e.id LIMIT ?", board, time.Now().UnixMicro(), pattern, cursor, pageSize+1)
+	scope, args, err := a.recordScope(r, "e", []any{board, time.Now().UnixMicro(), pattern, cursor})
+	if err != nil {
+		writeFailure(w, r, err)
+		return
+	}
+	rows, err := a.local.db.QueryContext(r.Context(), "SELECT "+fields+localMatch+" AND e.id>?"+scope+" ORDER BY e.id LIMIT ?", append(args, pageSize+1)...)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -114,9 +119,14 @@ func localEvents(rows *sql.Rows, summary, tasks bool) ([]event, error) {
 	return events, rows.Err()
 }
 
-func (s *localStore) history(w http.ResponseWriter, r *http.Request, board string, cursor, id int64) {
+func (a *api) historyLocal(w http.ResponseWriter, r *http.Request, board string, cursor, id int64) {
 	summary := r.URL.Query().Get("summary") == "1"
-	rows, err := s.db.QueryContext(r.Context(), localEventFields(summary)+",e.reposted_from,CASE WHEN ev.operation='take' THEN (SELECT max(child.id) FROM entries child WHERE child.reposted_from=e.id) END"+localEventFrom+`AND (?=0 OR (ev.at,ev.id)<(SELECT at,id FROM events WHERE board=? AND id=?)) AND (?=0 OR ev.entry_id=?) ORDER BY ev.at DESC,ev.id DESC LIMIT ?`, board, cursor, board, cursor, id, id, pageSize+1)
+	scope, args, err := a.recordScope(r, "e", []any{board, cursor, board, cursor, id, id})
+	if err != nil {
+		writeFailure(w, r, err)
+		return
+	}
+	rows, err := a.local.db.QueryContext(r.Context(), localEventFields(summary)+",e.reposted_from,CASE WHEN ev.operation='take' THEN (SELECT max(child.id) FROM entries child WHERE child.reposted_from=e.id) END"+localEventFrom+`AND (?=0 OR (ev.at,ev.id)<(SELECT at,id FROM events WHERE board=? AND id=?)) AND (?=0 OR ev.entry_id=?)`+scope+` ORDER BY ev.at DESC,ev.id DESC LIMIT ?`, append(args, pageSize+1)...)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -160,6 +170,10 @@ func (s *localStore) overview(w http.ResponseWriter, r *http.Request, board stri
 	}
 	if err = rows.Err(); err != nil {
 		writeFailure(w, r, err)
+		return
+	}
+	if r.URL.Query().Get("issuesOnly") == "1" {
+		writeJSON(w, http.StatusOK, map[string]any{"events": []event{}, "issues": issues})
 		return
 	}
 	tasks := r.URL.Query().Get("tasks") == "1"

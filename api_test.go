@@ -512,7 +512,7 @@ func TestInterruptedLookupReturnsRetryableError(t *testing.T) {
 	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	started := make(chan struct{})
-	handler := newHandler(f.db, "", nil)
+	handler := (&api{db: f.db, local: f.local}).handler("", nil)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		handler.ServeHTTP(w, r)
@@ -800,6 +800,9 @@ func TestConcurrentRetriesShareOneMutation(t *testing.T) {
 
 func TestPatternTakeWaitsForOldestLockedEntry(t *testing.T) {
 	f := newAPIFixture(t)
+	if f.local != nil {
+		t.Skip("PostgreSQL row locks")
+	}
 	_, token := f.token(t, "demo", "Alice", "post,read,take")
 	oldest := f.post(t, token, "old", `{"kind":"work"}`)
 	newer := f.post(t, token, "new", `{"kind":"work"}`)

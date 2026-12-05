@@ -1,5 +1,5 @@
 import { APIError, type Board, type Whiteboard, type BoardEvent, type Entry, type Permission } from './api';
-import { collectTaskIssues, issueOf, matchesTask, relatedIssue, taskCards, type TaskRef } from './tasks';
+import { issueOf, type Lane, type TaskRef } from './tasks';
 
 export type View = 'tasks' | 'entries' | 'activity' | 'files' | 'access' | 'schemas';
 type TaskFilter = 'open' | 'result';
@@ -27,13 +27,13 @@ interface ViewData {
   issues: string[];
   entries: Entry[];
   events: BoardEvent[];
-  cards: ReturnType<typeof taskCards>;
+  cards: { ref: TaskRef; entry: Entry; lane: Lane; attribution: string; takenAt?: string }[];
   nextCursor?: string;
   focused?: BoardEvent;
   activityHead?: string;
 }
 
-type BoardReader = Pick<Whiteboard, 'details' | 'browse' | 'history' | 'overview'>;
+type BoardReader = Pick<Whiteboard, 'details' | 'browse' | 'history' | 'overview' | 'tasks'>;
 type HistoryPage = Awaited<ReturnType<BoardReader['history']>>;
 
 function activityHead(page: HistoryPage) {
@@ -87,8 +87,9 @@ export class BoardView {
     const current = this.selection;
     switch (action.type) {
       case 'filter':
-        this.selection = { ...current, filter: action.filter };
-        return false;
+        if (current.filter === action.filter) return false;
+        this.selection = { ...current, filter: action.filter, pages: [] };
+        break;
       case 'view':
         this.selection = {
           ...current, view: action.view, task: action.task, pages: [], focus: undefined,
@@ -98,7 +99,6 @@ export class BoardView {
       case 'issue': {
         const task = current.task && (!action.issue || current.task.issue === action.issue) ? current.task : undefined;
         this.selection = { ...current, issue: action.issue, task, pages: [], focus: undefined };
-        if (current.view === 'tasks') return false;
         break;
       }
       case 'pattern':
@@ -204,33 +204,31 @@ export class BoardView {
   private async load(selection: Readonly<Selection>, signal: AbortSignal, firstPage?: HistoryPage): Promise<ViewData> {
     const { view, pages, focus, issue, task, pattern } = selection;
     const cursor = pages.at(-1);
-    const [overview, initialLive, initialHistory, focused] = await Promise.all([
-      this.reader.overview({ tasks: view === 'tasks', signal }),
-      view === 'entries' ? this.reader.browse(pattern, { cursor, summary: true, signal }) : undefined,
-      view === 'activity' ? firstPage ?? this.reader.history({ cursor, summary: true, signal }) : undefined,
+    const issueJSON = (key: string) => key.startsWith('s:') ? JSON.stringify(key.slice(2)) : key.slice(2);
+    const issueFilter = task ? issueJSON(task.issue) || '""' : issue ? issueJSON(issue) : undefined;
+    const records = { cursor, summary: true, issue: issueFilter, task: task && JSON.stringify(task.id), signal };
+    const scoped = Boolean(records.issue || records.task);
+    const [overview, live, history, focused, tasks, head] = await Promise.all([
+      this.reader.overview({ issuesOnly: true, signal }),
+      view === 'entries' ? this.reader.browse(pattern, records) : undefined,
+      view === 'activity' ? (!scoped && firstPage) || this.reader.history(records) : undefined,
       focus ? this.reader.history({ entryId: focus.entryId, summary: true, signal }) : undefined,
+      view === 'tasks' ? this.reader.tasks({ cursor, issue: issue ? issueJSON(issue) : undefined, filter: selection.filter, signal }) : undefined,
+      view === 'activity' && scoped && !cursor ? firstPage ?? this.reader.history({ summary: true, signal }) : undefined,
     ]);
-    const taskIssues = collectTaskIssues(overview.events);
-    const accepts = ({ payload }: Entry) =>
-      (!issue || relatedIssue(payload, taskIssues) === issue) && (!task || matchesTask(payload, task, taskIssues));
-    let live = initialLive;
-    let history = initialHistory;
-    while (live?.nextCursor && !live.entries.some(accepts)) {
-      signal.throwIfAborted();
-      live = await this.reader.browse(pattern, { cursor: live.nextCursor, summary: true, signal });
-    }
-    while (history?.nextCursor && !history.events.some(event => accepts(event.entry))) {
-      signal.throwIfAborted();
-      history = await this.reader.history({ cursor: history.nextCursor, summary: true, signal });
-    }
     const entryEvents = focused?.events ?? [];
     return {
       issues: overview.issues.map(value => issueOf({ issue: value })),
-      entries: live?.entries.filter(accepts) ?? [],
-      events: history?.events.filter(event => accepts(event.entry)) ?? [],
-      cards: view === 'tasks' ? taskCards(overview.events, taskIssues) : [],
-      nextCursor: live?.nextCursor ?? history?.nextCursor,
-      activityHead: initialHistory && !cursor ? activityHead(initialHistory) : undefined,
+      entries: live?.entries ?? [],
+      events: history?.events ?? [],
+      cards: tasks?.cards.flatMap(({ entry, lane, actor, takenAt }) => {
+        const { task } = entry.payload;
+        if (typeof task !== 'string' || !task.trim()) return [];
+        const actions = { available: 'Posted by ', taken: 'Taken by ', result: 'Result by ' };
+        return [{ ref: { id: task, issue: issueOf(entry.payload) }, entry, lane, attribution: actions[lane] + actor, takenAt }];
+      }) ?? [],
+      nextCursor: tasks?.nextCursor ?? live?.nextCursor ?? history?.nextCursor,
+      activityHead: history && !cursor ? activityHead(head ?? history) : undefined,
       focused: focus?.operation
         ? entryEvents.find(event => event.operation === focus.operation)
         : entryEvents.find(event => event.operation === 'take') ?? entryEvents[0],
