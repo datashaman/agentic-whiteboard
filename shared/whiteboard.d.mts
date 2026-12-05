@@ -39,6 +39,8 @@ export interface Overview {
 
 export interface EntryPage { entries: Entry[]; nextCursor?: string }
 export interface EventPage { events: BoardEvent[]; nextCursor?: string }
+export interface BoardSchema { id: string; definition: Payload }
+export interface SchemaPage { schemas: BoardSchema[]; nextCursor?: string }
 
 /** Stores Idempotency-Keys for requests whose outcome is still unknown. */
 export interface KeyStore {
@@ -94,4 +96,6 @@ export class Whiteboard {
   /** Includes entries already taken. */
   entry(id: string, options?: { signal?: AbortSignal }): Promise<Entry>;
   overview(options?: { tasks?: boolean; signal?: AbortSignal }): Promise<Overview>;
+  listSchemas(options?: { cursor?: string; signal?: AbortSignal }): Promise<SchemaPage>;
+  registerSchema(id: string, definition: JSONObject, options?: { signal?: AbortSignal }): Promise<BoardSchema>;
 }

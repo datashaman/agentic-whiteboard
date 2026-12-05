@@ -4,7 +4,6 @@ import {
 } from './api';
 import { BoardView, type ActivityFocus, type View, type ViewAction } from './board-view';
 import { issueLabel, issueOf } from './tasks';
-import { parseExactJSON } from '../../shared/exact-json.mjs';
 
 interface Session {
   api: Whiteboard;
@@ -659,12 +658,7 @@ async function refresh(session: Session) {
 }
 
 async function loadSchemas(session: Session, signal: AbortSignal, cursor?: string) {
-  const query = cursor ? '?' + new URLSearchParams({ cursor }) : '';
-  const response = await boardRequest(session, session.api.url + '/schemas' + query, { signal });
-  const page = parseExactJSON(await response.text()) as {
-    schemas: { id: string; definition: Payload }[];
-    nextCursor?: string;
-  };
+  const page = await session.api.listSchemas({ cursor, signal });
   if (signal.aborted || active !== session) return;
 
   const rows = page.schemas.map(schema => {
@@ -717,10 +711,7 @@ schemaForm.onsubmit = async event => {
     try {
       const id = schemaID.value.trim();
       const definition = jsonObject(schemaDefinition.value);
-      await boardRequest(session, session.api.url + '/schemas', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: '{"id":' + JSON.stringify(id) + ',"definition":' + definition + '}',
-      });
+      await session.api.registerSchema(id, definition);
       if (active !== session) return;
       schemaDialog.close();
       announce('Registered ' + id + '.');
