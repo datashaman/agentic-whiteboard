@@ -63,6 +63,7 @@
           <button type="button" data-view="activity" aria-controls="activity" aria-pressed="false">Activity</button>
           <button type="button" data-view="files" aria-controls="files" aria-pressed="false" hidden>Files</button>
           <button type="button" data-view="access" aria-controls="access" aria-pressed="false" hidden>Access</button>
+          <button type="button" data-view="schemas" aria-controls="schemas" aria-pressed="false" hidden>Schemas</button>
         </nav>
         <div id="issue-filter" class="field issue-filter">
           <label for="issue">Issue</label>
@@ -146,9 +147,39 @@
         <p id="token-status" class="hint" role="status" hidden></p>
         <ul id="token-list" class="list file-list" aria-label="Board tokens"></ul>
       </section>
+      <section id="schemas" class="record-view stack" aria-label="Schemas" hidden>
+        <div class="controls dialog-actions">
+          <button id="open-schema-dialog" type="button" class="primary" aria-haspopup="dialog">Register schema</button>
+        </div>
+        <p id="schema-status" class="hint" role="status" hidden></p>
+        <div id="schema-list" class="list"></div>
+        <div class="controls dialog-actions" id="schema-pagination" hidden>
+          <button id="more-schemas" type="button">Load more schemas</button>
+        </div>
+      </section>
       <p id="post-access" class="empty sheet" hidden>This access token can post entries. Read access is required to view tasks, live entries, and activity.</p>
     </div>
   </main>
+
+  <dialog id="schema-dialog" class="sheet" aria-labelledby="schema-dialog-title">
+    <form id="schema-form" class="stack">
+      <h2 id="schema-dialog-title">Register schema</h2>
+      <p id="schema-error" class="notice error" role="alert" hidden></p>
+      <div class="stack field">
+        <label for="schema-id">Schema ID</label>
+        <input id="schema-id" placeholder="board/bug-report@1" aria-describedby="schema-version-hint" maxlength="79" autocomplete="off" spellcheck="false" required autofocus>
+        <p id="schema-version-hint" class="hint">To change a registered definition, publish a new version.</p>
+      </div>
+      <div class="stack field">
+        <label for="schema-definition">JSON Schema definition</label>
+        <textarea id="schema-definition" rows="10" spellcheck="false" required></textarea>
+      </div>
+      <div class="controls dialog-actions">
+        <button id="cancel-schema" type="button">Cancel</button>
+        <button id="register-schema" type="submit" class="primary">Register schema</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="token-dialog" class="sheet" aria-labelledby="token-dialog-title">
     <div class="stack">

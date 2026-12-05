@@ -85,7 +85,9 @@ The reviewer posts `whiteboard/draft-review-result@1` with an entry ID and feedb
 
 For an existing PostgreSQL installation, run `whiteboard migrate` before serving these endpoints. SQLite creates the schema table when it opens the database.
 
-Set `BOARD_URL` to your board's API URL and `BOARD_TOKEN` to a token with Manage access. From the repository root, register the [bug report schema](../examples/schemas/bug-report.json) and the [triage result schema](../examples/schemas/bug-triage-result.json).
+With Manage access, open **Schemas** in the browser to inspect definitions or choose **Register schema**. Enter an ID such as `board/bug-report@1` and paste the JSON Schema definition. To change a published schema, register a new version.
+
+To register by API, set `BOARD_URL` to your board's API URL and `BOARD_TOKEN` to a token with Manage access. From the repository root, register the [bug report schema](../examples/schemas/bug-report.json) and the [triage result schema](../examples/schemas/bug-triage-result.json).
 
 ```sh
 for schema in bug-report bug-triage-result; do

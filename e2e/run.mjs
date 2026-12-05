@@ -60,6 +60,10 @@ try {
   run(binary, ["board", "create", liveBoard, "Live Activity test"]);
   const liveAgentToken = issueToken("Activity agent", "post,take", liveBoard);
   const liveObserverToken = issueToken("Activity observer", "read", liveBoard);
+  const schemasBoard = board + "-schemas";
+  run(binary, ["board", "create", schemasBoard, "Schema management test"]);
+  const schemaManagerToken = issueToken("Schema manager", "manage", schemasBoard);
+  const schemaReaderToken = issueToken("Schema reader", "read", schemasBoard);
 
   const sockets = [createServer().listen(0, "127.0.0.1"), createServer().listen(0, "127.0.0.1")];
   await Promise.all(sockets.map(socket => once(socket, "listening")));
@@ -98,6 +102,9 @@ try {
       WHITEBOARD_E2E_LIVE_BOARD: liveBoard,
       WHITEBOARD_E2E_LIVE_AGENT_TOKEN: liveAgentToken,
       WHITEBOARD_E2E_LIVE_OBSERVER_TOKEN: liveObserverToken,
+      WHITEBOARD_E2E_SCHEMAS_BOARD: schemasBoard,
+      WHITEBOARD_E2E_SCHEMA_MANAGER_TOKEN: schemaManagerToken,
+      WHITEBOARD_E2E_SCHEMA_READER_TOKEN: schemaReaderToken,
     },
   });
   const forwardSignal = (signal) => tests.kill(signal);
