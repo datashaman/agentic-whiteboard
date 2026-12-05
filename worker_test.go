@@ -22,7 +22,7 @@ func TestExampleWorkerTakesMatchingWorkAndPostsResult(t *testing.T) {
 	_, worker := f.token(t, "demo", "Uppercase worker", "take,post")
 	_, taker := f.token(t, "demo", "Take-only worker", "take")
 	unrelated := f.post(t, poster, "unrelated", `{"kind":"work","action":"review"}`)
-	work := f.post(t, poster, "example", `{"kind":"work","action":"uppercase","task":"uppercase-demo","text":"Hello, whiteboard!"}`)
+	work := f.post(t, poster, "example", `{"schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"uppercase-demo","text":"Hello, whiteboard!"}`)
 
 	cert := filepath.Join(t.TempDir(), "whiteboard.pem")
 	trust := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.server.Certificate().Raw})
@@ -58,11 +58,11 @@ func TestExampleWorkerTakesMatchingWorkAndPostsResult(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("wanted one result, got %d", len(results))
 	}
-	var payload struct{ SourceEntryID, Text string }
+	var payload struct{ Schema, SourceEntryID, Text string }
 	if err := json.Unmarshal(results[0].Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.SourceEntryID != work.ID || payload.Text != "HELLO, WHITEBOARD!" {
+	if payload.Schema != "whiteboard/uppercase-result@1" || payload.SourceEntryID != work.ID || payload.Text != "HELLO, WHITEBOARD!" {
 		t.Fatalf("unexpected result: %+v", payload)
 	}
 }

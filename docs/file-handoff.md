@@ -43,6 +43,7 @@ Connect with the maintainer token and paste this JSON into **Post entry**. The n
 
 ```json
 {
+  "schema": "whiteboard/uppercase-file-work@1",
   "kind": "work",
   "action": "uppercase-file",
   "task": "transcript-demo",
@@ -88,14 +89,14 @@ If the Compose filestore certificate expires, run `docker compose restart files`
 
 Start with the [draft-and-review handoff](worker-integration.md#run-a-draft-and-review-handoff). If the writer stops just after Take, inspect its claim in Activity and check for a linked revision before reposting. The replacement gets a new ID. From a later output, follow **View source work** to its claim. If that claim was a repost, **View original take** opens the interrupted attempt.
 
-To hand the reviewed draft to the file worker, upload the revision text as a transcript. Post an `uppercase-file` job with the same task, the transcript URI, and the draft review's entry ID as `sourceEntryId`. The worker links its result to the file job it actually took.
+To hand the reviewed draft to the file worker, upload the revision text as a transcript. Post an `uppercase-file` job with the same task, the transcript URI, and the draft review's entry ID as `sourceEntryId`. The worker posts `whiteboard/uppercase-file-result@1` and links it to the file job it took.
 
 If the file worker stops after PUT and before Post, Activity shows the claim and input URI. Use the taken work entry ID to look for `report-entry-<id>-*.txt` in the configured filestore directory. For a replacement claim, use the replacement entry ID. Check that the candidate contains the uppercase transcript and that Activity has no result for that claim. A maintainer can then Post a result with the same task, the taken entry ID as `sourceEntryId`, and the verified read URL as `report.uri`. If the output cannot be verified, repost the work and retain the unlinked file for reconciliation. Older reports have only a random suffix and require separate evidence to identify.
 
 For human acceptance, open the result's report with the reviewer login and check its contents against the reviewed draft. With the editor's board token, post an entry such as the following, substituting the actual task, result ID, and verified report URI.
 
 ```json
-{"kind":"acceptance","task":"draft-review-demo","title":"Accepted reviewed draft","sourceEntryId":"11","report":{"uri":"https://127.0.0.1:8443/report-example.txt"}}
+{"schema":"whiteboard/artifact-acceptance@1","kind":"acceptance","task":"draft-review-demo","title":"Accepted reviewed draft","sourceEntryId":"11","report":{"uri":"https://127.0.0.1:8443/report-example.txt"}}
 ```
 
 ## Restore the board and filestore together

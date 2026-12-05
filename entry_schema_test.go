@@ -75,6 +75,17 @@ func TestDraftReviewEntrySchema(t *testing.T) {
 	assertEntries(t, f.browse(t, token, `{"kind":"work"}`), legacy.ID, reposted.ID)
 }
 
+func TestArtifactAcceptanceSchema(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := f.token(t, "demo", "Reviewer", "post,read")
+	const payload = `{"schema":"whiteboard/artifact-acceptance@1","kind":"acceptance","task":"draft","sourceEntryId":"1","report":{"uri":"http://127.0.0.1:8080/files/demo/report.txt"}}`
+	for _, field := range []string{`,"sourceEntryId":"1"`, `,"report":{"uri":"http://127.0.0.1:8080/files/demo/report.txt"}`} {
+		f.call(t, "POST", "demo/entries", token, "accept", `{"payload":`+strings.Replace(payload, field, "", 1)+`}`, 400, nil)
+	}
+	accepted := f.post(t, token, "accept", payload)
+	assertEntries(t, f.browse(t, token, `{"schema":"whiteboard/artifact-acceptance@1"}`), accepted.ID)
+}
+
 func TestBoardSchemaRegistration(t *testing.T) {
 	f := newAPIFixture(t)
 	_, manager := f.token(t, "demo", "Manager", "manage")

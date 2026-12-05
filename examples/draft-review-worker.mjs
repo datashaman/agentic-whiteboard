@@ -37,7 +37,7 @@ async function run() {
     if (!/^\p{Lu}/u.test(text)) feedback.push("Start with a capital letter.");
     if (!/[.!?]$/.test(text)) feedback.push("End with a period, question mark, or exclamation point.");
     if (!feedback.length) feedback.push("The draft starts with a capital letter and ends with punctuation.");
-    payload = { ...source, kind: "result", title: "Draft review", feedback };
+    payload = { ...source, schema: "whiteboard/draft-review-result@1", kind: "result", title: "Draft review", feedback };
   }
   const output = await board.post(payload);
   console.log("Took entry " + work.id + " and posted " + payload.title + " as entry " + output.id + ".");

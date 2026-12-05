@@ -14,6 +14,7 @@ test("the draft writer can stop after Take and hand off a recovered draft to the
   const token = process.env.WHITEBOARD_E2E_BROWSER_TOKEN;
   const issue = "9007199254740993";
   const draft = {
+    schema: "whiteboard/revise-draft-work@1",
     kind: "work", action: "revise-draft", task: "draft-review-demo",
     title: "Revise the release note", text: "  the release notes are ready for review  ",
     issue: JSON.rawJSON(issue),
@@ -71,6 +72,7 @@ test("the draft writer can stop after Take and hand off a recovered draft to the
   const review = events.find(event => event.operation === "post" && event.entry.payload.title === "Draft review");
   expect(review).toMatchObject({
     actor: "Draft reviewer", entry: { payload: {
+      schema: "whiteboard/draft-review-result@1",
       sourceEntryId: revision.entry.id,
       feedback: ["The draft starts with a capital letter and ends with punctuation."],
     } },

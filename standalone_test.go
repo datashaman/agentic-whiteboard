@@ -22,6 +22,7 @@ func TestSQLiteContract(t *testing.T) {
 		{"Retries", TestConcurrentRetriesShareOneMutation}, {"Restart", TestHistoryPreservesSuccessfulMutationsAndReplayAcrossRestart},
 		{"Recovery", TestPermissionsAndRecoveryAreBoardScoped}, {"Pagination", TestPagedListsKeepFullEntryAvailable}, {"Wait", TestWaitTimesOutOrCompletesAfterAMatchingPost},
 		{"EntrySchema", TestDraftReviewEntrySchema},
+		{"ArtifactAcceptance", TestArtifactAcceptanceSchema},
 		{"BoardSchemas", TestBoardSchemaRegistration},
 		{"TypedBugTriage", TestTypedBugTriageRoundTrip},
 	} {

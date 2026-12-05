@@ -20,7 +20,7 @@ curl --fail-with-body "$BOARD_URL/entries" \
   -H "Authorization: Bearer $POST_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: uppercase-demo-post-1' \
-  --data '{"payload":{"kind":"work","action":"uppercase","task":"uppercase-demo","issue":42,"title":"Uppercase a message","text":"Hello, whiteboard!"}}'
+  --data '{"payload":{"schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"uppercase-demo","issue":42,"title":"Uppercase a message","text":"Hello, whiteboard!"}}'
 ```
 
 Run the worker from the repository root with Node.js 22 or later. The example workers use its exact JSON support to forward numeric fields without rounding.
@@ -51,6 +51,7 @@ Connect to the board with your maintainer token and paste this JSON into **Post 
 
 ```json
 {
+  "schema": "whiteboard/revise-draft-work@1",
   "kind": "work",
   "action": "revise-draft",
   "task": "draft-review-demo",
@@ -77,6 +78,8 @@ BOARD_TOKEN="$DRAFT_REVIEWER_TOKEN" node examples/draft-review-worker.mjs review
 The writer cleans up the sentence and posts it as work for the reviewer. The reviewer checks capitalization and punctuation and posts feedback as a result. Both roles use deterministic text rules and run with Node.js and their board tokens. Refresh **Tasks** to see the card under **Result posted**. In **Activity**, the revision and the review each carry the ID of the entry that worker took.
 
 The writer declares `"schema": "whiteboard/draft-review-work@1"` in its review job. On Post, the board checks that `kind` is `work`, `action` is `review-draft`, and `task` and `text` are nonblank strings. `sourceEntryId` is optional. A declared schema lives in the payload and can be used in an ordinary matching pattern. String schema IDs under `whiteboard/` are reserved for built-in schemas, and an unknown ID in that namespace returns HTTP 400. Untyped jobs can still be posted and reviewed. See the [draft-review schema](../schemas/draft-review-work-v1.json).
+
+The reviewer posts `whiteboard/draft-review-result@1` with an entry ID and feedback. The uppercase worker posts `whiteboard/uppercase-result@1` with an entry ID and the transformed text. See the [built-in schema definitions](../schemas/).
 
 ## Define a schema for your board
 

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema",
+    "kind",
+    "task",
+    "sourceEntryId",
+    "text"
+  ],
+  "properties": {
+    "schema": {
+      "const": "whiteboard/uppercase-result@1"
+    },
+    "kind": {
+      "const": "result"
+    },
+    "task": {
+      "type": "string",
+      "pattern": "[^\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
+    },
+    "sourceEntryId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "text": {
+      "type": "string"
+    }
+  }
+}

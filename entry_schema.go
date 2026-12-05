@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"database/sql"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -15,11 +15,33 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-//go:embed schemas/draft-review-work-v1.json
-var draftReviewSchemaJSON []byte
+//go:embed schemas/*.json
+var builtInSchemaFiles embed.FS
 
-var draftReviewSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	return compileEntrySchema(draftReviewSchemaJSON)
+var builtInSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
+	files := map[string]string{
+		"whiteboard/draft-review-work@1":     "draft-review-work-v1.json",
+		"whiteboard/revise-draft-work@1":     "revise-draft-work-v1.json",
+		"whiteboard/draft-review-result@1":   "draft-review-result-v1.json",
+		"whiteboard/uppercase-work@1":        "uppercase-work-v1.json",
+		"whiteboard/uppercase-result@1":      "uppercase-result-v1.json",
+		"whiteboard/uppercase-file-work@1":   "uppercase-file-work-v1.json",
+		"whiteboard/uppercase-file-result@1": "uppercase-file-result-v1.json",
+		"whiteboard/artifact-acceptance@1":   "artifact-acceptance-v1.json",
+	}
+	compiled := make(map[string]*jsonschema.Schema, len(files))
+	for id, filename := range files {
+		definition, err := builtInSchemaFiles.ReadFile("schemas/" + filename)
+		if err != nil {
+			return nil, err
+		}
+		schema, err := compileEntrySchema(definition)
+		if err != nil {
+			return nil, err
+		}
+		compiled[id] = schema
+	}
+	return compiled, nil
 })
 
 func compileEntrySchema(definition []byte) (*jsonschema.Schema, error) {
@@ -48,10 +70,15 @@ func validateEntrySchema(payload json.RawMessage, lookup func(string) pgx.Row) e
 	id, _ := fields["schema"].(string)
 	var compiled *jsonschema.Schema
 	switch {
-	case id == "whiteboard/draft-review-work@1":
-		compiled, err = draftReviewSchema()
 	case strings.HasPrefix(id, "whiteboard/"):
-		return invalidRequest("unknown entry schema")
+		builtIn, err := builtInSchemas()
+		if err != nil {
+			return err
+		}
+		compiled = builtIn[id]
+		if compiled == nil {
+			return invalidRequest("unknown entry schema")
+		}
 	case strings.HasPrefix(id, "board/"):
 		if !boardSchemaID.MatchString(id) {
 			return invalidRequest("invalid board schema ID")
