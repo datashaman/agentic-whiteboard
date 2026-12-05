@@ -105,10 +105,31 @@ func (a *api) addAgent(w http.ResponseWriter, r *http.Request, access boardAcces
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id, "token": token})
 }
 
+type agentNameRows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}
+
+func checkAgentName(rows agentNameRows, name string) error {
+	for rows.Next() {
+		var existing string
+		if err := rows.Scan(&existing); err != nil {
+			return err
+		}
+		if strings.EqualFold(strings.TrimSpace(existing), name) {
+			return &apiError{http.StatusConflict, "agent_name_in_use", "An active agent already uses that name."}
+		}
+	}
+	return rows.Err()
+}
+
+const activeAgentNames = "SELECT actor FROM agents JOIN tokens t ON t.id=agents.token_id WHERE t.board="
+
 func (a *api) issueAgent(ctx context.Context, access boardAccess, name string, permissions []string, digest []byte) (string, error) {
 	var id string
 	if a.local == nil {
-		tx, err := a.db.Begin(ctx)
+		tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 		if err != nil {
 			return "", err
 		}
@@ -121,7 +142,17 @@ func (a *api) issueAgent(ctx context.Context, access boardAccess, name string, p
 		if err != nil {
 			return "", err
 		}
-		if err = access.checkArchive(tx.QueryRow(ctx, boardState+" FOR SHARE", access.ID)); err != nil {
+		// Serialize registrations on the board so concurrent requests cannot use the same name.
+		if err = access.checkArchive(tx.QueryRow(ctx, boardState+" FOR NO KEY UPDATE", access.ID)); err != nil {
+			return "", err
+		}
+		names, err := tx.Query(ctx, activeAgentNames+"$1 AND t.revoked_at IS NULL", access.ID)
+		if err != nil {
+			return "", err
+		}
+		err = checkAgentName(names, name)
+		names.Close()
+		if err != nil {
 			return "", err
 		}
 		err = tx.QueryRow(ctx, `WITH issued AS (
@@ -146,6 +177,15 @@ func (a *api) issueAgent(ctx context.Context, access boardAccess, name string, p
 		return "", err
 	}
 	if err = access.checkArchive(tx.QueryRowContext(ctx, boardState, access.ID)); err != nil {
+		return "", err
+	}
+	names, err := tx.QueryContext(ctx, activeAgentNames+"? AND NOT t.revoked", access.ID)
+	if err != nil {
+		return "", err
+	}
+	err = checkAgentName(names, name)
+	names.Close()
+	if err != nil {
 		return "", err
 	}
 	err = tx.QueryRowContext(ctx, "INSERT INTO tokens(board,actor,digest,permissions) VALUES(?,?,?,?) RETURNING id", access.ID, name, digest, strings.Join(permissions, ",")).Scan(&id)

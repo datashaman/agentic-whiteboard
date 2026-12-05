@@ -128,28 +128,55 @@
         <ul id="file-list" class="list file-list" aria-label="Board files"></ul>
       </section>
       <section id="agents" class="record-view" aria-label="Agents" hidden>
-        <form id="agent-form" class="sheet query-form">
-          <div class="stack field">
-            <label for="agent-name">Agent name</label>
-            <input id="agent-name" maxlength="200" required>
-            <label><input id="agent-read" type="checkbox"> Allow reading entries and files</label>
+        <div id="agent-toolbar" class="controls">
+          <div class="stack field agent-board-url">
+            <label for="agent-board-url"><code>BOARD_URL</code></label>
+            <div class="controls">
+              <input id="agent-board-url" readonly>
+              <button id="copy-agent-board-url" type="button">Copy BOARD_URL</button>
+            </div>
           </div>
-          <button id="add-agent" type="submit" class="primary">Add agent</button>
-        </form>
-        <div id="agent-credentials" class="sheet empty stack" hidden>
-          <p>Set BOARD_URL and BOARD_TOKEN in the agent’s environment. Copy the token now.</p>
-          <label for="agent-url">Board API URL</label>
-          <input id="agent-url" readonly>
-          <label for="agent-token">Agent token</label>
-          <input id="agent-token" readonly>
-          <button id="clear-agent-token" type="button">Done</button>
+          <button id="open-agent-dialog" type="button" class="primary" aria-haspopup="dialog">Add agent</button>
         </div>
+        <label class="agent-read-option" id="agent-revoked-filter" hidden>
+          <input id="show-revoked-agents" type="checkbox"> <span>Show revoked</span>
+        </label>
         <p id="agent-status" class="hint" role="status" hidden></p>
         <ul id="agent-list" class="list file-list" aria-label="Board agents"></ul>
       </section>
       <p id="post-access" class="empty sheet" hidden>This access token can post entries. Read access is required to view tasks, live entries, and activity.</p>
     </div>
   </main>
+
+  <dialog id="agent-dialog" class="sheet" aria-labelledby="agent-dialog-title">
+    <div class="stack">
+      <h2 id="agent-dialog-title">Add agent</h2>
+      <p id="agent-error" class="notice error" role="alert" hidden></p>
+      <form id="agent-form" class="stack">
+        <div class="stack field">
+          <label for="agent-name">Agent name</label>
+          <input id="agent-name" maxlength="200" required autofocus>
+        </div>
+        <label class="agent-read-option"><input id="agent-read" type="checkbox"> <span>Allow reading entries and files</span></label>
+        <div class="controls dialog-actions">
+          <button id="cancel-agent" type="button">Cancel</button>
+          <button id="add-agent" type="submit" class="primary">Create agent</button>
+        </div>
+      </form>
+      <div id="agent-credentials" class="stack" hidden>
+        <p>Set <code>BOARD_TOKEN</code> in the agent’s environment.</p>
+        <div class="stack field">
+          <label for="agent-token"><code>BOARD_TOKEN</code></label>
+          <input id="agent-token" readonly>
+        </div>
+        <div class="controls dialog-actions">
+          <span id="agent-copy-status" class="hint" role="status" hidden></span>
+          <button id="copy-agent-token" type="button">Copy BOARD_TOKEN</button>
+          <button id="clear-agent-token" type="button" class="primary">Done</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="create-board" class="sheet" aria-labelledby="create-board-title">
     <div class="stack">

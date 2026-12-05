@@ -22,14 +22,39 @@ test("a board manager can issue, observe and revoke an agent credential", async 
   await page.getByLabel("Access token").fill(manager);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const panel = page.getByRole("region", { name: "Agents", exact: true });
-  await expect(panel.getByText("No agents connected yet.")).toBeVisible();
-  await panel.getByLabel("Agent name").fill(name);
-  await panel.getByRole("button", { name: "Add agent", exact: true }).click();
-  await expect(panel.getByLabel("Board API URL")).toHaveValue(new URL(api, page.url()).href);
-  const token = await panel.getByLabel("Agent token").inputValue();
+  await expect(panel.getByText("No active agents.")).toBeVisible();
+  const boardURL = new URL(api, page.url()).href;
+  await expect(panel.getByLabel("BOARD_URL")).toHaveValue(boardURL);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await panel.getByRole("button", { name: "Copy BOARD_URL", exact: true }).click();
+  await expect(page.getByText("BOARD_URL copied.", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardURL);
+  const open = panel.getByRole("button", { name: "Add agent", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Add agent" });
+  await expect(panel.getByLabel("Agent name")).toHaveCount(0);
+  await open.click();
+  await expect(dialog.getByLabel("Agent name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  await open.click();
+  await dialog.getByLabel("Agent name").fill(name);
+  await dialog.getByRole("button", { name: "Create agent", exact: true }).click();
+  await expect(dialog.getByLabel("BOARD_TOKEN")).toBeVisible();
+  const token = await dialog.getByLabel("BOARD_TOKEN").inputValue();
   expect(token).toBeTruthy();
-  await panel.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(panel.getByLabel("Agent token")).toBeHidden();
+  await dialog.getByRole("button", { name: "Copy BOARD_TOKEN", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("BOARD_TOKEN copied.");
+  expect(await page.evaluate(async expected => (await navigator.clipboard.readText()) === expected, token)).toBe(true);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#agent-token")).toHaveValue("");
+  await open.click();
+  await dialog.getByLabel("Agent name").fill("  " + name.toLowerCase() + "  ");
+  await dialog.getByRole("button", { name: "Create agent", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("An active agent already uses that name.");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
 
   const details = await request.get(api, { headers: auth(token) });
   expect(await details.json()).toMatchObject({ actor: name, permissions: ["post", "take"] });
@@ -55,8 +80,22 @@ test("a board manager can issue, observe and revoke an agent credential", async 
 
   await page.reload();
   await expect(panel.getByText(/Last activity/)).toBeVisible();
-  await expect(panel.getByLabel("Agent token")).toBeHidden();
+  await expect(dialog).toBeHidden();
   await panel.getByRole("button", { name: "Revoke access for " + name }).click();
-  await expect(panel.getByText(/Revoked/, { exact: false })).toBeVisible();
+  await expect(panel.getByText("No active agents.")).toBeVisible();
+  const row = panel.getByRole("list", { name: "Board agents" }).getByText(name, { exact: true });
+  await expect(row).toBeHidden();
+  const showRevoked = panel.getByRole("checkbox", { name: "Show revoked" });
+  await showRevoked.check();
+  await expect(row).toBeVisible();
+  await showRevoked.uncheck();
+  await expect(row).toBeHidden();
   expect((await request.get(api, { headers: auth(token) })).status()).toBe(401);
+
+  const replacements = await Promise.all([name, name.toUpperCase()].map(name =>
+    request.post(agents, { headers: auth(manager), data: { name } })
+  ));
+  expect(replacements.map(response => response.status()).sort()).toEqual([201, 409]);
+  const registry = await (await request.get(agents, { headers: auth(manager) })).json();
+  expect(registry.map(agent => agent.revoked)).toEqual([true, false]);
 });

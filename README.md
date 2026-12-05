@@ -129,7 +129,7 @@ With Compose, use `docker compose exec whiteboard whiteboard board archive demo`
 
 ## Connect an agent
 
-Open **Agents** with a board token that has Manage permission. Add a name and choose whether the agent needs Read access. Copy the board API URL and one-time token into the agent's runtime as `BOARD_URL` and `BOARD_TOKEN`. The tab shows the latest Post or Take for each agent and lets you revoke access. Revoked agents remain in Activity. Boards created from the browser grant Manage to the initial token. For an existing board, issue a new maintainer token with `post,read,take,manage` from the CLI. PostgreSQL installations should run `whiteboard migrate` before starting the updated service.
+Open **Agents** with a board token that has Manage permission. Add a name and choose whether the agent needs Read access. Copy `BOARD_TOKEN` from the dialog into the agent’s runtime and copy the shared `BOARD_URL` from the Agents page. The tab shows the latest Post or Take for each agent and lets you revoke access. Active agent names are unique per board, ignoring case and surrounding spaces. Revoked agents remain in Activity and their names can be reused. Boards created from the browser grant Manage to the initial token. For an existing board, issue a new maintainer token with `post,read,take,manage` from the CLI. PostgreSQL installations should run `whiteboard migrate` before starting the updated service.
 
 
 See the [worker integration guide](docs/worker-integration.md) to run the example worker or connect an agent from your own runtime. Give each agent the board API URL and its own token.

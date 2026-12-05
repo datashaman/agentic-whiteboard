@@ -71,12 +71,17 @@ const fileStatus = element('file-status');
 const fileForm = element<HTMLFormElement>('file-upload');
 const artifact = element<HTMLInputElement>('artifact');
 const uploadButton = element<HTMLButtonElement>('upload-artifact');
+const agentDialog = element<HTMLDialogElement>('agent-dialog');
+const agentError = element('agent-error');
+const addAgent = element<HTMLButtonElement>('add-agent');
+const cancelAgent = element<HTMLButtonElement>('cancel-agent');
 const agentForm = element<HTMLFormElement>('agent-form');
 const agentList = element('agent-list');
 const agentStatus = element('agent-status');
+const showRevokedAgents = element<HTMLInputElement>('show-revoked-agents');
 const agentCredentials = element('agent-credentials');
 const agentToken = element<HTMLInputElement>('agent-token');
-const agentURL = element<HTMLInputElement>('agent-url');
+const agentBoardURL = element<HTMLInputElement>('agent-board-url');
 const createBoardDialog = element<HTMLDialogElement>('create-board');
 const createBoardForm = element<HTMLFormElement>('create-board-form');
 const createBoardFields = element<HTMLFieldSetElement>('create-board-fields');
@@ -181,10 +186,11 @@ function disconnect(reason = '') {
   eventList.replaceChildren();
   fileList.replaceChildren();
   fileForm.reset();
-  agentForm.reset();
+  agentDialog.close();
   agentList.replaceChildren();
+  showRevokedAgents.checked = false;
+  element('agent-revoked-filter').hidden = true;
   message(agentStatus);
-  clearAgentToken();
   message(fileStatus);
   renderActivityNotice(false);
   for (const lane of lanes) lane.querySelector('.cards')!.replaceChildren();
@@ -479,7 +485,7 @@ function render(session: Session) {
   const files = board.localFiles && (read || has(session, 'post'));
   const manage = has(session, 'manage');
   const canView = current.view === 'files' ? files : current.view === 'agents' ? manage : read || has(session, 'take');
-  agentForm.hidden = !manage || board.archived;
+  element('open-agent-dialog').hidden = board.archived;
   const view = canView ? current.view : undefined;
   fileForm.hidden = !has(session, 'post');
   uploadButton.disabled = session.mutating;
@@ -627,17 +633,55 @@ function agentPath(session: Session) {
   return '/api/boards/' + encodeURIComponent(session.view.board.id) + '/agents';
 }
 
-function clearAgentToken() {
+element('copy-agent-board-url').onclick = async () => {
+  const session = active;
+  try {
+    await navigator.clipboard.writeText(agentBoardURL.value);
+    if (active === session) announce('BOARD_URL copied.');
+  } catch {
+    if (active !== session) return;
+    agentBoardURL.select();
+    announce('', 'Clipboard access failed. Copy the selected BOARD_URL.');
+  }
+};
+element('open-agent-dialog').onclick = () => agentDialog.showModal();
+cancelAgent.onclick = () => agentDialog.close();
+const agentCopyStatus = element('agent-copy-status');
+element('copy-agent-token').onclick = async () => {
+  message(agentError);
+  message(agentCopyStatus);
+  try {
+    await navigator.clipboard.writeText(agentToken.value);
+    if (agentDialog.open) message(agentCopyStatus, 'BOARD_TOKEN copied.');
+  } catch {
+    if (!agentDialog.open) return;
+    agentToken.select();
+    message(agentError, 'Clipboard access failed. Copy the selected text.');
+  }
+};
+element('clear-agent-token').onclick = () => agentDialog.close();
+agentDialog.oncancel = event => {
+  if (addAgent.disabled) event.preventDefault();
+};
+agentDialog.onclose = () => {
+  agentForm.reset();
+  agentForm.hidden = false;
   agentCredentials.hidden = true;
-  delete agentCredentials.dataset.id;
   agentToken.value = '';
-  agentURL.value = '';
+  message(agentCopyStatus);
+  message(agentError);
+};
+
+function filterAgents() {
+  const revoked = agentList.querySelectorAll<HTMLElement>('[data-revoked]');
+  element('agent-revoked-filter').hidden = revoked.length === 0;
+  for (const row of revoked) row.hidden = !showRevokedAgents.checked;
+  const visible = agentList.children.length - (showRevokedAgents.checked ? 0 : revoked.length);
+  agentList.hidden = visible === 0;
+  message(agentStatus, visible ? '' : 'No active agents.');
 }
 
-element('clear-agent-token').onclick = () => {
-  clearAgentToken();
-  element('agent-name').focus();
-};
+showRevokedAgents.onchange = filterAgents;
 
 async function loadAgents(session: Session, signal: AbortSignal) {
   const response = await boardRequest(session, agentPath(session), { signal });
@@ -646,6 +690,7 @@ async function loadAgents(session: Session, signal: AbortSignal) {
   if (signal.aborted) return;
   const rows = agents.map(agent => {
     const row = node('li', 'file-row');
+    if (agent.revoked) row.dataset.revoked = '';
     const details = node('div', 'stack');
     const state = agent.revoked ? 'Revoked' : agent.lastActivity
       ? 'Last activity ' + clockFormat.format(new Date(agent.lastActivity)) : 'No activity yet';
@@ -658,7 +703,6 @@ async function loadAgents(session: Session, signal: AbortSignal) {
           try {
             await boardRequest(session, agentPath(session) + '/' + agent.id, { method: 'DELETE' });
             if (active !== session) return;
-            if (agentCredentials.dataset.id === agent.id) clearAgentToken();
             announce('Revoked access for ' + agent.name + '.');
             await refresh(session);
           } catch (error) {
@@ -672,31 +716,34 @@ async function loadAgents(session: Session, signal: AbortSignal) {
     return row;
   });
   agentList.replaceChildren(...rows);
-  message(agentStatus, agents.length ? '' : 'No agents connected yet.');
+  filterAgents();
 }
 
 agentForm.onsubmit = async event => {
   event.preventDefault();
   const session = active;
   if (!session || !has(session, 'manage') || session.view.board.archived) return;
-  await mutate(session, element<HTMLButtonElement>('add-agent'), async () => {
+  await mutate(session, addAgent, async () => {
+    cancelAgent.disabled = true;
+    message(agentError);
     try {
       const name = element<HTMLInputElement>('agent-name').value.trim();
       const read = element<HTMLInputElement>('agent-read').checked;
       const response = await boardRequest(session, agentPath(session), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, read }),
       });
-      const { token, id } = await response.json();
+      const { token } = await response.json();
       if (active !== session) return;
       agentForm.reset();
-      agentURL.value = new URL(session.api.url, location.origin).href;
       agentToken.value = token;
-      agentCredentials.dataset.id = id;
+      agentForm.hidden = true;
       agentCredentials.hidden = false;
-      if (session.view.current.view === 'agents') agentToken.focus();
+      agentToken.focus();
       await refresh(session);
     } catch (error) {
-      report(session, error);
+      report(session, error, agentError);
+    } finally {
+      cancelAgent.disabled = false;
     }
   });
 };
@@ -855,6 +902,7 @@ async function connect({ slug, token }: BoardConnection, moveFocus = false) {
     saveConnection({ slug: board.id, token });
     tokenInput.value = '';
     boardName.textContent = board.name;
+    agentBoardURL.value = new URL(api.url, location.origin).href;
     document.title = board.name + ' · Agentic Whiteboard';
     element('board-path').textContent = '/boards/' + board.id;
     const actor = element('actor');
