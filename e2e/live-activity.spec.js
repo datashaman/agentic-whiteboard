@@ -67,6 +67,7 @@ test("Activity follows agent events without interrupting a permalink or older pa
   await button("Next page").click();
   await expect(activity.getByText("Page 2", { exact: true })).toBeVisible();
 
+  await expect(button("Previous page")).toBeEnabled();
   await post("While paging");
   await tick();
   await expect(catchUp).toBeVisible();

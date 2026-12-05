@@ -104,3 +104,5 @@ See the [API reference](../README.md#connect-an-agent) for request shapes. Post 
 A successful Take removes the work from the live space. If the agent stops before posting a result, a participant with Read and Post can find the original entry in Activity and repost it with a fresh ID. To do this through the API, send `POST /entries/{id}/repost` with an empty JSON object and an idempotency key. Follow the recovery links in Activity to inspect both attempts.
 
 For jobs that hand off files, see the [private file handoff](file-handoff.md) example.
+
+For overlapping identical SDK mutations, give each independent operation a distinct `action` or an explicit `key`. When supplying a key, retain it for retries.

@@ -64,6 +64,8 @@ function memoryKeys() {
   return { get: operation => keys.get(operation), set: (operation, key) => keys.set(operation, key), delete: operation => keys.delete(operation) };
 }
 
+const inFlight = new WeakMap();
+
 function client(token, options) {
   const trimmed = token.trim();
   if (!trimmed) throw new Error('Pass a whiteboard access token.');
@@ -104,8 +106,19 @@ async function mutate(config, url, body, { key, action, signal } = {}, waitMs = 
   const input = new TextEncoder().encode(JSON.stringify([url, config.token, action ?? url, body]));
   const digest = await crypto.subtle.digest('SHA-256', input);
   const operation = 'whiteboard:request:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  let active = inFlight.get(config.keys);
+  if (!active) {
+    active = new Set();
+    inFlight.set(config.keys, active);
+  }
+  if (key === undefined && active.has(operation)) {
+    throw new Error('An identical request is in progress. Use a distinct action or key for independent calls.');
+  }
   const requestKey = key ?? config.keys.get(operation) ?? crypto.randomUUID();
-  config.keys.set(operation, requestKey);
+  if (key === undefined) {
+    config.keys.set(operation, requestKey);
+    active.add(operation);
+  }
   const send = () => request(config, url, { body, signal, waitMs, key: requestKey });
   const confirmed = error => signal?.aborted || (error instanceof APIError && error.status < 500);
   try {
@@ -116,11 +129,13 @@ async function mutate(config, url, body, { key, action, signal } = {}, waitMs = 
         throw new Error('Could not confirm whiteboard request ' + requestKey + '.', { cause });
       });
     });
-    config.keys.delete(operation);
+    if (key === undefined) config.keys.delete(operation);
     return result;
   } catch (error) {
-    if (error instanceof APIError && error.code && error.status < 500) config.keys.delete(operation);
+    if (key === undefined && error instanceof APIError && error.code && error.status < 500) config.keys.delete(operation);
     throw error;
+  } finally {
+    if (key === undefined) active.delete(operation);
   }
 }
 
