@@ -58,7 +58,7 @@ test("the draft writer can stop after Take and hand off a recovered draft to the
   const history = await request.get(api + "/history", { headers: { Authorization: "Bearer " + token } });
   await expect(history).toBeOK();
   const { events } = parseExactJSON(await history.text());
-  const replacement = events.find(event => event.repostedFrom === original.id);
+  const replacement = events.find(event => event.operation === "post" && event.repostedFrom === original.id);
   expect(replacement?.entry.payload).toEqual(draft);
   const revision = events.find(event => event.operation === "post" && event.entry.payload.action === "review-draft");
   expect(revision).toMatchObject({
@@ -102,6 +102,9 @@ test("the draft writer can stop after Take and hand off a recovered draft to the
     await linked.getByRole("link", { name: "View source work (entry " + replacement.entry.id + ")" }).click();
     await expect(linked.locator("summary")).toContainText(/Draft writer\s*took\s*Revise the release note/);
     await expect(record).toContainText(draft.text);
+    await linked.getByRole("button", { name: "View original take (entry " + original.id + ")" }).click();
+    await expect(shared).toHaveURL(new URL(board + "?entry=" + original.id + "&event=take", shared.url()).href);
+    await expect(linked.getByRole("button", { name: "View latest repost (entry " + replacement.entry.id + ")" })).toBeVisible();
   } finally {
     await observer.close();
   }
