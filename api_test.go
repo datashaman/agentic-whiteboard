@@ -847,3 +847,59 @@ func TestWaitChecksAtDeadline(t *testing.T) {
 		}
 	})
 }
+
+func TestUnpairedSurrogateIdentity(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := f.token(t, "demo", "Worker", "post,read,take")
+	payload := `{"\ud800":{"value":["x\udfff😀\/",120]},"issue":"\ud800","kind":"work","task":"demo"}`
+	first := f.post(t, token, "one", payload)
+	second := f.post(t, token, "two", `{"issue":"�"}`)
+	pattern := `{"\uD800":{"value":["\u0078\uDFFF\ud83d\ude00/",1.2e2]}}`
+	assertEntries(t, f.browse(t, token, pattern), first.ID)
+	assertEntries(t, f.browse(t, token, `{"issue":"�"}`), second.ID)
+	var overview struct{ Issues []json.RawMessage }
+	f.call(t, "GET", "demo/overview?tasks=1", token, "", "", 200, &overview)
+	if !slices.ContainsFunc(overview.Issues, func(v json.RawMessage) bool { return string(v) == `"\ud800"` }) {
+		t.Fatalf("overview lost surrogate: %s", overview.Issues)
+	}
+	f.call(t, "POST", "demo/entries", token, "one", `{"payload":`+strings.ReplaceAll(payload, `\ud800`, "�")+`}`, 409, nil)
+	var taken observedEntry
+	f.call(t, "POST", "demo/take", token, "claim", `{"pattern":{"issue":"\ud800"}}`, 200, &taken)
+	if taken.ID != first.ID {
+		t.Fatal(taken.ID)
+	}
+	f.call(t, "POST", "demo/take", token, "claim", `{"pattern":{"issue":"�"}}`, 409, nil)
+
+	// Restore the pre-upgrade representations, including a Take whose original
+	// pattern can no longer be recovered from the event.
+	old, err := legacyObject(json.RawMessage(payload), "payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err = f.db.Exec(ctx, "UPDATE entries SET match_data=$1 WHERE id=$2::text::bigint", old, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.Exec(ctx, "UPDATE events SET inputs=$1 WHERE entry_id=$2::text::bigint AND operation='post'", old, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.Exec(ctx, `UPDATE events SET inputs=jsonb_set(inputs,'{pattern}', $1) WHERE operation='take'`, json.RawMessage(`{"\"issue\"":"\"�\""}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.Exec(ctx, "DELETE FROM schema_migrations WHERE name='unicode-matching'"); err != nil {
+		t.Fatal(err)
+	}
+	f.operator(t, "migrate")
+	f.operator(t, "migrate")
+	if replay := f.post(t, token, "one", payload); replay.ID != first.ID {
+		t.Fatal(replay.ID)
+	}
+	f.call(t, "POST", "demo/take", token, "claim", `{"pattern":{"issue":"\ud800"}}`, 200, &taken)
+	if taken.ID != first.ID {
+		t.Fatal(taken.ID)
+	}
+	f.call(t, "POST", "demo/entries/"+first.ID+"/repost", token, "recover", "{}", 201, nil)
+	if len(f.browse(t, token, pattern)) != 1 {
+		t.Fatal("repost lost migrated identity")
+	}
+}

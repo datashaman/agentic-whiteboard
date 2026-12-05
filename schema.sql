@@ -49,3 +49,7 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS events_board_order ON events (board, at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    name text PRIMARY KEY
+);
