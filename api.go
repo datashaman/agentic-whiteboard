@@ -62,6 +62,9 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	mux.HandleFunc("GET /api/boards/{slug}/agents", a.withPermission("manage", a.listAgents))
 	mux.HandleFunc("POST /api/boards/{slug}/agents", a.withPermission("manage", a.addAgent))
 	mux.HandleFunc("DELETE /api/boards/{slug}/agents/{id}", a.withPermission("manage", a.revokeAgent))
+	mux.HandleFunc("GET /api/boards/{slug}/tokens", a.withPermission("manage", a.listBoardTokens))
+	mux.HandleFunc("POST /api/boards/{slug}/tokens", a.withPermission("manage", a.addBoardToken))
+	mux.HandleFunc("DELETE /api/boards/{slug}/tokens/{id}", a.withPermission("manage", a.revokeBoardToken))
 	mux.HandleFunc("GET /api/boards/{slug}/overview", a.withPermission("read", a.overview))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
@@ -79,7 +82,7 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 		mux.HandleFunc("GET /{$}", index)
 		mux.HandleFunc("GET /boards/{slug}", index)
 		mux.HandleFunc("GET /boards/{slug}/{$}", index)
-		for _, view := range []string{"tasks", "entries", "activity", "files", "agents"} {
+		for _, view := range []string{"tasks", "entries", "activity", "files", "agents", "access"} {
 			mux.HandleFunc("GET /boards/{slug}/"+view, index)
 			mux.HandleFunc("GET /boards/{slug}/"+view+"/{$}", index)
 		}

@@ -35,8 +35,8 @@ If using an existing store, upload your transcript there and substitute your fil
 Start the [whiteboard and demo board](../README.md#run-locally). In a separate shell with the same `DATABASE_URL`, issue a Take/Post token for the worker and a Read token for a second board viewer.
 
 ```sh
-go run . token issue demo 'File worker' take,post
-go run . token issue demo 'Board observer' read
+go run . access issue demo 'File worker' take,post
+go run . access issue demo 'Board observer' read
 ```
 
 Connect with the maintainer token and paste this JSON into **Post entry**. The names `document.transcript` and `report.uri` are how this example's worker understands a job.

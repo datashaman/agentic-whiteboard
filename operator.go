@@ -21,7 +21,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | token issue SLUG ACTOR post,read,take,manage | token revoke SLUG ID"
+const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID"
 
 var slugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -31,6 +31,7 @@ func runOperator(ctx context.Context, db *pgxpool.Pool, output io.Writer, args [
 
 func (a *api) operator(ctx context.Context, output io.Writer, args []string) error {
 	db := a.db
+	accessCommand := len(args) > 0 && (args[0] == "access" || args[0] == "token")
 	switch {
 	case len(args) == 1 && args[0] == "migrate":
 		if a.local != nil {
@@ -69,9 +70,15 @@ func (a *api) operator(ctx context.Context, output io.Writer, args []string) err
 			return errors.New("board not found")
 		}
 		return err
-	case len(args) == 5 && args[0] == "token" && args[1] == "issue":
+	case len(args) == 3 && accessCommand && args[1] == "list":
+		records, err := a.boardTokens(ctx, args[2], false)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(records)
+	case len(args) == 5 && accessCommand && args[1] == "issue":
 		if strings.TrimSpace(args[3]) == "" {
-			return errors.New("token issue requires a nonempty actor name")
+			return errors.New("access issue requires a nonempty actor name")
 		}
 		permissions, err := parsePermissions(args[4])
 		if err != nil {
@@ -99,10 +106,10 @@ func (a *api) operator(ctx context.Context, output io.Writer, args []string) err
 			ID    string `json:"id"`
 			Token string `json:"token"`
 		}{ID: id, Token: secret})
-	case len(args) == 4 && args[0] == "token" && args[1] == "revoke":
+	case len(args) == 4 && accessCommand && args[1] == "revoke":
 		id, err := strconv.ParseInt(args[3], 10, 64)
 		if err != nil || id < 1 {
-			return errors.New("token revoke requires a valid token ID")
+			return errors.New("access revoke requires a valid token ID")
 		}
 		if a.local != nil {
 			return a.local.update(ctx, "UPDATE tokens SET revoked=1 WHERE board=? AND id=?", args[2], id)
