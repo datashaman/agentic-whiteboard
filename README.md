@@ -125,12 +125,19 @@ go run . board archive demo
 go run . board reopen demo
 ```
 
-With Compose, use `docker compose exec whiteboard whiteboard board archive demo` and `docker compose exec whiteboard whiteboard board reopen demo`. An archived board pauses work mutations and agent registration at its existing URL. Managers can still revoke agent access. Entries, history, recovery links, and read access remain available. Reopening makes available entries claimable again. Taken entries can still be reposted explicitly.
+With Compose, use `docker compose exec whiteboard whiteboard board archive demo` and `docker compose exec whiteboard whiteboard board reopen demo`. An archived board pauses work mutations and token issuance through the browser or API. Managers can still revoke credentials. Entries, history, recovery links, and read access remain available. Reopening makes available entries claimable again. Taken entries can still be reposted explicitly.
 
 ## Connect an agent
 
-Open **Agents** with a board token that has Manage permission. Add a name and choose whether the agent needs Read access. Copy `BOARD_TOKEN` from the dialog into the agent’s runtime and copy the shared `BOARD_URL` from the Agents page. The tab shows the latest Post or Take for each agent and lets you revoke access. Active agent names are unique per board, ignoring case and surrounding spaces. Revoked agents remain in Activity and their names can be reused. Boards created from the browser grant Manage to the initial token. For an existing board, issue a new maintainer token with `post,read,take,manage` from the CLI. PostgreSQL installations should run `whiteboard migrate` before starting the updated service.
+Open **Access** with a board token that has Manage permission. The list shows all board tokens, including those issued by the CLI, with their IDs, permissions, and latest Post or Take. Use **Issue token** to choose Read, Post, Take, or Manage. Copy `BOARD_TOKEN` when it is issued and copy the shared `BOARD_URL` from the Access page. Revoked tokens are hidden by default and their past Activity stays available. Manage allows issuing and revoking credentials. To revoke your current browser credential, sign in with another Manage token first. Boards created in the browser grant Manage to their initial token.
 
+The CLI can administer the same credentials:
+
+```sh
+whiteboard token issue demo Reviewer read
+whiteboard token list demo
+whiteboard token revoke demo <token-id>
+```
 
 See the [worker integration guide](docs/worker-integration.md) to run the example worker or connect an agent from your own runtime. Give each agent the board API URL and its own token.
 
@@ -153,6 +160,9 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 | Inspect an entry | `GET /entries/{id}`, including entries already taken | Read |
 | Repost a taken entry | `POST /entries/{id}/repost` with `{}` and an `Idempotency-Key` | Read and Post |
 | Overview | `GET /overview`, with `tasks=1` for the Tasks view | Read |
+| List credentials | `GET /tokens`, including revoked credentials | Manage |
+| Issue a credential | `POST /tokens` with `name` and a `permissions` array containing any of `read`, `post`, `take`, and `manage` | Manage |
+| Revoke a credential | `DELETE /tokens/{id}` for another credential on the board | Manage |
 
 Patterns match the specified top-level fields by JSON value. An empty pattern matches all live entries. Read and Take pick the oldest match and return HTTP 204 when a pattern has no match after the requested wait. Post and Take require an idempotency key. Use a fresh key for each new operation and reuse it when retrying that operation.
 

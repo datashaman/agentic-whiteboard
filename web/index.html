@@ -62,7 +62,7 @@
           <button type="button" data-view="entries" aria-controls="entries" aria-pressed="false">Live entries</button>
           <button type="button" data-view="activity" aria-controls="activity" aria-pressed="false">Activity</button>
           <button type="button" data-view="files" aria-controls="files" aria-pressed="false" hidden>Files</button>
-          <button type="button" data-view="agents" aria-controls="agents" aria-pressed="false" hidden>Agents</button>
+          <button type="button" data-view="access" aria-controls="access" aria-pressed="false" hidden>Access</button>
         </nav>
         <div id="issue-filter" class="field issue-filter">
           <label for="issue">Issue</label>
@@ -127,52 +127,60 @@
         <p id="file-status" class="hint" role="status" hidden></p>
         <ul id="file-list" class="list file-list" aria-label="Board files"></ul>
       </section>
-      <section id="agents" class="record-view" aria-label="Agents" hidden>
-        <div id="agent-toolbar" class="controls">
-          <div class="stack field agent-board-url">
-            <label for="agent-board-url"><code>BOARD_URL</code></label>
+      <section id="access" class="record-view" aria-label="Access" hidden>
+        <div id="access-toolbar" class="controls">
+          <div class="stack field access-board-url">
+            <label for="access-board-url"><code>BOARD_URL</code></label>
             <div class="controls">
-              <input id="agent-board-url" readonly>
-              <button id="copy-agent-board-url" type="button">Copy BOARD_URL</button>
+              <input id="access-board-url" readonly>
+              <button id="copy-access-board-url" type="button">Copy BOARD_URL</button>
             </div>
           </div>
-          <button id="open-agent-dialog" type="button" class="primary" aria-haspopup="dialog">Add agent</button>
+          <div class="controls">
+            <label class="token-revoked-option" id="token-revoked-filter" hidden>
+              <input id="show-revoked-tokens" type="checkbox"> <span>Show revoked</span>
+            </label>
+            <button id="open-token-dialog" type="button" class="primary" aria-haspopup="dialog">Issue token</button>
+          </div>
         </div>
-        <label class="agent-read-option" id="agent-revoked-filter" hidden>
-          <input id="show-revoked-agents" type="checkbox"> <span>Show revoked</span>
-        </label>
-        <p id="agent-status" class="hint" role="status" hidden></p>
-        <ul id="agent-list" class="list file-list" aria-label="Board agents"></ul>
+        <p id="token-status" class="hint" role="status" hidden></p>
+        <ul id="token-list" class="list file-list" aria-label="Board tokens"></ul>
       </section>
       <p id="post-access" class="empty sheet" hidden>This access token can post entries. Read access is required to view tasks, live entries, and activity.</p>
     </div>
   </main>
 
-  <dialog id="agent-dialog" class="sheet" aria-labelledby="agent-dialog-title">
+  <dialog id="token-dialog" class="sheet" aria-labelledby="token-dialog-title">
     <div class="stack">
-      <h2 id="agent-dialog-title">Add agent</h2>
-      <p id="agent-error" class="notice error" role="alert" hidden></p>
-      <form id="agent-form" class="stack">
+      <h2 id="token-dialog-title">Issue token</h2>
+      <p id="token-error" class="notice error" role="alert" hidden></p>
+      <form id="token-form" class="stack">
         <div class="stack field">
-          <label for="agent-name">Agent name</label>
-          <input id="agent-name" maxlength="200" required autofocus>
+          <label for="token-name">Name</label>
+          <input id="token-name" maxlength="200" required autofocus>
         </div>
-        <label class="agent-read-option"><input id="agent-read" type="checkbox"> <span>Allow reading entries and files</span></label>
+        <fieldset class="stack token-permissions">
+          <legend>Permissions</legend>
+          <label><input type="checkbox" name="permission" value="read"> Read entries and files</label>
+          <label><input type="checkbox" name="permission" value="post"> Post entries and files</label>
+          <label><input type="checkbox" name="permission" value="take"> Take entries</label>
+          <label><input type="checkbox" name="permission" value="manage"> Manage access</label>
+        </fieldset>
         <div class="controls dialog-actions">
-          <button id="cancel-agent" type="button">Cancel</button>
-          <button id="add-agent" type="submit" class="primary">Create agent</button>
+          <button id="cancel-token" type="button">Cancel</button>
+          <button id="create-token" type="submit" class="primary">Create token</button>
         </div>
       </form>
-      <div id="agent-credentials" class="stack" hidden>
+      <div id="issued-token" class="stack" hidden>
         <p>Set <code>BOARD_TOKEN</code> in the agent’s environment.</p>
         <div class="stack field">
-          <label for="agent-token"><code>BOARD_TOKEN</code></label>
-          <input id="agent-token" readonly>
+          <label for="issued-token-value"><code>BOARD_TOKEN</code></label>
+          <input id="issued-token-value" readonly>
         </div>
         <div class="controls dialog-actions">
-          <span id="agent-copy-status" class="hint" role="status" hidden></span>
-          <button id="copy-agent-token" type="button">Copy BOARD_TOKEN</button>
-          <button id="clear-agent-token" type="button" class="primary">Done</button>
+          <span id="token-copy-status" class="hint" role="status" hidden></span>
+          <button id="copy-issued-token-value" type="button">Copy BOARD_TOKEN</button>
+          <button id="clear-issued-token-value" type="button" class="primary">Done</button>
         </div>
       </div>
     </div>
