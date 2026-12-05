@@ -3,6 +3,8 @@
 !go.mod
 !go.sum
 !schema.sql
+!schemas/
+!schemas/**
 !shared/
 !shared/**
 !web/

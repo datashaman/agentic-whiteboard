@@ -21,6 +21,7 @@ func TestSQLiteContract(t *testing.T) {
 		{"Read", TestReadReturnsOldestMatchWithoutTakingIt}, {"ConcurrentTake", TestConcurrentTakeClaimsOneEntryAndExactTakeKeepsItsTarget},
 		{"Retries", TestConcurrentRetriesShareOneMutation}, {"Restart", TestHistoryPreservesSuccessfulMutationsAndReplayAcrossRestart},
 		{"Recovery", TestPermissionsAndRecoveryAreBoardScoped}, {"Pagination", TestPagedListsKeepFullEntryAvailable}, {"Wait", TestWaitTimesOutOrCompletesAfterAMatchingPost},
+		{"EntrySchema", TestDraftReviewEntrySchema},
 	} {
 		t.Run(tc.name, tc.run)
 	}

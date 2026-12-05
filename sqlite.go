@@ -306,7 +306,12 @@ func (s *localStore) checkArchive(ctx context.Context, a boardAccess) error {
 }
 
 func (s *localStore) post(ctx context.Context, a boardAccess, key [32]byte, inputs, payload, match json.RawMessage, expiry *time.Time) (entry, error) {
-	return s.change(ctx, a, key, "post", inputs, func(t *localTx) (entry, error) { return t.post(payload, match, expiry) })
+	return s.change(ctx, a, key, "post", inputs, func(t *localTx) (entry, error) {
+		if err := validateEntrySchema(payload); err != nil {
+			return entry{}, err
+		}
+		return t.post(payload, match, expiry)
+	})
 }
 
 func (s *localStore) repost(ctx context.Context, a boardAccess, key [32]byte, inputs json.RawMessage, id int64) (entry, error) {
