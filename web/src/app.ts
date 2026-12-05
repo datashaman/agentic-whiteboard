@@ -126,9 +126,9 @@ function isEntryId(value: unknown): value is string {
   return typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9_223_372_036_854_775_807n;
 }
 
-function boardHref(slug: string, focus?: ActivityFocus) {
+function boardHref(slug: string, focus?: ActivityFocus, view?: View) {
   const path = '/boards/' + encodeURIComponent(slug);
-  if (!focus) return path;
+  if (!focus) return view && view !== 'tasks' ? path + '/' + view : path;
   const query = new URLSearchParams({ entry: focus.entryId });
   if (focus.operation) query.set('event', focus.operation);
   return path + '?' + query;
@@ -316,7 +316,7 @@ function record(session: Session, entry: Entry, openId: string | undefined,
   if (event) summary.onclick = () => {
     if (!session.view.current.focus) return;
     session.view.dismissFocus();
-    history.replaceState(null, '', boardHref(session.view.board.id));
+    history.replaceState(null, '', boardHref(session.view.board.id, undefined, 'activity'));
   };
   const label = node('span', 'summary-label');
   if (event) {
@@ -502,10 +502,14 @@ function render(session: Session) {
 }
 
 async function navigate(session: Session, action: ViewAction) {
-  const previous = session.view.current.focus;
+  const { view: previousView } = session.view.current;
   const reload = session.view.select(action);
-  const { focus } = session.view.current;
-  if (previous !== focus) history.replaceState(null, '', boardHref(session.view.board.id, focus));
+  const { view, focus } = session.view.current;
+  const href = boardHref(session.view.board.id, focus, view);
+  if (href !== location.pathname + location.search) {
+    if (view !== previousView || action.type === 'view') history.pushState(null, '', href);
+    else history.replaceState(null, '', href);
+  }
   if (reload) await refresh(session);
   else if (active === session) render(session);
 }
@@ -688,7 +692,11 @@ async function repost(session: Session, entryId: string, control: HTMLButtonElem
   });
 }
 
-const boardPath = /^\/boards\/([^/]+)\/?$/.exec(location.pathname)?.[1];
+function matchBoardPath() {
+  return /^\/boards\/([^/]+)(?:\/(tasks|entries|activity|files))?\/?$/.exec(location.pathname);
+}
+
+const boardPath = matchBoardPath()?.[1];
 let urlBoardSlug: string | undefined;
 try {
   if (boardPath) slugInput.value = urlBoardSlug = decodeURIComponent(boardPath);
@@ -696,7 +704,41 @@ try {
   message(loginError, 'Enter a valid board slug.');
 }
 
-async function connect({ slug, token }: BoardConnection) {
+function selectFromURL(session: Session, query: URLSearchParams, pathView?: string): { error?: string; focus?: ActivityFocus } {
+  const read = has(session, 'read');
+  let view: View = read ? 'tasks' : 'entries';
+  const requested = pathView ?? query.get('view');
+  if (requested === 'entries' || (requested === 'activity' && read) ||
+      (requested === 'files' && session.view.board.localFiles && (read || has(session, 'post')))) {
+    view = requested;
+  }
+  session.view.select({ type: 'view', view });
+
+  if (!query.has('entry') && !query.has('event')) return {};
+  const entryId = query.get('entry');
+  const operation = query.get('event');
+  if (!isEntryId(entryId) || (operation !== null && operation !== 'post' && operation !== 'take')) {
+    return { error: 'This Activity link is invalid.' };
+  }
+  const focus: ActivityFocus = { entryId, operation: operation ?? undefined };
+  if (!read) return { focus, error: 'Read access is required to open this Activity link.' };
+  session.view.select({ type: 'focus', focus });
+  return { focus };
+}
+
+window.addEventListener('popstate', () => {
+  const session = active;
+  if (!session) return;
+  const path = matchBoardPath();
+  if (path?.[1] !== encodeURIComponent(session.view.board.id)) {
+    location.reload();
+    return;
+  }
+  announce('', selectFromURL(session, new URLSearchParams(location.search), path[2]).error);
+  void refresh(session);
+});
+
+async function connect({ slug, token }: BoardConnection, moveFocus = false) {
   const submit = loginForm.querySelector<HTMLButtonElement>('button')!;
   if (submit.disabled) return;
   submit.disabled = true;
@@ -705,20 +747,10 @@ async function connect({ slug, token }: BoardConnection) {
     const api = new Whiteboard('/api/boards/' + encodeURIComponent(slug), token, { keys: sessionKeys });
     const board = await api.details();
     const session: Session = { api, token: token.trim(), view: new BoardView(api, board), mutating: false };
-    const query = new URLSearchParams(urlBoardSlug === board.id ? location.search : '');
-    let focus: ActivityFocus | undefined;
-    let linkError = '';
-    if (query.has('entry') || query.has('event')) {
-      const entryId = query.get('entry');
-      const operation = query.get('event');
-      if (isEntryId(entryId) && (operation === null || operation === 'post' || operation === 'take')) {
-        focus = { entryId, operation: operation ?? undefined };
-        if (!has(session, 'read')) linkError = 'Read access is required to open this Activity link.';
-      } else {
-        linkError = 'This Activity link is invalid.';
-      }
-    }
-    history.replaceState(null, '', boardHref(board.id, focus));
+    const sameBoard = urlBoardSlug === board.id;
+    const query = new URLSearchParams(sameBoard ? location.search : '');
+    const { error: linkError, focus } = selectFromURL(session, query, sameBoard ? matchBoardPath()?.[2] : undefined);
+    history.replaceState(null, '', boardHref(board.id, focus, session.view.current.view));
     urlBoardSlug = board.id;
     saveConnection({ slug: board.id, token });
     tokenInput.value = '';
@@ -732,7 +764,7 @@ async function connect({ slug, token }: BoardConnection) {
     login.hidden = true;
     workspace.hidden = false;
     sessionBar.hidden = false;
-    boardName.focus();
+    if (moveFocus) boardName.focus();
     announce('', linkError);
     if (focus && has(session, 'read')) void focusActivity(session, focus);
     else void refresh(session);
@@ -755,7 +787,7 @@ loginForm.onsubmit = event => {
     message(loginError, 'Enter a board slug and its access token.');
     return;
   }
-  void connect({ slug, token });
+  void connect({ slug, token }, true);
 };
 
 const remembered = savedConnection();
