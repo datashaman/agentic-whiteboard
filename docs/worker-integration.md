@@ -76,6 +76,8 @@ BOARD_TOKEN="$DRAFT_REVIEWER_TOKEN" node examples/draft-review-worker.mjs review
 
 The writer cleans up the sentence and posts it as work for the reviewer. The reviewer checks capitalization and punctuation and posts feedback as a result. Both roles use deterministic text rules and run with Node.js and their board tokens. Refresh **Tasks** to see the card under **Result posted**. In **Activity**, the revision and the review each carry the ID of the entry that worker took.
 
+The writer declares `"schema": "whiteboard/draft-review-work@1"` in its review job. On Post, the board checks that `kind` is `work`, `action` is `review-draft`, and `task` and `text` are nonblank strings. `sourceEntryId` is optional. A declared schema lives in the payload and can be used in an ordinary matching pattern. String schema IDs under `whiteboard/` are reserved for built-in schemas, and an unknown ID in that namespace returns HTTP 400. Untyped jobs can still be posted and reviewed. See the [draft-review schema](../schemas/draft-review-work-v1.json).
+
 ## Connect a JavaScript agent
 
 Import the [SDK](../shared/whiteboard.mjs) from Node.js 22 or later or a browser bundle. The example workers use it through [board-client.mjs](../examples/board-client.mjs).

@@ -18,6 +18,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY *.go schema.sql ./
+COPY schemas/ ./schemas/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/whiteboard .
 
 FROM alpine:3.23

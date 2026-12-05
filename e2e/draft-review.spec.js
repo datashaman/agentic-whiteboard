@@ -63,6 +63,7 @@ test("the draft writer can stop after Take and hand off a recovered draft to the
   const revision = events.find(event => event.operation === "post" && event.entry.payload.action === "review-draft");
   expect(revision).toMatchObject({
     actor: "Draft writer", entry: { payload: {
+      schema: "whiteboard/draft-review-work@1",
       sourceEntryId: replacement.entry.id, text: "The release notes are ready for review.",
     } },
   });

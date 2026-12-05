@@ -29,6 +29,7 @@ async function run() {
     const sentence = text.trim().replace(/\s+/g, " ").replace(/^./u, first => first.toUpperCase());
     payload = {
       ...source, kind: "work", action: "review-draft", title: "Review the revised draft",
+      schema: "whiteboard/draft-review-work@1",
       text: /[.!?]$/.test(sentence) ? sentence : sentence + ".",
     };
   } else {
