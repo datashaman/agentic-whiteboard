@@ -23,6 +23,7 @@ func TestSQLiteContract(t *testing.T) {
 		{"Recovery", TestPermissionsAndRecoveryAreBoardScoped}, {"Pagination", TestPagedListsKeepFullEntryAvailable}, {"Wait", TestWaitTimesOutOrCompletesAfterAMatchingPost},
 		{"EntrySchema", TestDraftReviewEntrySchema},
 		{"BoardSchemas", TestBoardSchemaRegistration},
+		{"TypedBugTriage", TestTypedBugTriageRoundTrip},
 	} {
 		t.Run(tc.name, tc.run)
 	}

@@ -1,0 +1,14 @@
+{
+  "id": "board/bug-report@1",
+  "definition": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "required": ["kind", "task", "title", "steps"],
+    "properties": {
+      "kind": {"const": "work"},
+      "task": {"type": "string", "minLength": 1},
+      "title": {"type": "string", "minLength": 1},
+      "steps": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+    }
+  }
+}

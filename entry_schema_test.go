@@ -1,9 +1,41 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestTypedBugTriageRoundTrip(t *testing.T) {
+	f := newAPIFixture(t)
+	_, manager := f.token(t, "demo", "Manager", "manage")
+	_, submitter := f.token(t, "demo", "Submitter", "post,read")
+	_, worker := f.token(t, "demo", "Worker", "take,post")
+	for _, name := range []string{"bug-report", "bug-triage-result"} {
+		definition, err := os.ReadFile("examples/schemas/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.call(t, "POST", "demo/schemas", manager, "", string(definition), 201, nil)
+	}
+	report := f.post(t, submitter, "report", `{"schema":"board/bug-report@1","kind":"work","task":"login-42","title":"Login fails","steps":["Submit the form"]}`)
+	var work observedEntry
+	f.call(t, "POST", "demo/take", worker, "triage", `{"pattern":{"schema":"board/bug-report@1","kind":"work"}}`, 200, &work)
+	if work.ID != report.ID {
+		t.Fatalf("worker took %s, want %s", work.ID, report.ID)
+	}
+	body := fmt.Sprintf(`{"payload":{"schema":"board/bug-triage-result@1","kind":"result","task":"login-42","sourceEntryId":%q,"outcome":"reproduced"}}`, work.ID)
+	read := fmt.Sprintf(`{"pattern":{"schema":"board/bug-triage-result@1","sourceEntryId":%q}}`, report.ID)
+	f.call(t, "POST", "demo/entries", worker, "result", strings.Replace(body, `"reproduced"`, `"unknown"`, 1), 400, nil)
+	f.call(t, "POST", "demo/read", submitter, "", read, 204, nil)
+	var result, received observedEntry
+	f.call(t, "POST", "demo/entries", worker, "result", body, 201, &result)
+	f.call(t, "POST", "demo/read", submitter, "", read, 200, &received)
+	if received.ID != result.ID {
+		t.Fatalf("submitter read %s, want %s", received.ID, result.ID)
+	}
+}
 
 func TestDraftReviewEntrySchema(t *testing.T) {
 	f := newAPIFixture(t)

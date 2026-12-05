@@ -1,0 +1,14 @@
+{
+  "id": "board/bug-triage-result@1",
+  "definition": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "required": ["kind", "task", "sourceEntryId", "outcome"],
+    "properties": {
+      "kind": {"const": "result"},
+      "task": {"type": "string", "minLength": 1},
+      "sourceEntryId": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+      "outcome": {"enum": ["reproduced", "not-reproduced", "needs-info"]}
+    }
+  }
+}
