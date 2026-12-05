@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS agents (
     token_id bigint PRIMARY KEY REFERENCES tokens(id)
 );
 
+CREATE TABLE IF NOT EXISTS board_schemas (
+    board text NOT NULL REFERENCES boards(slug),
+    id text NOT NULL,
+    definition text NOT NULL,
+    PRIMARY KEY (board, id)
+);
+
 CREATE TABLE IF NOT EXISTS entries (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     board text NOT NULL REFERENCES boards(slug),

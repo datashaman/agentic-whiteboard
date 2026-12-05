@@ -22,6 +22,8 @@ func TestSQLiteContract(t *testing.T) {
 		{"Retries", TestConcurrentRetriesShareOneMutation}, {"Restart", TestHistoryPreservesSuccessfulMutationsAndReplayAcrossRestart},
 		{"Recovery", TestPermissionsAndRecoveryAreBoardScoped}, {"Pagination", TestPagedListsKeepFullEntryAvailable}, {"Wait", TestWaitTimesOutOrCompletesAfterAMatchingPost},
 		{"EntrySchema", TestDraftReviewEntrySchema},
+		{"BoardSchemas", TestBoardSchemaRegistration},
+		{"TypedBugTriage", TestTypedBugTriageRoundTrip},
 	} {
 		t.Run(tc.name, tc.run)
 	}
