@@ -29,7 +29,7 @@ test("archive and reopen pause the board in the browser without losing available
   await button("Connect").click();
   await expect(region("Taken").getByRole("button", { name: "Claimed draft" })).toBeVisible();
   await button("Post entry").click();
-  await exec(process.env.WHITEBOARD_E2E_EXECUTABLE, ["board", "archive", slug]);
+  await exec(process.env.WHITEBOARD_E2E_EXECUTABLE, ["board", "archive", slug], { cwd: process.env.WHITEBOARD_E2E_WORKDIR });
   await button("Post").click();
   const banner = page.getByText("Archived · Read only", { exact: true });
   await expect(banner).toBeVisible();
@@ -49,7 +49,7 @@ test("archive and reopen pause the board in the browser without losing available
   await expect(activity.getByLabel("Entry JSON")).toContainText("Claimed draft");
   await expect(activity.getByRole("button", { name: "Repost", exact: true })).toBeHidden();
 
-  await exec(process.env.WHITEBOARD_E2E_EXECUTABLE, ["board", "reopen", slug]);
+  await exec(process.env.WHITEBOARD_E2E_EXECUTABLE, ["board", "reopen", slug], { cwd: process.env.WHITEBOARD_E2E_WORKDIR });
   await button("Refresh").click();
   await expect(banner).toBeHidden();
   await expect(button("Post entry")).toBeVisible();

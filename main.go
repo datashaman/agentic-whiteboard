@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -25,12 +26,37 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	cfg, args, err := loadSettings(args)
+	if err != nil {
+		return err
+	}
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		return errors.New("DATABASE_URL is required")
+		if err = cfg.checkRoots(); err != nil {
+			return err
+		}
+		if err = os.MkdirAll(cfg.data, 0700); err != nil {
+			return err
+		}
+		if err = cfg.checkRoots(); err != nil {
+			return err
+		}
+		dbPath := filepath.Join(cfg.data, "whiteboard.db")
+		if stat, e := os.Lstat(dbPath); e == nil && !stat.Mode().IsRegular() {
+			return errors.New("database must be a regular file")
+		}
+		local, err := openLocal(ctx, dbPath)
+		if err != nil {
+			return err
+		}
+		defer local.db.Close()
+		if len(args) == 1 && args[0] == "serve" {
+			return serve(ctx, &api{local: local}, cfg.files)
+		}
+		return (&api{local: local}).operator(ctx, os.Stdout, args)
 	}
 	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -38,12 +64,19 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer db.Close()
 	if len(args) == 1 && args[0] == "serve" {
-		return serve(ctx, db)
+		if err := db.Ping(ctx); err != nil {
+			return fmt.Errorf("connect to PostgreSQL: %w", err)
+		}
+		var files string
+		if cfg.configured {
+			files = cfg.files
+		}
+		return serve(ctx, &api{db: db}, files)
 	}
 	return runOperator(ctx, db, os.Stdout, args)
 }
 
-func serve(ctx context.Context, db *pgxpool.Pool) error {
+func serve(ctx context.Context, a *api, files string) error {
 	addr := os.Getenv("WHITEBOARD_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -56,12 +89,26 @@ func serve(ctx context.Context, db *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
-	if err := db.Ping(ctx); err != nil {
-		return fmt.Errorf("connect to PostgreSQL: %w", err)
+	handler := a.handler(os.Getenv("WHITEBOARD_WEB_DIR"), creation)
+	if files != "" {
+		if err := os.MkdirAll(files, 0700); err != nil {
+			return err
+		}
+		root, err := os.OpenRoot(files)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		mux := http.NewServeMux()
+		mux.Handle("/", handler)
+		for _, method := range []string{"GET", "PUT"} {
+			mux.HandleFunc(method+" /files/{slug}/{name}", a.fileHandler(root))
+		}
+		handler = mux
 	}
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newHandler(db, os.Getenv("WHITEBOARD_WEB_DIR"), creation),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      45 * time.Second,

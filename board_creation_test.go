@@ -18,7 +18,7 @@ func TestBoardCreationRequiresTheServerCredentialAndReplaysSafely(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewTLSServer(newHandler(f.db, "", creation))
+	server := httptest.NewTLSServer((&api{db: f.db, local: f.local}).handler("", creation))
 	t.Cleanup(server.Close)
 	const body = `{"slug":"new-board","name":"New board","actor":"Creator"}`
 	const key = "60e3070c-1b5e-48dc-9ba5-11dc18e23be6"

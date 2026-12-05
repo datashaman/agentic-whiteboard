@@ -58,6 +58,11 @@ jobs:
         run: |
           npm --prefix web test
           npm --prefix e2e test
+          TEST_DATABASE_URL= npm --prefix e2e test
+      - name: Test bundled standalone file handoff
+        run: |
+          CGO_ENABLED=0 go build -tags bundled -o "$RUNNER_TEMP/whiteboard" .
+          node e2e/standalone.mjs "$RUNNER_TEMP/whiteboard"
       - name: Validate Compose
         env:
           POSTGRES_PASSWORD: test

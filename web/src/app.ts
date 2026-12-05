@@ -271,10 +271,11 @@ function timestamp(iso: string) {
 function renderPayload(raw: HTMLElement, links: HTMLElement, payload: Payload) {
   const urls = new Set<string>();
   raw.textContent = JSON.stringify(payload, (_key, value: unknown) => {
-    if (typeof value === 'string' && /^https:\/\//i.test(value)) {
+    if (typeof value === 'string' && /^https?:\/\//i.test(value)) {
       try {
         const url = new URL(value);
-        if (!url.username && !url.password) urls.add(url.href);
+        const localFile = url.origin === location.origin && url.pathname.startsWith('/files/');
+        if (!url.username && !url.password && (url.protocol === 'https:' || localFile)) urls.add(url.href);
       } catch {
         // Malformed URLs stay visible as text.
       }

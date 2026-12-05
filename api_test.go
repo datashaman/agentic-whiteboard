@@ -24,6 +24,8 @@ import (
 )
 
 type apiFixture struct {
+	local  *localStore
+	path   string
 	config *pgxpool.Config
 	db     *pgxpool.Pool
 	server *httptest.Server
@@ -31,6 +33,12 @@ type apiFixture struct {
 
 func newAPIFixture(t *testing.T) *apiFixture {
 	t.Helper()
+	if os.Getenv("WHITEBOARD_TEST_BACKEND") == "sqlite" {
+		f := &apiFixture{path: filepath.Join(t.TempDir(), "db")}
+		f.start(t, "")
+		f.operator(t, "board", "create", "demo", "Demo whiteboard")
+		return f
+	}
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set TEST_DATABASE_URL to run PostgreSQL integration tests")
@@ -73,6 +81,16 @@ func newAPIFixture(t *testing.T) *apiFixture {
 
 func (f *apiFixture) start(t *testing.T, webDir string) {
 	t.Helper()
+	if f.path != "" {
+		local, err := openLocal(context.Background(), f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewTLSServer((&api{local: local}).handler(webDir, nil))
+		f.local, f.server = local, server
+		t.Cleanup(func() { server.Close(); local.db.Close() })
+		return
+	}
 	db, err := pgxpool.NewWithConfig(context.Background(), f.config.Copy())
 	if err != nil {
 		t.Fatal(err)
@@ -85,12 +103,29 @@ func (f *apiFixture) start(t *testing.T, webDir string) {
 	})
 }
 
+func (f *apiFixture) restart(t *testing.T) {
+	t.Helper()
+	f.server.Close()
+	if f.local != nil {
+		f.local.db.Close()
+	} else {
+		f.db.Close()
+	}
+	f.start(t, "")
+}
+
 func (f *apiFixture) operator(t *testing.T, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var output strings.Builder
-	if err := runOperator(ctx, f.db, &output, args); err != nil {
+	var err error
+	if f.local != nil {
+		err = (&api{local: f.local}).operator(ctx, &output, args)
+	} else {
+		err = runOperator(ctx, f.db, &output, args)
+	}
+	if err != nil {
 		t.Fatalf("%v: %v", args, err)
 	}
 	return output.String()
@@ -334,6 +369,19 @@ func TestConcurrentTakeClaimsOneEntryAndExactTakeKeepsItsTarget(t *testing.T) {
 	second.want(t, 204, nil)
 	if taken.ID != original.ID || string(taken.Payload) != string(original.Payload) {
 		t.Fatalf("take returned %+v, want %+v", taken, original)
+	}
+
+	// Retry the committed claim on a fresh server, as a worker with a lost reply would.
+	winner := alice
+	if events := f.history(t, alice); len(events) != 2 {
+		t.Fatalf("expected Post and Take, got %d events", len(events))
+	} else if events[0].Actor == "Bob" {
+		winner = bob
+	}
+	f.restart(t)
+	f.call(t, "POST", "demo/take", winner, "claim", `{"pattern":{"kind":"work"}}`, 200, &taken)
+	if taken.ID != original.ID {
+		t.Fatalf("restart replayed entry %s, wanted %s", taken.ID, original.ID)
 	}
 
 	oldest := f.post(t, alice, "older", `{"kind":"work"}`)
@@ -622,9 +670,7 @@ func TestHistoryPreservesSuccessfulMutationsAndReplayAcrossRestart(t *testing.T)
 	}
 
 	// A new server and pool must read outcomes and attribution from PostgreSQL.
-	f.server.Close()
-	f.db.Close()
-	f.start(t, "")
+	f.restart(t)
 	var replayedTake observedEntry
 	f.call(t, "POST", "demo/take", alice, "take-request", `{"pattern":{"kind":"work"},"waitMs":0}`, 200, &replayedTake)
 	if replayedTake.ID != original.ID || string(replayedTake.Payload) != string(original.Payload) {
@@ -809,7 +855,11 @@ func TestServeOptionalBuiltUIAlongsideHeadlessAPI(t *testing.T) {
 			t.Fatalf("GET %s: wanted %d %q, got %d %q (%v)", path, status, content, response.StatusCode, body, err)
 		}
 	}
-	request("/", 404, "")
+	if bundledUI == nil {
+		request("/", 404, "")
+	} else {
+		request("/", 200, "")
+	}
 	f.call(t, "GET", "demo", token, "", "", 200, nil)
 
 	dir := t.TempDir()
@@ -869,6 +919,10 @@ func TestUnpairedSurrogateIdentity(t *testing.T) {
 		t.Fatal(taken.ID)
 	}
 	f.call(t, "POST", "demo/take", token, "claim", `{"pattern":{"issue":"�"}}`, 409, nil)
+
+	if f.local != nil {
+		return
+	} // Only PostgreSQL has pre-upgrade rows.
 
 	// Restore the pre-upgrade representations, including a Take whose original
 	// pattern can no longer be recovered from the event.

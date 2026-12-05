@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
 const baseURL = process.env.WHITEBOARD_E2E_URL;
@@ -7,7 +6,7 @@ const remoteURL = process.env.WHITEBOARD_E2E_REMOTE_URL;
 function whiteboardServer(url, token, origin = "") {
   return {
     command: 'exec "$WHITEBOARD_E2E_EXECUTABLE" serve',
-    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    cwd: process.env.WHITEBOARD_E2E_WORKDIR,
     url: `${url}/api/boards/${process.env.WHITEBOARD_E2E_BOARD}`,
     env: {
       WHITEBOARD_ADDR: new URL(url).host,

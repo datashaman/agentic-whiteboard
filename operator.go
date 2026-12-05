@@ -21,13 +21,21 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const usage = "usage: whiteboard serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | token issue SLUG ACTOR post,read,take | token revoke SLUG ID"
+const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | token issue SLUG ACTOR post,read,take | token revoke SLUG ID"
 
 var slugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 func runOperator(ctx context.Context, db *pgxpool.Pool, output io.Writer, args []string) error {
+	return (&api{db: db}).operator(ctx, output, args)
+}
+
+func (a *api) operator(ctx context.Context, output io.Writer, args []string) error {
+	db := a.db
 	switch {
 	case len(args) == 1 && args[0] == "migrate":
+		if a.local != nil {
+			return nil
+		} // SQLite initializes its schema when opened.
 		return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(782620435, 1)"); err != nil {
 				return err
@@ -41,10 +49,17 @@ func runOperator(ctx context.Context, db *pgxpool.Pool, output io.Writer, args [
 		if !slugPattern.MatchString(args[2]) || strings.TrimSpace(args[3]) == "" {
 			return errors.New("board create requires a URL slug and a nonempty name")
 		}
+		if a.local != nil {
+			_, err := a.local.db.ExecContext(ctx, "INSERT INTO boards(slug,name) VALUES(?,?)", args[2], args[3])
+			return err
+		}
 		_, err := db.Exec(ctx, "INSERT INTO boards (slug, name) VALUES ($1, $2)", args[2], args[3])
 		return err
 	case len(args) == 3 && args[0] == "board" && (args[1] == "archive" || args[1] == "reopen"):
 		archived := args[1] == "archive"
+		if a.local != nil {
+			return a.local.update(ctx, "UPDATE boards SET archived=?,archive_generation=archive_generation+(? AND NOT archived) WHERE slug=?", archived, archived, args[2])
+		}
 		tag, err := db.Exec(ctx, `
 			UPDATE boards SET archived = $2,
 				archive_generation = archive_generation + CASE WHEN $2 AND NOT archived THEN 1 ELSE 0 END
@@ -69,10 +84,14 @@ func runOperator(ctx context.Context, db *pgxpool.Pool, output io.Writer, args [
 		secret := base64.RawURLEncoding.EncodeToString(entropy[:])
 		digest := sha256.Sum256([]byte(secret))
 		var id string
-		err = db.QueryRow(ctx, `
+		if a.local != nil {
+			err = a.local.db.QueryRowContext(ctx, "INSERT INTO tokens(board,actor,digest,permissions) VALUES(?,?,?,?) RETURNING id", args[2], args[3], digest[:], strings.Join(permissions, ",")).Scan(&id)
+		} else {
+			err = db.QueryRow(ctx, `
 			INSERT INTO tokens (board, actor, digest, permissions)
 			VALUES ($1, $2, $3, $4) RETURNING id::text
 		`, args[2], args[3], digest[:], permissions).Scan(&id)
+		}
 		if err != nil {
 			return err
 		}
@@ -84,6 +103,9 @@ func runOperator(ctx context.Context, db *pgxpool.Pool, output io.Writer, args [
 		id, err := strconv.ParseInt(args[3], 10, 64)
 		if err != nil || id < 1 {
 			return errors.New("token revoke requires a valid token ID")
+		}
+		if a.local != nil {
+			return a.local.update(ctx, "UPDATE tokens SET revoked=1 WHERE board=? AND id=?", args[2], id)
 		}
 		tag, err := db.Exec(ctx, `
 			UPDATE tokens SET revoked_at = COALESCE(revoked_at, clock_timestamp())
