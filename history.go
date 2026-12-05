@@ -64,6 +64,10 @@ func (a *api) history(w http.ResponseWriter, r *http.Request, access boardAccess
 			return
 		}
 	}
+	if a.local != nil {
+		a.local.history(w, r, access.ID, cursor, id)
+		return
+	}
 	fields, summary := listFields(r)
 	rows, err := a.db.Query(r.Context(), eventQuery(fields, true)+`
 		WHERE ev.board = $1 AND ($2 = 0 OR (ev.at, ev.id) < (

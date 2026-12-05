@@ -9,11 +9,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const databaseURL = process.env.TEST_DATABASE_URL;
-if (!databaseURL?.trim()) {
-  console.error("Set TEST_DATABASE_URL to a dedicated PostgreSQL test database.");
-  process.exit(1);
-}
-
 const e2e = fileURLToPath(new URL(".", import.meta.url));
 const root = fileURLToPath(new URL("..", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "whiteboard-e2e-"));
@@ -22,8 +17,8 @@ const board = `e2e-${randomUUID()}`;
 
 function run(command, args, capture = false) {
   const result = spawnSync(command, args, {
-    cwd: root,
-    env: { ...process.env, DATABASE_URL: databaseURL },
+    cwd: command === binary ? scratch : root,
+    env: { ...process.env, DATABASE_URL: databaseURL ?? "" },
     encoding: "utf8",
     stdio: ["inherit", capture ? "pipe" : "inherit", "inherit"],
   });
@@ -76,12 +71,13 @@ try {
     detached: true,
     env: {
       ...process.env,
-      DATABASE_URL: databaseURL,
+      DATABASE_URL: databaseURL ?? "",
       WHITEBOARD_ADDR: address,
       WHITEBOARD_WEB_DIR: join(root, "web", "dist"),
       WHITEBOARD_TLS_CERT: "",
       WHITEBOARD_TLS_KEY: "",
       WHITEBOARD_E2E_EXECUTABLE: binary,
+      WHITEBOARD_E2E_WORKDIR: scratch,
       WHITEBOARD_E2E_URL: `http://${address}`,
       WHITEBOARD_E2E_REMOTE_URL: `http://${remote}`,
       WHITEBOARD_E2E_CREATE_TOKEN: randomBytes(32).toString("hex"),

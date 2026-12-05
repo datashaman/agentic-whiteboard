@@ -58,6 +58,8 @@ jobs:
         run: |
           npm --prefix web test
           npm --prefix e2e test
+          TEST_DATABASE_URL= npm --prefix e2e test
+          CGO_ENABLED=0 go build -tags bundled -o "$RUNNER_TEMP/whiteboard" .
       - name: Validate Compose
         env:
           POSTGRES_PASSWORD: test

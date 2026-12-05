@@ -70,6 +70,10 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 		writeFailure(w, r, err)
 		return
 	}
+	if a.local != nil {
+		a.local.browse(w, r, access.ID, pattern, cursor)
+		return
+	}
 	fields, summary := listFields(r)
 	rows, err := a.db.Query(r.Context(),
 		"SELECT id::text, "+fields+", posted_at, "+expiryFields+filterEntries+" AND id > $3 ORDER BY entries.id LIMIT $4",
@@ -106,8 +110,7 @@ func (a *api) entryDetails(w http.ResponseWriter, r *http.Request, access boardA
 		writeError(w, http.StatusNotFound, "not_found", "entry not found on this board")
 		return
 	}
-	result, err := scanEntry(a.db.QueryRow(r.Context(),
-		"SELECT "+entryFields+" FROM entries WHERE board = $1 AND id = $2", access.ID, id))
+	result, err := a.store.byID(r.Context(), access.ID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "not_found", "entry not found on this board")
 		return
@@ -164,11 +167,7 @@ func (a *api) post(w http.ResponseWriter, r *http.Request, access boardAccess) {
 			return
 		}
 	}
-	result, err := a.mutate(r.Context(), r.Context(), access, key, "post", inputs, nil, func(ctx context.Context, tx pgx.Tx) (entry, error) {
-		return scanEntry(tx.QueryRow(ctx, `
-			INSERT INTO entries (board, payload, match_data, expires_at) VALUES ($1, $2, $3, $4)
-			RETURNING `+entryFields, access.ID, input.Payload, match, expiresAt))
-	})
+	result, err := a.store.post(r.Context(), access, key, inputs, input.Payload, match, expiresAt)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -201,17 +200,7 @@ func (a *api) repost(w http.ResponseWriter, r *http.Request, access boardAccess)
 	// Repost inputs have their own shape in the idempotency log. The event
 	// remains a Post so existing history clients see the new entry as usual.
 	inputs := json.RawMessage(`{"repost":` + strconv.Quote(source) + `}`)
-	result, err := a.mutate(r.Context(), r.Context(), access, key, "post", inputs, nil, func(ctx context.Context, tx pgx.Tx) (entry, error) {
-		result, err := scanEntry(tx.QueryRow(ctx, `
-			INSERT INTO entries (board, payload, match_data, reposted_from, expires_at)
-			SELECT board, payload, match_data, id, expires_at FROM entries
-			WHERE board = $1 AND id = $2 AND NOT live
-			RETURNING `+entryFields, access.ID, id))
-		if err == nil && result.Expired {
-			return entry{}, entryExpired
-		}
-		return result, err
-	})
+	result, err := a.store.repost(r.Context(), access, key, inputs, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = notFound
 	}
@@ -230,7 +219,7 @@ func requestKey(r *http.Request) ([32]byte, error) {
 	return sha256.Sum256([]byte(keys[0])), nil
 }
 
-func (a *api) mutate(
+func (a postgresEntries) mutate(
 	requestCtx, ctx context.Context, access boardAccess, key [32]byte, operation string, inputs, legacyInputs json.RawMessage,
 	change func(context.Context, pgx.Tx) (entry, error),
 ) (entry, error) {
@@ -321,7 +310,7 @@ func (a *api) read(w http.ResponseWriter, r *http.Request, access boardAccess) {
 				return entry{}, err
 			}
 		}
-		return scanEntry(a.db.QueryRow(ctx, matchingEntries+"LIMIT 1", access.ID, pattern))
+		return a.store.first(ctx, access.ID, pattern)
 	})
 	writeLookup(w, r, result, err)
 }
@@ -402,15 +391,10 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 		}
 	}
 	result, err := waitForEntry(r.Context(), wait, func(ctx context.Context) (entry, error) {
-		return a.mutate(r.Context(), ctx, access, key, "take", replayInputs, legacyInputs, func(ctx context.Context, tx pgx.Tx) (entry, error) {
-			if entryID != "" {
-				return takeExact(ctx, tx, access.ID, entryID)
-			}
-			return takePattern(ctx, tx, access.ID, pattern)
-		})
+		return a.store.take(r.Context(), ctx, access, key, replayInputs, legacyInputs, entryID, pattern)
 	})
 	if wait > 0 && errors.Is(err, pgx.ErrNoRows) {
-		if archiveErr := access.checkArchive(a.db.QueryRow(r.Context(), boardState, access.ID)); archiveErr != nil {
+		if archiveErr := a.store.checkArchive(r.Context(), access); archiveErr != nil {
 			err = archiveErr
 		}
 	}

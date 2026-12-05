@@ -4,6 +4,38 @@
 
 A shared, Linda-style whiteboard for people and agents. Participants post JSON objects, read matching entries, or take one atomically. Taken entries leave the live space and remain visible in activity history.
 
+## Run one executable
+
+Extract the `whiteboard` executable from a **Standalone binaries** workflow artifact for your operating system and architecture. From source, `make standalone` builds the equivalent executable at `dist/whiteboard`. The binary includes SQLite and the browser UI.
+
+Run these commands in your project directory with `DATABASE_URL` unset. Save the token printed by the second command.
+
+```sh
+whiteboard board create demo 'Demo whiteboard'
+whiteboard token issue demo Maintainer post,read,take
+whiteboard serve
+```
+
+Open `http://127.0.0.1:8080/boards/demo` and paste the board token. The first command initializes `.whiteboard/whiteboard.db`. The server stores uploaded artifacts under the separate `files/` directory. An optional `whiteboard.toml` selects a different artifact root:
+
+```toml
+[files]
+directory = "./artifacts"
+```
+
+Use `whiteboard serve --config /path/to/whiteboard.toml` to select another config. Use the same config for board and token commands. Relative directories resolve beside the config, including the default database directory. Startup rejects overlapping database and artifact directories, including symlink aliases.
+
+Each board has a private subdirectory under the artifact root. Upload a new named file with `PUT /files/{board}/{filename}` and a board token with Post permission. Read it with GET and Read permission. For example:
+
+```sh
+curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" \
+  --upload-file transcript.txt http://127.0.0.1:8080/files/demo/transcript.txt
+```
+
+Post that file URL as the transcript in a file-worker job. With only `BOARD_URL` and a Read/Post/Take `BOARD_TOKEN` set, the example worker reads and writes board files. A browser opening an artifact directly prompts for Basic authentication; enter any username and your board token as the password. Use HTTPS outside loopback. Uploads create new files up to 64 MiB. For an offline backup, stop the server and other local writers and copy both the database directory and the configured artifact directory.
+
+Set `DATABASE_URL` to use PostgreSQL. A config file also enables the directory filestore in PostgreSQL mode. The Compose deployment below uses external WebDAV credentials and URLs. Switching database engines selects a separate database.
+
 ## Run with Docker Compose
 
 The [Compose stack](compose.yml) starts PostgreSQL, the whiteboard with its browser UI, and an authenticated rclone WebDAV filestore. It applies migrations and seeds the example transcript.
@@ -47,7 +79,7 @@ curl --fail-with-body --cacert "$file_ca" --user reviewer '<report URL from Acti
 
 Opening the report in a browser requires trusting the local filestore certificate there. Both published ports bind to loopback. Set `WHITEBOARD_PORT` or `FILE_STORE_PORT` before starting to use different host ports, and use the selected filestore port in the posted transcript URL. `docker compose down` stops the stack and keeps the database, files, and certificate in named volumes.
 
-## Run locally
+## Run from source with PostgreSQL
 
 You need Go 1.27.4 or later and PostgreSQL for the service, plus Node.js 22 or later to build the optional browser client or run the examples. Use a browser with `JSON.rawJSON()` for exact JSON numbers, such as Chrome or Edge 114 or later, Firefox 135 or later, or Safari 18.4 or later.
 
@@ -135,7 +167,7 @@ Board details include an `archived` boolean. On an archived board, new Post, Tak
 
 ## Run the tests
 
-Set `TEST_DATABASE_URL` to a dedicated PostgreSQL test database. Go skips the database tests when this variable is unset. The browser test provisions its own board and leaves its records in that database. GitHub Actions runs both suites against a fresh PostgreSQL database.
+The Go suite exercises SQLite in temporary directories. Set `TEST_DATABASE_URL` to a dedicated PostgreSQL database to include the PostgreSQL tests. Browser tests use temporary SQLite storage by default, or create boards in the supplied test database. CI exercises both backends.
 
 Install rclone and OpenSSL to include the private-file browser test.
 

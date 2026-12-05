@@ -81,6 +81,10 @@ func decodeSummary(data json.RawMessage) (json.RawMessage, error) {
 }
 
 func (a *api) overview(w http.ResponseWriter, r *http.Request, access boardAccess) {
+	if a.local != nil {
+		a.local.overview(w, r, access.ID)
+		return
+	}
 	ctx := r.Context()
 	rows, err := a.db.Query(ctx, `
 		SELECT DISTINCT match_data ->> '"issue"'

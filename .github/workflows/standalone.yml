@@ -1,0 +1,36 @@
+name: Standalone binaries
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, darwin, windows]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: make standalone
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+      - name: Package the executable
+        run: |
+          if [ "${{ matrix.os }}" = windows ]; then
+            mv dist/whiteboard dist/whiteboard.exe
+          fi
+          tar -czf whiteboard.tar.gz -C dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whiteboard-${{ matrix.os }}-${{ matrix.arch }}
+          path: whiteboard.tar.gz

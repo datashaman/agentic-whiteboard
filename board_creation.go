@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type boardCreation struct {
@@ -45,7 +44,7 @@ func newBoardCreation(token, origin string) (*boardCreation, error) {
 	return &boardCreation{key: sha256.Sum256([]byte(token)), origin: origin}, nil
 }
 
-func (c *boardCreation) handler(db *pgxpool.Pool) http.HandlerFunc {
+func (c *boardCreation) handler(a *api) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Origin")
 		origin := r.Header.Get("Origin")
@@ -66,11 +65,11 @@ func (c *boardCreation) handler(db *pgxpool.Pool) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "a valid server creation token is required")
 			return
 		}
-		c.create(w, r, db)
+		c.create(w, r, a)
 	}
 }
 
-func (c *boardCreation) create(w http.ResponseWriter, r *http.Request, db *pgxpool.Pool) {
+func (c *boardCreation) create(w http.ResponseWriter, r *http.Request, a *api) {
 	type input struct {
 		Slug  string `json:"slug"`
 		Name  string `json:"name"`
@@ -106,7 +105,10 @@ func (c *boardCreation) create(w http.ResponseWriter, r *http.Request, db *pgxpo
 	digest := sha256.Sum256([]byte(token))
 	var tokenID string
 	ctx := r.Context()
-	err = db.QueryRow(ctx, `
+	if a.local != nil {
+		tokenID, err = a.local.createBoard(ctx, body.Slug, body.Name, body.Actor, digest[:])
+	} else {
+		err = a.db.QueryRow(ctx, `
 		WITH created AS (
 			INSERT INTO boards (slug, name) VALUES ($1, $2)
 			ON CONFLICT (slug) DO NOTHING RETURNING slug
@@ -115,14 +117,15 @@ func (c *boardCreation) create(w http.ResponseWriter, r *http.Request, db *pgxpo
 		SELECT slug, $3, $4, ARRAY['post', 'read', 'take'] FROM created
 		RETURNING id::text
 	`, body.Slug, body.Name, body.Actor, digest[:]).Scan(&tokenID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = db.QueryRow(ctx, `
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = a.db.QueryRow(ctx, `
 			SELECT t.id::text FROM boards b JOIN tokens t ON t.board = b.slug
 			WHERE b.slug = $1 AND b.name = $2 AND t.actor = $3 AND t.digest = $4 AND t.revoked_at IS NULL
 		`, body.Slug, body.Name, body.Actor, digest[:]).Scan(&tokenID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusConflict, "board_exists", "a whiteboard with this slug already exists on this server")
-			return
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusConflict, "board_exists", "a whiteboard with this slug already exists on this server")
+				return
+			}
 		}
 	}
 	if err != nil {

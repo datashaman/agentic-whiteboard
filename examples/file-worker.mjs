@@ -3,10 +3,10 @@ import { connectBoard } from "./board-client.mjs";
 
 const maxFileBytes = 1024 * 1024;
 
-function privateURL(value) {
+function privateURL(value, localOrigin) {
   const url = new URL(value);
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-    throw new Error("Use a stable HTTPS file URL without credentials, a query, or a fragment.");
+  if ((url.protocol !== "https:" && url.origin !== localOrigin) || url.username || url.password || url.search || url.hash) {
+    throw new Error("Use a stable HTTPS file URL or the local board filestore, without embedded credentials, a query, or a fragment.");
   }
   return url;
 }
@@ -14,13 +14,23 @@ function privateURL(value) {
 let workID;
 try {
   const { FILE_STORE_URL, FILE_STORE_USER, FILE_STORE_PASSWORD } = process.env;
-  if (!FILE_STORE_URL || !FILE_STORE_USER || FILE_STORE_USER.includes(":") || !FILE_STORE_PASSWORD) {
-    throw new Error("Set FILE_STORE_URL, FILE_STORE_USER, and FILE_STORE_PASSWORD.");
+  const local = !FILE_STORE_URL;
+  const board = await connectBoard({ needsFileRead: local });
+  const boardURL = new URL(board.url);
+  if (local && (process.env.FILE_STORE_WRITE_URL || FILE_STORE_USER || FILE_STORE_PASSWORD)) {
+    throw new Error("Set FILE_STORE_URL when configuring an external filestore.");
   }
-  const store = privateURL(FILE_STORE_URL);
+  if (!local && (!FILE_STORE_USER || FILE_STORE_USER.includes(":") || !FILE_STORE_PASSWORD)) {
+    throw new Error("Set FILE_STORE_USER and FILE_STORE_PASSWORD for the external filestore.");
+  }
+  const localOrigin = local ? boardURL.origin : undefined;
+  const store = local
+    ? new URL("/files/" + boardURL.pathname.split("/").pop() + "/", boardURL)
+    : privateURL(FILE_STORE_URL);
   if (!store.pathname.endsWith("/")) store.pathname += "/";
   const writeStore = process.env.FILE_STORE_WRITE_URL ? privateURL(process.env.FILE_STORE_WRITE_URL) : store;
-  const authorization = "Basic " + Buffer.from(FILE_STORE_USER + ":" + FILE_STORE_PASSWORD).toString("base64");
+  const authorization = local ? "Bearer " + process.env.BOARD_TOKEN
+    : "Basic " + Buffer.from(FILE_STORE_USER + ":" + FILE_STORE_PASSWORD).toString("base64");
 
   async function fileRequest(url, method, body) {
     const headers = { Authorization: authorization };
@@ -37,7 +47,6 @@ try {
     return response;
   }
 
-  const board = await connectBoard();
   const action = "uppercase-file";
   const work = await board.take({ pattern: { kind: "work", action }, waitMs: 10_000 });
   if (work === null) {
@@ -48,8 +57,8 @@ try {
     if (typeof task !== "string" || !task.trim() || typeof document?.transcript !== "string") {
       throw new Error("This example requires a task ID and a document.transcript link.");
     }
-    const transcript = privateURL(document.transcript);
-    if (transcript.origin !== store.origin) {
+    const transcript = privateURL(document.transcript, localOrigin);
+    if (transcript.origin !== store.origin || (local && !transcript.pathname.startsWith(store.pathname))) {
       throw new Error("The transcript must be on the configured filestore origin.");
     }
 

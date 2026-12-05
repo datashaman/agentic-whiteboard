@@ -5,9 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log"
 	"net/http"
-	"path/filepath"
+	"os"
 	"slices"
 	"strings"
 
@@ -26,14 +27,24 @@ type boardAccess struct {
 }
 
 type api struct {
-	db *pgxpool.Pool
+	store entryStore
+	db    *pgxpool.Pool
+	local *localStore
 }
 
 func newHandler(db *pgxpool.Pool, webDir string, creation *boardCreation) http.Handler {
-	a := &api{db: db}
+	return (&api{db: db}).handler(webDir, creation)
+}
+
+func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
+	if a.local != nil {
+		a.store = a.local
+	} else {
+		a.store = postgresEntries{a.db}
+	}
 	mux := http.NewServeMux()
 	if creation != nil {
-		create := creation.handler(db)
+		create := creation.handler(a)
 		mux.HandleFunc("POST /api/boards", create)
 		mux.HandleFunc("OPTIONS /api/boards", create)
 	}
@@ -50,10 +61,14 @@ func newHandler(db *pgxpool.Pool, webDir string, creation *boardCreation) http.H
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
 	})
+	var assets fs.FS = bundledUI
 	if webDir != "" {
+		assets = os.DirFS(webDir)
+	}
+	if assets != nil {
 		serveFile := func(name string) http.HandlerFunc {
-			file := filepath.Join(webDir, name)
-			return func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, file) }
+
+			return func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, name) }
 		}
 		index := serveFile("index.html")
 		mux.HandleFunc("GET /{$}", index)
@@ -129,6 +144,9 @@ func (a *api) authenticate(ctx context.Context, slug, authorization string) (boa
 	digest, ok := bearerDigest(authorization)
 	if !ok {
 		return access, unauthorized
+	}
+	if a.local != nil {
+		return a.local.authenticate(ctx, slug, digest[:])
 	}
 	err := a.db.QueryRow(ctx, `
 		SELECT b.slug, b.name, t.actor, t.permissions, b.archived, t.id, b.archive_generation
