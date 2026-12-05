@@ -21,7 +21,7 @@ type event struct {
 func eventQuery(fields string, includeReposts bool) string {
 	reposts := ", NULL::text, NULL::text"
 	if includeReposts {
-		reposts = `, CASE WHEN ev.operation = 'post' THEN en.reposted_from::text END,
+		reposts = `, en.reposted_from::text,
 			CASE WHEN ev.operation = 'take' THEN (
 				SELECT child.id::text FROM entries child
 				WHERE child.board = en.board AND child.reposted_from = en.id

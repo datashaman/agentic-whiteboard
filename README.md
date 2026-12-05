@@ -129,7 +129,7 @@ Omitting `expiresAt` leaves the entry available until taken. A past deadline pos
 
 Browse and History return up to 50 records per page. If the response has a `nextCursor`, pass it as the `cursor` query parameter with the same Browse pattern or History selection to fetch the next page. Pass `summary=1` to list only the fields the browser uses for titles and task navigation. Open a record to fetch its full JSON.
 
-Repost copies the stored JSON exactly and returns the new entry with HTTP 201. History reports `repostedFrom` on the replacement's Post and `latestRepost` on the original Take. Both fields are entry IDs.
+Repost copies the stored JSON exactly and returns the new entry with HTTP 201. History reports `repostedFrom` on the replacement's Post and Take, and `latestRepost` on the original Take. Both fields are entry IDs.
 
 Board details include an `archived` boolean. On an archived board, new Post, Take, and Repost requests return HTTP 409 with code `board_archived`. A Take already waiting returns the same code when the board is archived. Reusing the key and input of a previously committed mutation still returns its recorded result.
 
