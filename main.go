@@ -89,6 +89,7 @@ func serve(ctx context.Context, a *api, files string) error {
 	if err != nil {
 		return err
 	}
+	a.localFiles = files != ""
 	handler := a.handler(os.Getenv("WHITEBOARD_WEB_DIR"), creation)
 	if files != "" {
 		if err := os.MkdirAll(files, 0700); err != nil {
@@ -101,6 +102,7 @@ func serve(ctx context.Context, a *api, files string) error {
 		defer root.Close()
 		mux := http.NewServeMux()
 		mux.Handle("/", handler)
+		mux.HandleFunc("GET /files/{slug}", a.fileHandler(root))
 		for _, method := range []string{"GET", "PUT"} {
 			mux.HandleFunc(method+" /files/{slug}/{name}", a.fileHandler(root))
 		}

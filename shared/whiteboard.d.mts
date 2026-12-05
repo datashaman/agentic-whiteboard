@@ -11,6 +11,7 @@ export interface Board {
   actor: string;
   permissions: Permission[];
   archived: boolean;
+  localFiles?: boolean;
 }
 
 export interface Entry {

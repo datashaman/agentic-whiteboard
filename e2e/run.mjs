@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -39,6 +39,7 @@ function issueToken(actor, permissions, target = board) {
 }
 
 try {
+  writeFileSync(join(scratch, "whiteboard.toml"), '[files]\ndirectory = "artifacts"\n');
   run("go", ["build", "-o", binary, "."]);
   run("npm", ["--prefix", "web", "run", "build"]);
   run(binary, ["migrate"]);

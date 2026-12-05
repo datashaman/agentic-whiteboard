@@ -6,17 +6,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		board, name := r.PathValue("slug"), r.PathValue("name")
-		if !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsAny(name, "/\\:") || strings.HasPrefix(name, ".") {
+		listing := name == "" && r.Method != http.MethodPut
+		if !listing && !validFileName(name) {
 			http.NotFound(w, r)
 			return
 		}
@@ -56,6 +59,10 @@ func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
 			}
 		}
 		info, err := root.Lstat(dir)
+		if listing && errors.Is(err, os.ErrNotExist) {
+			writeJSON(w, http.StatusOK, []string{})
+			return
+		}
 		if err != nil || !info.IsDir() {
 			http.NotFound(w, r)
 			return
@@ -66,6 +73,21 @@ func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
 			return
 		}
 		defer files.Close()
+		if listing {
+			entries, err := fs.ReadDir(files.FS(), ".")
+			if err != nil {
+				writeFailure(w, r, err)
+				return
+			}
+			names := []string{}
+			for _, item := range entries {
+				if item.Type().IsRegular() && validFileName(item.Name()) {
+					names = append(names, item.Name())
+				}
+			}
+			writeJSON(w, http.StatusOK, names)
+			return
+		}
 		if r.Method != "PUT" {
 			f, err := files.Open(name)
 			if err != nil {
@@ -118,4 +140,9 @@ func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
 		}
 		w.WriteHeader(201)
 	}
+}
+
+func validFileName(name string) bool {
+	return utf8.ValidString(name) && filepath.IsLocal(name) && filepath.Base(name) == name &&
+		!strings.ContainsAny(name, "/\\:") && !strings.HasPrefix(name, ".")
 }
