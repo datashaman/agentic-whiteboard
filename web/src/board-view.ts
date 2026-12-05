@@ -1,7 +1,7 @@
 import { APIError, type Board, type Whiteboard, type BoardEvent, type Entry, type Permission } from './api';
 import { collectTaskIssues, issueOf, matchesTask, relatedIssue, taskCards, type TaskRef } from './tasks';
 
-export type View = 'tasks' | 'entries' | 'activity' | 'files';
+export type View = 'tasks' | 'entries' | 'activity' | 'files' | 'agents';
 type TaskFilter = 'open' | 'result';
 export type ActivityFocus = { entryId: string; operation?: BoardEvent['operation'] };
 export type ViewAction =
@@ -80,7 +80,7 @@ export class BoardView {
   }
 
   can(permission: Permission) {
-    return this.board.permissions.includes(permission) && (permission === 'read' || !this.board.archived);
+    return this.board.permissions.includes(permission) && (permission === 'read' || permission === 'manage' || !this.board.archived);
   }
 
   select(action: ViewAction): boolean {
@@ -174,7 +174,7 @@ export class BoardView {
         this.access = access;
         if (archived !== access.archived) changed();
       });
-      const data = this.can('read') && selection.view !== 'files' ? this.load(selection, signal) : undefined;
+      const data = this.can('read') && selection.view !== 'files' && selection.view !== 'agents' ? this.load(selection, signal) : undefined;
       const [access, result] = await Promise.allSettled([board, data]);
       if (signal.aborted) return;
       if (result.status === 'rejected' && result.reason instanceof APIError && result.reason.status === 401) {

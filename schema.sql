@@ -11,11 +11,25 @@ CREATE TABLE IF NOT EXISTS tokens (
     board text NOT NULL REFERENCES boards(slug),
     actor text NOT NULL,
     digest bytea NOT NULL UNIQUE,
-    permissions text[] NOT NULL CHECK (
-        cardinality(permissions) > 0 AND permissions <@ ARRAY['post', 'read', 'take']
+    permissions text[] NOT NULL CONSTRAINT tokens_allowed_permissions CHECK (
+        cardinality(permissions) > 0 AND permissions <@ ARRAY['post', 'read', 'take', 'manage']
     ),
     revoked_at timestamptz,
     UNIQUE (board, id)
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'tokens'::regclass AND conname = 'tokens_allowed_permissions') THEN
+        ALTER TABLE tokens DROP CONSTRAINT IF EXISTS tokens_permissions_check,
+            ADD CONSTRAINT tokens_allowed_permissions CHECK (
+                cardinality(permissions) > 0 AND permissions <@ ARRAY['post', 'read', 'take', 'manage']
+            );
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS agents (
+    token_id bigint PRIMARY KEY REFERENCES tokens(id)
 );
 
 CREATE TABLE IF NOT EXISTS entries (
@@ -49,6 +63,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS events_board_order ON events (board, at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS events_token_activity ON events (board, token_id, at DESC);
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
     name text PRIMARY KEY

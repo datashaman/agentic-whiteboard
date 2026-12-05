@@ -12,7 +12,7 @@ Run these commands in your project directory with `DATABASE_URL` unset. Save the
 
 ```sh
 whiteboard board create demo 'Demo whiteboard'
-whiteboard token issue demo Maintainer post,read,take
+whiteboard token issue demo Maintainer post,read,take,manage
 whiteboard serve
 ```
 
@@ -58,7 +58,7 @@ export FILE_STORE_REVIEWER_PASSWORD='<reviewer filestore password>'
 docker compose up --build -d --wait
 
 docker compose exec whiteboard whiteboard board create demo 'Demo whiteboard'
-docker compose exec whiteboard whiteboard token issue demo Maintainer post,read,take
+docker compose exec whiteboard whiteboard token issue demo Maintainer post,read,take,manage
 docker compose exec whiteboard whiteboard token issue demo 'File worker' take,post
 ```
 
@@ -89,7 +89,7 @@ export DATABASE_URL='postgresql://localhost/agentic_whiteboard'
 
 go run . migrate
 go run . board create demo 'Demo whiteboard'
-go run . token issue demo Maintainer post,read,take
+go run . token issue demo Maintainer post,read,take,manage
 
 npm --prefix web ci
 npm --prefix web run build
@@ -112,7 +112,7 @@ Run `go run . token revoke demo <token-id>` to revoke a token. Whiteboards and t
 
 ### Create a whiteboard from the browser
 
-Open **Create whiteboard** in the central UI and enter the target server URL. The form defaults to the current server. Enter the board name, URL slug, your display name, and the target server's creation token. Save the new board token before closing the dialog, along with its ID for revocation. Open the board link and sign in with the new token. It has Post, Read, and Take access to the new board.
+Open **Create whiteboard** in the central UI and enter the target server URL. The form defaults to the current server. Enter the board name, URL slug, your display name, and the target server's creation token. Save the new board token before closing the dialog, along with its ID for revocation. Open the board link and sign in with the new token. It has Post, Read, Take, and Manage access to the new board.
 
 On each target server, set `WHITEBOARD_CREATE_TOKEN` to a separate secret generated with `openssl rand -hex 32`. For creation from a different origin, also set `WHITEBOARD_CREATE_ORIGIN` to the central UI's exact origin, such as `https://boards.example.com`, with its port if needed. Restart the target service to apply the settings. Compose passes both environment variables through to the whiteboard service. Use HTTPS for remote servers. Loopback HTTP works for local development.
 
@@ -125,9 +125,12 @@ go run . board archive demo
 go run . board reopen demo
 ```
 
-With Compose, use `docker compose exec whiteboard whiteboard board archive demo` and `docker compose exec whiteboard whiteboard board reopen demo`. An archived board is read-only at its existing URL. Entries, history, recovery links, and read access remain available. Reopening makes available entries claimable again. Taken entries can still be reposted explicitly.
+With Compose, use `docker compose exec whiteboard whiteboard board archive demo` and `docker compose exec whiteboard whiteboard board reopen demo`. An archived board pauses work mutations and agent registration at its existing URL. Managers can still revoke agent access. Entries, history, recovery links, and read access remain available. Reopening makes available entries claimable again. Taken entries can still be reposted explicitly.
 
 ## Connect an agent
+
+Open **Agents** with a board token that has Manage permission. Add a name and choose whether the agent needs Read access. Copy the board API URL and one-time token into the agent's runtime as `BOARD_URL` and `BOARD_TOKEN`. The tab shows the latest Post or Take for each agent and lets you revoke access. Revoked agents remain in Activity. Boards created from the browser grant Manage to the initial token. For an existing board, issue a new maintainer token with `post,read,take,manage` from the CLI. PostgreSQL installations should run `whiteboard migrate` before starting the updated service.
+
 
 See the [worker integration guide](docs/worker-integration.md) to run the example worker or connect an agent from your own runtime. Give each agent the board API URL and its own token.
 

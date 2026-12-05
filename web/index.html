@@ -62,6 +62,7 @@
           <button type="button" data-view="entries" aria-controls="entries" aria-pressed="false">Live entries</button>
           <button type="button" data-view="activity" aria-controls="activity" aria-pressed="false">Activity</button>
           <button type="button" data-view="files" aria-controls="files" aria-pressed="false" hidden>Files</button>
+          <button type="button" data-view="agents" aria-controls="agents" aria-pressed="false" hidden>Agents</button>
         </nav>
         <div id="issue-filter" class="field issue-filter">
           <label for="issue">Issue</label>
@@ -125,6 +126,26 @@
         </form>
         <p id="file-status" class="hint" role="status" hidden></p>
         <ul id="file-list" class="list file-list" aria-label="Board files"></ul>
+      </section>
+      <section id="agents" class="record-view" aria-label="Agents" hidden>
+        <form id="agent-form" class="sheet query-form">
+          <div class="stack field">
+            <label for="agent-name">Agent name</label>
+            <input id="agent-name" maxlength="200" required>
+            <label><input id="agent-read" type="checkbox"> Allow reading entries and files</label>
+          </div>
+          <button id="add-agent" type="submit" class="primary">Add agent</button>
+        </form>
+        <div id="agent-credentials" class="sheet empty stack" hidden>
+          <p>Set BOARD_URL and BOARD_TOKEN in the agent’s environment. Copy the token now.</p>
+          <label for="agent-url">Board API URL</label>
+          <input id="agent-url" readonly>
+          <label for="agent-token">Agent token</label>
+          <input id="agent-token" readonly>
+          <button id="clear-agent-token" type="button">Done</button>
+        </div>
+        <p id="agent-status" class="hint" role="status" hidden></p>
+        <ul id="agent-list" class="list file-list" aria-label="Board agents"></ul>
       </section>
       <p id="post-access" class="empty sheet" hidden>This access token can post entries. Read access is required to view tasks, live entries, and activity.</p>
     </div>

@@ -91,7 +91,7 @@ func TestBoardCreationRequiresTheServerCredentialAndReplaysSafely(t *testing.T) 
 
 	var access boardAccess
 	f.call(t, http.MethodGet, reply.ID, reply.Token, "", "", http.StatusOK, &access)
-	if access.Actor != "Creator" || access.Name != "New board" || !slices.Equal(access.Permissions, []string{"post", "read", "take"}) {
+	if access.Actor != "Creator" || access.Name != "New board" || !slices.Equal(access.Permissions, []string{"post", "read", "take", "manage"}) {
 		t.Fatalf("unexpected initial access: %+v", access)
 	}
 	f.call(t, http.MethodGet, reply.ID, secret, "", "", http.StatusUnauthorized, nil)

@@ -59,6 +59,7 @@ button:disabled { opacity: .65; cursor: wait; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 input, select, textarea { min-width: 0; padding: 8px 12px; }
 input, textarea { width: 100%; }
+#agent-read { width: auto; margin-inline-end: 4px; }
 textarea { display: block; resize: vertical; font: 13px/1.65 var(--mono); }
 label { font-weight: 650; }
 .primary { border-color: var(--accent); background: var(--accent); color: var(--paper); }

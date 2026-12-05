@@ -8,7 +8,7 @@ import { issueLabel, issueOf } from './tasks';
 interface Session {
   api: Whiteboard;
   token: string;
-  fileLoad?: AbortController;
+  panelLoad?: AbortController;
   view: BoardView;
   disclosure?: AbortController;
   activityCheck?: AbortController;
@@ -71,6 +71,12 @@ const fileStatus = element('file-status');
 const fileForm = element<HTMLFormElement>('file-upload');
 const artifact = element<HTMLInputElement>('artifact');
 const uploadButton = element<HTMLButtonElement>('upload-artifact');
+const agentForm = element<HTMLFormElement>('agent-form');
+const agentList = element('agent-list');
+const agentStatus = element('agent-status');
+const agentCredentials = element('agent-credentials');
+const agentToken = element<HTMLInputElement>('agent-token');
+const agentURL = element<HTMLInputElement>('agent-url');
 const createBoardDialog = element<HTMLDialogElement>('create-board');
 const createBoardForm = element<HTMLFormElement>('create-board-form');
 const createBoardFields = element<HTMLFieldSetElement>('create-board-fields');
@@ -163,7 +169,7 @@ function disconnect(reason = '') {
   active?.view.cancel();
   active?.disclosure?.abort();
   active?.activityCheck?.abort();
-  active?.fileLoad?.abort();
+  active?.panelLoad?.abort();
   saveConnection();
   active = undefined;
   workspace.hidden = true;
@@ -175,6 +181,10 @@ function disconnect(reason = '') {
   eventList.replaceChildren();
   fileList.replaceChildren();
   fileForm.reset();
+  agentForm.reset();
+  agentList.replaceChildren();
+  message(agentStatus);
+  clearAgentToken();
   message(fileStatus);
   renderActivityNotice(false);
   for (const lane of lanes) lane.querySelector('.cards')!.replaceChildren();
@@ -467,7 +477,9 @@ function render(session: Session) {
   const { current, board, loading } = session.view;
   const read = has(session, 'read');
   const files = board.localFiles && (read || has(session, 'post'));
-  const canView = current.view === 'files' ? files : read || has(session, 'take');
+  const manage = has(session, 'manage');
+  const canView = current.view === 'files' ? files : current.view === 'agents' ? manage : read || has(session, 'take');
+  agentForm.hidden = !manage || board.archived;
   const view = canView ? current.view : undefined;
   fileForm.hidden = !has(session, 'post');
   uploadButton.disabled = session.mutating;
@@ -476,15 +488,15 @@ function render(session: Session) {
     composer.close();
     boardName.focus();
   }
-  element('view-bar').hidden = !view && !files;
+  element('view-bar').hidden = !view && !files && !manage;
   for (const item of viewButtons) {
-    item.hidden = item.dataset.view === 'files' ? !files
+    item.hidden = item.dataset.view === 'agents' ? !manage : item.dataset.view === 'files' ? !files
       : item.dataset.view === 'entries' ? !read && !has(session, 'take') : !read;
     item.setAttribute('aria-pressed', String(item.dataset.view === view));
     element(item.dataset.view!).hidden = item.dataset.view !== view;
   }
-  element('issue-filter').hidden = !read || view === 'files';
-  element('post-access').hidden = Boolean(view) || board.archived;
+  element('issue-filter').hidden = !read || view === 'files' || view === 'agents';
+  element('post-access').hidden = Boolean(view) || !has(session, 'post');
   element('browse-form').hidden = !read;
   element('take-form').hidden = read || !has(session, 'take');
   element('task-scope').hidden = !current.task;
@@ -526,15 +538,17 @@ function filePath(session: Session, name?: string) {
   return name === undefined ? path : path + '/' + encodeURIComponent(name);
 }
 
-async function fileRequest(session: Session, path: string, options: RequestInit = {}) {
+async function boardRequest(session: Session, path: string, options: RequestInit = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('Authorization', 'Bearer ' + session.token);
   const response = await fetch(path, {
-    ...options, headers: { Authorization: 'Bearer ' + session.token },
+    ...options, headers,
     cache: 'no-store', redirect: 'error', credentials: 'omit',
     signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(45_000)]) : AbortSignal.timeout(45_000),
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new APIError(response.status, error.code, error.message ?? 'The file request failed.');
+    throw new APIError(response.status, error.code, error.message ?? 'The board request failed.');
   }
   return response;
 }
@@ -542,7 +556,7 @@ async function fileRequest(session: Session, path: string, options: RequestInit 
 async function downloadFile(session: Session, name: string, control: HTMLButtonElement) {
   control.disabled = true;
   try {
-    const response = await fileRequest(session, filePath(session, name));
+    const response = await boardRequest(session, filePath(session, name));
     const blob = await response.blob();
     if (active !== session) return;
     const url = URL.createObjectURL(blob);
@@ -560,16 +574,23 @@ async function downloadFile(session: Session, name: string, control: HTMLButtonE
 
 async function refresh(session: Session) {
   session.activityCheck?.abort();
-  session.fileLoad?.abort();
-  const load = session.fileLoad = new AbortController();
+  session.panelLoad?.abort();
+  const load = session.panelLoad = new AbortController();
   const filesSelected = session.view.current.view === 'files';
+  const agentsSelected = session.view.current.view === 'agents';
   try {
+    if (agentsSelected) message(agentStatus, 'Loading agents…');
     if (filesSelected) message(fileStatus, has(session, 'read') ? 'Loading files…' : 'Read access is required to list files.');
     await session.view.refresh(() => {
       if (active === session) render(session);
     });
-    if (load.signal.aborted || !filesSelected || !has(session, 'read')) return;
-    const response = await fileRequest(session, filePath(session), { signal: load.signal });
+    if (load.signal.aborted) return;
+    if (agentsSelected && has(session, 'manage')) {
+      await loadAgents(session, load.signal);
+      return;
+    }
+    if (!filesSelected || !has(session, 'read')) return;
+    const response = await boardRequest(session, filePath(session), { signal: load.signal });
     const names: string[] = await response.json();
     if (load.signal.aborted) return;
     const fragment = document.createDocumentFragment();
@@ -597,9 +618,88 @@ async function refresh(session: Session) {
   } catch (error) {
     if (load.signal.aborted) return;
     if (filesSelected) message(fileStatus);
+    if (agentsSelected) message(agentStatus);
     report(session, error);
   }
 }
+
+function agentPath(session: Session) {
+  return '/api/boards/' + encodeURIComponent(session.view.board.id) + '/agents';
+}
+
+function clearAgentToken() {
+  agentCredentials.hidden = true;
+  delete agentCredentials.dataset.id;
+  agentToken.value = '';
+  agentURL.value = '';
+}
+
+element('clear-agent-token').onclick = () => {
+  clearAgentToken();
+  element('agent-name').focus();
+};
+
+async function loadAgents(session: Session, signal: AbortSignal) {
+  const response = await boardRequest(session, agentPath(session), { signal });
+  const agents: { id: string; name: string; permissions: Permission[]; revoked: boolean; lastActivity?: string }[] =
+    await response.json();
+  if (signal.aborted) return;
+  const rows = agents.map(agent => {
+    const row = node('li', 'file-row');
+    const details = node('div', 'stack');
+    const state = agent.revoked ? 'Revoked' : agent.lastActivity
+      ? 'Last activity ' + clockFormat.format(new Date(agent.lastActivity)) : 'No activity yet';
+    details.append(node('strong', '', agent.name),
+      node('span', 'hint', agent.permissions.join(', ') + ' · ' + state));
+    row.append(details);
+    if (!agent.revoked) {
+      const revoke = button('Revoke access', control => {
+        void mutate(session, control, async () => {
+          try {
+            await boardRequest(session, agentPath(session) + '/' + agent.id, { method: 'DELETE' });
+            if (active !== session) return;
+            if (agentCredentials.dataset.id === agent.id) clearAgentToken();
+            announce('Revoked access for ' + agent.name + '.');
+            await refresh(session);
+          } catch (error) {
+            report(session, error);
+          }
+        });
+      });
+      revoke.setAttribute('aria-label', 'Revoke access for ' + agent.name);
+      row.append(revoke);
+    }
+    return row;
+  });
+  agentList.replaceChildren(...rows);
+  message(agentStatus, agents.length ? '' : 'No agents connected yet.');
+}
+
+agentForm.onsubmit = async event => {
+  event.preventDefault();
+  const session = active;
+  if (!session || !has(session, 'manage') || session.view.board.archived) return;
+  await mutate(session, element<HTMLButtonElement>('add-agent'), async () => {
+    try {
+      const name = element<HTMLInputElement>('agent-name').value.trim();
+      const read = element<HTMLInputElement>('agent-read').checked;
+      const response = await boardRequest(session, agentPath(session), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, read }),
+      });
+      const { token, id } = await response.json();
+      if (active !== session) return;
+      agentForm.reset();
+      agentURL.value = new URL(session.api.url, location.origin).href;
+      agentToken.value = token;
+      agentCredentials.dataset.id = id;
+      agentCredentials.hidden = false;
+      if (session.view.current.view === 'agents') agentToken.focus();
+      await refresh(session);
+    } catch (error) {
+      report(session, error);
+    }
+  });
+};
 
 fileForm.onsubmit = async event => {
   event.preventDefault();
@@ -608,7 +708,7 @@ fileForm.onsubmit = async event => {
   if (!session || !file || !has(session, 'post')) return;
   await mutate(session, uploadButton, async () => {
     try {
-      await fileRequest(session, filePath(session, file.name), { method: 'PUT', body: file });
+      await boardRequest(session, filePath(session, file.name), { method: 'PUT', body: file });
       if (active !== session) return;
       fileForm.reset();
       announce('Uploaded ' + file.name + '.');
@@ -693,7 +793,7 @@ async function repost(session: Session, entryId: string, control: HTMLButtonElem
 }
 
 function matchBoardPath() {
-  return /^\/boards\/([^/]+)(?:\/(tasks|entries|activity|files))?\/?$/.exec(location.pathname);
+  return /^\/boards\/([^/]+)(?:\/(tasks|entries|activity|files|agents))?\/?$/.exec(location.pathname);
 }
 
 const boardPath = matchBoardPath()?.[1];
@@ -708,7 +808,7 @@ function selectFromURL(session: Session, query: URLSearchParams, pathView?: stri
   const read = has(session, 'read');
   let view: View = read ? 'tasks' : 'entries';
   const requested = pathView ?? query.get('view');
-  if (requested === 'entries' || (requested === 'activity' && read) ||
+  if ((requested === 'agents' && has(session, 'manage')) || requested === 'entries' || (requested === 'activity' && read) ||
       (requested === 'files' && session.view.board.localFiles && (read || has(session, 'post')))) {
     view = requested;
   }

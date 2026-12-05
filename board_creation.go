@@ -114,7 +114,7 @@ func (c *boardCreation) create(w http.ResponseWriter, r *http.Request, a *api) {
 			ON CONFLICT (slug) DO NOTHING RETURNING slug
 		)
 		INSERT INTO tokens (board, actor, digest, permissions)
-		SELECT slug, $3, $4, ARRAY['post', 'read', 'take'] FROM created
+		SELECT slug, $3, $4, ARRAY['post', 'read', 'take', 'manage'] FROM created
 		RETURNING id::text
 	`, body.Slug, body.Name, body.Actor, digest[:]).Scan(&tokenID)
 		if errors.Is(err, pgx.ErrNoRows) {
