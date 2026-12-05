@@ -32,8 +32,10 @@ func runOperator(ctx context.Context, db *pgxpool.Pool, output io.Writer, args [
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(782620435, 1)"); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, schemaSQL)
-			return err
+			if _, err := tx.Exec(ctx, schemaSQL); err != nil {
+				return err
+			}
+			return migrateUnicode(ctx, tx)
 		})
 	case len(args) == 4 && args[0] == "board" && args[1] == "create":
 		if !slugPattern.MatchString(args[2]) || strings.TrimSpace(args[3]) == "" {

@@ -164,7 +164,7 @@ func (a *api) post(w http.ResponseWriter, r *http.Request, access boardAccess) {
 			return
 		}
 	}
-	result, err := a.mutate(r.Context(), r.Context(), access, key, "post", inputs, func(ctx context.Context, tx pgx.Tx) (entry, error) {
+	result, err := a.mutate(r.Context(), r.Context(), access, key, "post", inputs, nil, func(ctx context.Context, tx pgx.Tx) (entry, error) {
 		return scanEntry(tx.QueryRow(ctx, `
 			INSERT INTO entries (board, payload, match_data, expires_at) VALUES ($1, $2, $3, $4)
 			RETURNING `+entryFields, access.ID, input.Payload, match, expiresAt))
@@ -201,7 +201,7 @@ func (a *api) repost(w http.ResponseWriter, r *http.Request, access boardAccess)
 	// Repost inputs have their own shape in the idempotency log. The event
 	// remains a Post so existing history clients see the new entry as usual.
 	inputs := json.RawMessage(`{"repost":` + strconv.Quote(source) + `}`)
-	result, err := a.mutate(r.Context(), r.Context(), access, key, "post", inputs, func(ctx context.Context, tx pgx.Tx) (entry, error) {
+	result, err := a.mutate(r.Context(), r.Context(), access, key, "post", inputs, nil, func(ctx context.Context, tx pgx.Tx) (entry, error) {
 		result, err := scanEntry(tx.QueryRow(ctx, `
 			INSERT INTO entries (board, payload, match_data, reposted_from, expires_at)
 			SELECT board, payload, match_data, id, expires_at FROM entries
@@ -231,7 +231,7 @@ func requestKey(r *http.Request) ([32]byte, error) {
 }
 
 func (a *api) mutate(
-	requestCtx, ctx context.Context, access boardAccess, key [32]byte, operation string, inputs json.RawMessage,
+	requestCtx, ctx context.Context, access boardAccess, key [32]byte, operation string, inputs, legacyInputs json.RawMessage,
 	change func(context.Context, pgx.Tx) (entry, error),
 ) (entry, error) {
 	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -260,10 +260,11 @@ func (a *api) mutate(
 	var result entry
 	var sameInputs bool
 	err = tx.QueryRow(ctx, `
-		SELECT ev.operation = $4 AND ev.inputs = $5::jsonb, en.id::text, en.payload, en.posted_at, `+expiryFields+`
+		SELECT ev.operation = $4 AND (ev.inputs = $5::jsonb OR COALESCE(ev.inputs -> 'legacyTake' = $6::jsonb, false)),
+			en.id::text, en.payload, en.posted_at, `+expiryFields+`
 		FROM events ev JOIN entries en ON en.board = ev.board AND en.id = ev.entry_id
 		WHERE ev.board = $1 AND ev.token_id = $2 AND ev.request_key = $3
-	`, access.ID, access.tokenID, key[:], operation, inputs).
+	`, access.ID, access.tokenID, key[:], operation, inputs, legacyInputs).
 		Scan(&sameInputs, &result.ID, &result.Payload, &result.PostedAt, &result.ExpiresAt, &result.Expired)
 	switch {
 	case err == nil:
@@ -389,8 +390,19 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 		writeFailure(w, r, err)
 		return
 	}
+	legacyInputs := replayInputs
+	if hasUnpairedSurrogate(input.Pattern) {
+		inputs.Pattern, err = legacyObject(input.Pattern, "pattern")
+		if err == nil {
+			legacyInputs, err = json.Marshal(inputs)
+		}
+		if err != nil {
+			writeFailure(w, r, err)
+			return
+		}
+	}
 	result, err := waitForEntry(r.Context(), wait, func(ctx context.Context) (entry, error) {
-		return a.mutate(r.Context(), ctx, access, key, "take", replayInputs, func(ctx context.Context, tx pgx.Tx) (entry, error) {
+		return a.mutate(r.Context(), ctx, access, key, "take", replayInputs, legacyInputs, func(ctx context.Context, tx pgx.Tx) (entry, error) {
 			if entryID != "" {
 				return takeExact(ctx, tx, access.ID, entryID)
 			}

@@ -39,6 +39,27 @@ func listFields(r *http.Request) (string, bool) {
 	return "payload", false
 }
 
+func summaryString(value string, title bool) (any, error) {
+	text, err := strconv.Unquote(value)
+	var result any = text
+	if err != nil {
+		// Go string literals exclude isolated surrogates. The index stores these
+		// strings as JSON escapes so the browser can recover the original units.
+		raw := json.RawMessage(value)
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return nil, err
+		}
+		result = raw
+	}
+	if title {
+		chars := []rune(text)
+		if len(chars) > 160 {
+			return string(chars[:159]) + "…", nil
+		}
+	}
+	return result, nil
+}
+
 func decodeSummary(data json.RawMessage) (json.RawMessage, error) {
 	var fields map[string]string
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -47,15 +68,9 @@ func decodeSummary(data json.RawMessage) (json.RawMessage, error) {
 	result := make(map[string]any, len(fields))
 	for field, value := range fields {
 		if strings.HasPrefix(value, `"`) {
-			text, err := strconv.Unquote(value)
+			text, err := summaryString(value, field == "title")
 			if err != nil {
 				return nil, err
-			}
-			if field == "title" {
-				chars := []rune(text)
-				if len(chars) > 160 {
-					text = string(chars[:159]) + "…"
-				}
 			}
 			result[field] = text
 		} else if field == "issue" {
@@ -84,7 +99,7 @@ func (a *api) overview(w http.ResponseWriter, r *http.Request, access boardAcces
 	issues := make([]any, 0, len(values))
 	for _, value := range values {
 		if strings.HasPrefix(value, `"`) {
-			text, err := strconv.Unquote(value)
+			text, err := summaryString(value, false)
 			if err != nil {
 				writeFailure(w, r, err)
 				return
