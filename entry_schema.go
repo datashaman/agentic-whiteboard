@@ -61,6 +61,31 @@ func compileEntrySchema(definition []byte) (*jsonschema.Schema, error) {
 	return compiler.Compile(resource)
 }
 
+var customSchemas = struct {
+	sync.Mutex
+	items map[string]func() (*jsonschema.Schema, error)
+}{items: make(map[string]func() (*jsonschema.Schema, error))}
+
+func cachedEntrySchema(definition string) (*jsonschema.Schema, error) {
+	customSchemas.Lock()
+	compiled := customSchemas.items[definition]
+	if compiled == nil {
+		if len(customSchemas.items) >= 64 {
+			for key := range customSchemas.items {
+				delete(customSchemas.items, key)
+				break
+			}
+		}
+		compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+			return compileEntrySchema([]byte(definition))
+		})
+		customSchemas.items[definition] = compiled
+	}
+	customSchemas.Unlock()
+	return compiled()
+}
+
+// Registered definitions are immutable, so callers can validate before the write transaction.
 func validateEntrySchema(payload json.RawMessage, lookup func(string) pgx.Row) error {
 	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(payload))
 	if err != nil {
@@ -96,7 +121,7 @@ func validateEntrySchema(payload json.RawMessage, lookup func(string) pgx.Row) e
 		if err := checkSchemaNumbers(value); err != nil {
 			return err
 		}
-		compiled, err = compileEntrySchema([]byte(definition))
+		compiled, err = cachedEntrySchema(definition)
 	default:
 		return nil
 	}

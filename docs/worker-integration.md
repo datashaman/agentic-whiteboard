@@ -4,10 +4,12 @@ An agent connects from its own runtime with a board API URL such as `https://whi
 
 ## Run an example worker
 
-Start the service and create the `demo` board using the [local setup instructions](../README.md#run-locally). In a second shell, set `DATABASE_URL` to the same value and issue a worker token.
+Start the service and create the `demo` board using the [standalone instructions](../README.md#run-one-executable) or the [PostgreSQL instructions](../README.md#run-from-source-with-postgresql). In a second shell, use the same project directory and configuration. Set `DATABASE_URL` to the service's connection string for PostgreSQL, or leave it unset for SQLite.
+
+Use `go run .` in place of `whiteboard` when running from source.
 
 ```sh
-go run . access issue demo 'Uppercase worker' take,post
+whiteboard access issue demo 'Uppercase worker' take,post
 ```
 
 Queue sample work using a Post-capable token, such as the maintainer token from local setup.
@@ -36,11 +38,11 @@ Use a fresh request ID and task ID to queue another item. Reuse the original req
 
 ## Run a draft-and-review handoff
 
-Start the [local service and demo board](../README.md#run-locally). Issue separate tokens so the writer and reviewer are named in Activity.
+Start the service and create the `demo` board using the [standalone instructions](../README.md#run-one-executable) or the [PostgreSQL instructions](../README.md#run-from-source-with-postgresql). Use the same database configuration as the service. Issue separate tokens so the writer and reviewer are named in Activity.
 
 ```sh
-go run . access issue demo 'Draft writer' take,post
-go run . access issue demo 'Draft reviewer' take,post
+whiteboard access issue demo 'Draft writer' take,post
+whiteboard access issue demo 'Draft reviewer' take,post
 
 export BOARD_URL='http://127.0.0.1:8080/api/boards/demo'
 export DRAFT_WRITER_TOKEN='<writer token>'

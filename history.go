@@ -65,16 +65,21 @@ func (a *api) history(w http.ResponseWriter, r *http.Request, access boardAccess
 		}
 	}
 	if a.local != nil {
-		a.local.history(w, r, access.ID, cursor, id)
+		a.historyLocal(w, r, access.ID, cursor, id)
+		return
+	}
+	scope, args, err := a.recordScope(r, "en", []any{access.ID, cursor, id, pageSize + 1})
+	if err != nil {
+		writeFailure(w, r, err)
 		return
 	}
 	fields, summary := listFields(r)
 	rows, err := a.db.Query(r.Context(), eventQuery(fields, true)+`
 		WHERE ev.board = $1 AND ($2 = 0 OR (ev.at, ev.id) < (
 			SELECT at, id FROM events WHERE board = $1 AND id = $2
-		)) AND ($3 = 0 OR ev.entry_id = $3)
+		)) AND ($3 = 0 OR ev.entry_id = $3)`+scope+`
 		ORDER BY ev.at DESC, ev.id DESC LIMIT $4
-	`, access.ID, cursor, id, pageSize+1)
+	`, args...)
 	if err != nil {
 		writeFailure(w, r, err)
 		return

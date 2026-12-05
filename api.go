@@ -67,6 +67,7 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	mux.HandleFunc("DELETE /api/boards/{slug}/tokens/{id}", a.withPermission("manage", a.revokeBoardToken))
 	mux.HandleFunc("GET /api/boards/{slug}/schemas", a.withPermission("manage", a.listSchemas))
 	mux.HandleFunc("POST /api/boards/{slug}/schemas", a.withPermission("manage", a.registerSchema))
+	mux.HandleFunc("GET /api/boards/{slug}/tasks", a.withPermission("read", a.tasks))
 	mux.HandleFunc("GET /api/boards/{slug}/overview", a.withPermission("read", a.overview))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")

@@ -73,6 +73,9 @@ func TestArchivePreservesReadsAndRecoveryWhilePausingMutations(t *testing.T) {
 
 func TestWaitingTakeObservesArchiveEvenAfterQuickReopen(t *testing.T) {
 	f := newAPIFixture(t)
+	if f.local != nil {
+		t.Skip("PostgreSQL advisory locks")
+	}
 	tokenID, token := f.token(t, "demo", "Worker", "take")
 	id, err := strconv.ParseInt(tokenID, 10, 64)
 	if err != nil {

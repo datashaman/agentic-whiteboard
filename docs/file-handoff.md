@@ -32,11 +32,13 @@ If using an existing store, upload your transcript there and substitute your fil
 
 ## Run the handoff
 
-Start the [whiteboard and demo board](../README.md#run-locally). In a separate shell with the same `DATABASE_URL`, issue a Take/Post token for the worker and a Read token for a second board viewer.
+Start the whiteboard and create the `demo` board using the [standalone instructions](../README.md#run-one-executable) or the [PostgreSQL instructions](../README.md#run-from-source-with-postgresql). In a separate shell with the same database configuration, issue a Take/Post token for the worker and a Read token for a second board viewer.
+
+Use `go run .` in place of `whiteboard` when running from source.
 
 ```sh
-go run . access issue demo 'File worker' take,post
-go run . access issue demo 'Board observer' read
+whiteboard access issue demo 'File worker' take,post
+whiteboard access issue demo 'Board observer' read
 ```
 
 Connect with the maintainer token and paste this JSON into **Post entry**. The names `document.transcript` and `report.uri` are how this example's worker understands a job.

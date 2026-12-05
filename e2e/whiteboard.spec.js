@@ -70,9 +70,11 @@ test("a maintainer follows two tasks on one issue through agent handoff and reco
     return (await response.json()).entries;
   }
 
+  const textIssue = { ...unrelated, issue: String(unrelated.issue), title: "Same issue text" };
+
   try {
     await test.step("Post work in the browser and follow it from the issue to its live entries", async () => {
-      for (const payload of [sibling, unrelated, note, ambiguousNote]) {
+      for (const payload of [sibling, unrelated, textIssue, note, ambiguousNote]) {
         await mutate("entries", { payload }, 201);
       }
 
@@ -88,12 +90,16 @@ test("a maintainer follows two tasks on one issue through agent handoff and reco
 
       await button("Tasks").click();
       await expect(card("Available", unrelated.title)).toBeVisible();
+      await expect(card("Available", textIssue.title)).toBeVisible();
+      await issue.selectOption({ label: textIssue.issue });
+      await expect(card("Available", textIssue.title)).toBeVisible();
+      await expect(card("Available", unrelated.title)).toHaveCount(0);
       await issue.selectOption({ label: `#${work.issue}` });
       await expect(card("Available", unrelated.title)).toHaveCount(0);
       await expect(card("Available", sibling.title)).toBeVisible();
       await card("Available", work.title).click();
 
-      await expect(issue).toHaveValue(String(work.issue));
+      await expect(issue).toHaveValue("n:" + work.issue);
       await expect(live.getByText(work.title, { exact: true })).toBeVisible();
       await expect(live.getByText(note.title, { exact: true })).toBeVisible();
       await expect(live.getByText(sibling.title, { exact: true })).toHaveCount(0);
@@ -107,7 +113,7 @@ test("a maintainer follows two tasks on one issue through agent handoff and reco
       await expect(card("Taken", work.title)).toBeVisible();
       await button("Activity").click();
       await refresh();
-      await expect(issue).toHaveValue(String(work.issue));
+      await expect(issue).toHaveValue("n:" + work.issue);
       await expect(activity.getByText(note.title, { exact: true })).toBeVisible();
       await expect(activity.getByText(ambiguousNote.title, { exact: true })).toHaveCount(0);
 
@@ -139,7 +145,7 @@ test("a maintainer follows two tasks on one issue through agent handoff and reco
       await button("Tasks").click();
       await refresh();
       await card("Available", work.title).click();
-      await expect(issue).toHaveValue(String(work.issue));
+      await expect(issue).toHaveValue("n:" + work.issue);
       await expect(live.getByText(work.title, { exact: true })).toBeVisible();
       await expect(live.getByText(`ID ${entry.id}`, { exact: true })).toBeVisible();
       return entry;
@@ -170,7 +176,7 @@ test("a maintainer follows two tasks on one issue through agent handoff and reco
 
       await mutate("entries", result("42.0"), 201);
       await refresh();
-      await expect(issue).toHaveValue(String(work.issue));
+      await expect(issue).toHaveValue("n:" + work.issue);
       await expect(card("Available", sibling.title)).toBeVisible();
       await expect(card("Taken", work.title)).toHaveCount(0);
       await expect(region("Result posted")).toBeHidden();
@@ -218,16 +224,21 @@ test("paged records load JSON on demand and a lost post reply survives reload", 
     data: { entryId: original.id },
   });
   await expect(take).toBeOK();
-  for (let i = 1; i <= 51; i++) await post({ title: "Note " + i, details: "x".repeat(1024) });
+  for (let i = 1; i <= 51; i++) {
+    await post({ kind: "work", task: "note-" + i, title: "Note " + i, details: "x".repeat(1024) });
+  }
 
   const requests = [];
-  page.on("request", request => requests.push(new URL(request.url()).pathname));
+  page.on("request", request => requests.push(new URL(request.url()).pathname + new URL(request.url()).search));
   await page.goto(path);
   await connect();
+  await expect(page.getByRole("region", { name: "Available", exact: true }).getByRole("button", { name: "Note 51" })).toBeVisible();
+  await button("Next page").click();
   await expect(page.getByRole("region", { name: "Taken", exact: true }).getByRole("button", { name: "Older task" })).toBeVisible();
-  expect(requests).toContain(api + "/overview");
-  expect(requests).not.toContain(api + "/history");
-  expect(requests).not.toContain(api + "/browse");
+  expect(requests).toContain(api + "/overview?issuesOnly=1");
+  expect(requests).toContain(api + "/tasks?filter=open");
+  expect(requests.some(url => url.startsWith(api + "/history"))).toBe(false);
+  expect(requests.some(url => url.startsWith(api + "/browse"))).toBe(false);
 
   await button("Activity").click();
   const activity = page.getByRole("region", { name: "Activity", exact: true });
