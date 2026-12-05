@@ -98,4 +98,41 @@ For human acceptance, open the result's report with the reviewer login and check
 {"kind":"acceptance","task":"draft-review-demo","title":"Accepted reviewed draft","sourceEntryId":"11","report":{"uri":"https://127.0.0.1:8443/report-example.txt"}}
 ```
 
-**Next drill:** Restore PostgreSQL and the filestore together into an isolated stack. Follow the acceptance through Activity to the original claims and reopen the accepted report with reviewer credentials. Compare its bytes with the accepted version and account for unlinked uploads.
+## Restore the board and filestore together
+
+Use a disposable source stack containing an acceptance and an unlinked upload from the interruption drill above. Record the acceptance ID, the board token, the reviewer login and the trusted filestore certificate. Save the accepted file's SHA-256 and the names and hashes of the unlinked uploads. Keep the credentials and backup directory private. The archive includes the filestore's TLS private key.
+
+Run the commands from the repository root using the same Compose configuration, credentials and port settings for both projects. Set `SOURCE_PROJECT` to the drill stack's actual Compose project name and `RESTORE_PROJECT` to a **fresh, unused** project name. The restored stack will take over the original loopback ports so the URLs in the restored entries still resolve. Drain running workers and stop any direct database or filestore writers before taking the backups.
+
+```sh
+set -eu
+umask 077
+backup=$(mktemp -d)
+src() { docker compose -p "${SOURCE_PROJECT:?}" "$@"; }
+dst() { docker compose -p "${RESTORE_PROJECT:?}" "$@"; }
+test "$SOURCE_PROJECT" != "$RESTORE_PROJECT"
+
+src exec -T files sh -ec 'cd /files && sha256sum ./*.txt' > "$backup/source-files.sha256"
+src stop files-write files whiteboard
+src exec -T db pg_dump -U whiteboard -d whiteboard -Fc > "$backup/board.dump"
+docker run --rm --network none --volumes-from "$(src ps -aq files):ro" \
+  --entrypoint tar postgres:18-alpine \
+  -C / -cf - files keys certs > "$backup/store.tar"
+src down
+
+dst up -d --wait db
+dst exec -T db pg_restore --exit-on-error --single-transaction \
+  -U whiteboard -d whiteboard < "$backup/board.dump"
+dst build whiteboard files files-write
+dst create files
+docker run --rm -i --network none --volumes-from "$(dst ps -aq files)" \
+  --entrypoint tar postgres:18-alpine \
+  -C / -xf - < "$backup/store.tar"
+dst up -d --build --wait
+dst exec -T files sh -ec 'cd /files && sha256sum ./*.txt' > "$backup/restored-files.sha256"
+diff "$backup/source-files.sha256" "$backup/restored-files.sha256"
+```
+
+Sign in to the restored board with the original board token. Starting at the acceptance, follow the result's source link to the replacement file claim, then **View original take**. Trace the review and revision back to the interrupted draft claim. Verify the actors and entry IDs against the source. Open the exact report URI from the acceptance using the original reviewer login and trusted certificate, compare its SHA-256 with the saved digest, and check that an anonymous read returns HTTP 401. Compare the restored file inventory with the original, including any upload without an Activity link. Retain the source volumes until these checks pass.
+
+The local OrbStack drill at commit `4fa82e1` recovered all 13 Activity events and all four files, including the unlinked report. Chromium followed the acceptance back to the original draft claim. The accepted report matched byte for byte over HTTPS using the original certificate and reviewer login, and an anonymous request returned 401. This exercise used a write pause and fresh volumes on the same host.
