@@ -87,6 +87,16 @@ For an existing PostgreSQL installation, run `whiteboard migrate` before serving
 
 With Manage access, open **Schemas** in the browser to inspect definitions or choose **Register schema**. Enter an ID such as `board/bug-report@1` and paste the JSON Schema definition. To change a published schema, register a new version.
 
+If you operate the database, use the same Whiteboard config as the server to register and list schemas from the CLI. Registration reads the same JSON document with `id` and `definition` as the API.
+
+```sh
+whiteboard schemas register demo examples/schemas/bug-report.json
+whiteboard schemas register demo examples/schemas/bug-triage-result.json
+whiteboard schemas list demo
+```
+
+Pass a returned `nextCursor` as the optional last argument to `schemas list` for the next page.
+
 To register by API, set `BOARD_URL` to your board's API URL and `BOARD_TOKEN` to a token with Manage access. From the repository root, register the [bug report schema](../examples/schemas/bug-report.json) and the [triage result schema](../examples/schemas/bug-triage-result.json).
 
 ```sh

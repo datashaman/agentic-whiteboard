@@ -1,11 +1,16 @@
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 
 test("Managers can register schema versions and inspect API-registered definitions", async ({ page, request, browser }) => {
-  const path = "/boards/" + process.env.WHITEBOARD_E2E_SCHEMAS_BOARD;
+  const slug = process.env.WHITEBOARD_E2E_SCHEMAS_BOARD;
+  const path = "/boards/" + slug;
   const api = "/api" + path + "/schemas";
   const auth = token => ({ Authorization: "Bearer " + token });
   const manager = process.env.WHITEBOARD_E2E_SCHEMA_MANAGER_TOKEN;
   const reader = process.env.WHITEBOARD_E2E_SCHEMA_READER_TOKEN;
+  const cli = (...args) => promisify(execFile)(process.env.WHITEBOARD_E2E_EXECUTABLE, args, { cwd: process.env.WHITEBOARD_E2E_WORKDIR });
   const exactNumber = "9007199254740993";
   const definition = '{"type":"object","properties":{"issue":{"const":' + exactNumber + '}}}';
   const seed = (id, schema = "{}") => request.post(api, {
@@ -18,11 +23,18 @@ test("Managers can register schema versions and inspect API-registered definitio
   await expect(page).toHaveURL(path + "/schemas");
   const panel = page.getByRole("region", { name: "Schemas" });
   await expect(panel.getByRole("status")).toHaveText("No schemas registered yet.");
+  const example = fileURLToPath(new URL("../examples/schemas/bug-report.json", import.meta.url));
+  const { stdout: registered } = await cli("schemas", "register", slug, example);
+  expect(JSON.parse(registered).id).toBe("board/bug-report@1");
+  await expect(cli("schemas", "register", slug, example)).rejects.toMatchObject({
+    stderr: expect.stringContaining("this schema version already exists"),
+  });
   await expect(await seed("board/api-number@1", definition)).toBeOK();
-  for (let i = 0; i < 49; i++) {
+  for (let i = 0; i < 48; i++) {
     await expect(await seed("board/seed-" + String(i).padStart(2, "0") + "@1")).toBeOK();
   }
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(panel.getByText("board/bug-report@1", { exact: true })).toBeVisible();
   await panel.getByText("board/api-number@1", { exact: true }).click();
   await expect(panel.getByLabel("Schema definition for board/api-number@1")).toContainText(exactNumber);
   const open = panel.getByRole("button", { name: "Register schema", exact: true });
@@ -60,6 +72,9 @@ test("Managers can register schema versions and inspect API-registered definitio
   await expect(page).toHaveURL(path + "/schemas");
   await more.click();
   await expect(panel.getByText("board/ui-bug@2", { exact: true })).toBeVisible();
+  const { stdout: listed } = await cli("schemas", "list", slug, "board/ui-bug@1");
+  expect(JSON.parse(listed).schemas.map(schema => schema.id)).toEqual(["board/ui-bug@2"]);
+  expect(listed).toContain(exactNumber);
   await page.getByRole("button", { name: "Access", exact: true }).click();
   await expect(page).toHaveURL(path + "/access");
   await page.goBack();
@@ -78,4 +93,11 @@ test("Managers can register schema versions and inspect API-registered definitio
   } finally {
     await observer.close();
   }
+
+  await cli("board", "archive", slug);
+  await expect(cli("schemas", "register", slug, example)).rejects.toMatchObject({
+    stderr: expect.stringContaining("Board archived"),
+  });
+  const { stdout: archived } = await cli("schemas", "list", slug, "board/ui-bug@1");
+  expect(JSON.parse(archived).schemas.map(schema => schema.id)).toEqual(["board/ui-bug@2"]);
 });
