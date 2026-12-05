@@ -37,6 +37,7 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
  CREATE TABLE IF NOT EXISTS boards(slug TEXT PRIMARY KEY,name TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0,archive_generation INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards, actor TEXT NOT NULL, digest BLOB UNIQUE NOT NULL,permissions TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS agents(token_id INTEGER PRIMARY KEY REFERENCES tokens(id));
+ CREATE TABLE IF NOT EXISTS board_schemas(board TEXT NOT NULL REFERENCES boards, id TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(board,id));
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, board TEXT NOT NULL REFERENCES boards,payload BLOB NOT NULL, match_data TEXT NOT NULL, posted_at INTEGER NOT NULL,expires_at INTEGER,live INTEGER NOT NULL DEFAULT 1,reposted_from INTEGER REFERENCES entries);
  CREATE INDEX IF NOT EXISTS live_entries ON entries(board,id) WHERE live;
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards,token_id INTEGER NOT NULL REFERENCES tokens,entry_id INTEGER NOT NULL REFERENCES entries,operation TEXT NOT NULL,request_key BLOB NOT NULL,inputs TEXT NOT NULL,at INTEGER NOT NULL,UNIQUE(board,token_id,request_key));
@@ -307,7 +308,9 @@ func (s *localStore) checkArchive(ctx context.Context, a boardAccess) error {
 
 func (s *localStore) post(ctx context.Context, a boardAccess, key [32]byte, inputs, payload, match json.RawMessage, expiry *time.Time) (entry, error) {
 	return s.change(ctx, a, key, "post", inputs, func(t *localTx) (entry, error) {
-		if err := validateEntrySchema(payload); err != nil {
+		if err := validateEntrySchema(payload, func(id string) pgx.Row {
+			return t.QueryRowContext(ctx, schemaDefinition, a.ID, id)
+		}); err != nil {
 			return entry{}, err
 		}
 		return t.post(payload, match, expiry)

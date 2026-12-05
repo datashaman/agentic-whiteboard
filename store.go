@@ -43,7 +43,9 @@ func (s postgresEntries) take(requestCtx, ctx context.Context, access boardAcces
 
 func (s postgresEntries) post(ctx context.Context, access boardAccess, key [32]byte, inputs json.RawMessage, payload, match json.RawMessage, expiresAt *time.Time) (entry, error) {
 	return s.mutate(ctx, ctx, access, key, "post", inputs, nil, func(ctx context.Context, tx pgx.Tx) (entry, error) {
-		if err := validateEntrySchema(payload); err != nil {
+		if err := validateEntrySchema(payload, func(id string) pgx.Row {
+			return tx.QueryRow(ctx, schemaDefinition, access.ID, id)
+		}); err != nil {
 			return entry{}, err
 		}
 		return scanEntry(tx.QueryRow(ctx, `

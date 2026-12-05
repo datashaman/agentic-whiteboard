@@ -42,3 +42,50 @@ func TestDraftReviewEntrySchema(t *testing.T) {
 	}
 	assertEntries(t, f.browse(t, token, `{"kind":"work"}`), legacy.ID, reposted.ID)
 }
+
+func TestBoardSchemaRegistration(t *testing.T) {
+	f := newAPIFixture(t)
+	_, manager := f.token(t, "demo", "Manager", "manage")
+	_, poster := f.token(t, "demo", "Poster", "post,take")
+	f.operator(t, "board", "create", "other", "Other board")
+	_, other := f.token(t, "other", "Other manager", "manage,post")
+	const registration = `{"id":"board/bug-report@1","definition":{"type":"object","required":["title"],"properties":{"title":{"$ref":"#/$defs/title"},"issue":{"const":9007199254740993}},"$defs":{"title":{"type":"string","minLength":1}}}}`
+	const invalid = `{"payload":{"schema":"board/bug-report@1","issue":9007199254740993}}`
+	const valid = `{"payload":{"schema":"board/bug-report@1","title":"Login fails","issue":9007199254740993}}`
+	f.call(t, "POST", "demo/schemas", poster, "", registration, 403, nil)
+	f.call(t, "GET", "demo/schemas", poster, "", "", 403, nil)
+	f.call(t, "POST", "demo/entries", poster, "bug", valid, 400, nil)
+	for _, definition := range []string{`{"type":42}`, `{"$ref":"file:///unavailable.json"}`, `{"$ref":"https://example.invalid/schema"}`} {
+		f.call(t, "POST", "demo/schemas", manager, "", `{"id":"board/bug-report@1","definition":`+definition+`}`, 400, nil)
+	}
+	f.call(t, "POST", "demo/schemas", manager, "", registration, 201, nil)
+	f.call(t, "POST", "demo/schemas", manager, "", strings.Replace(registration, `"title"`, `"body"`, 1), 409, nil)
+	f.call(t, "POST", "demo/schemas", manager, "", strings.Replace(registration, "@1", "@2", 1), 201, nil)
+	f.restart(t)
+	var listed struct{ Schemas []boardSchema }
+	f.call(t, "GET", "demo/schemas", manager, "", "", 200, &listed)
+	if len(listed.Schemas) != 2 || listed.Schemas[0].ID != "board/bug-report@1" || listed.Schemas[1].ID != "board/bug-report@2" || !strings.Contains(string(listed.Schemas[0].Definition), "9007199254740993") {
+		t.Fatalf("unexpected persisted schemas: %+v", listed)
+	}
+	f.call(t, "GET", "demo/schemas?cursor=board%2Fbug-report%401", manager, "", "", 200, &listed)
+	if len(listed.Schemas) != 1 || listed.Schemas[0].ID != "board/bug-report@2" {
+		t.Fatalf("unexpected schemas after cursor: %+v", listed)
+	}
+	f.call(t, "GET", "other/schemas", other, "", "", 200, &listed)
+	if len(listed.Schemas) != 0 {
+		t.Fatal("schemas leaked across boards")
+	}
+	f.call(t, "POST", "other/entries", other, "bug", valid, 400, nil)
+	f.call(t, "POST", "demo/entries", poster, "bug", invalid, 400, nil)
+	f.call(t, "POST", "demo/entries", poster, "bug", strings.Replace(valid, "9007199254740993", "9007199254740992", 1), 400, nil)
+	f.call(t, "POST", "demo/entries", poster, "bug", strings.Replace(valid, "9007199254740993", "1e99999999999999999999", 1), 400, nil)
+	const pattern = `{"pattern":{"schema":"board/bug-report@1"}}`
+	f.call(t, "POST", "demo/take", poster, "no-invalid-jobs", pattern, 204, nil)
+	var posted, taken, replayed observedEntry
+	f.call(t, "POST", "demo/entries", poster, "bug", valid, 201, &posted)
+	f.call(t, "POST", "demo/take", poster, "take-bug", pattern, 200, &taken)
+	f.call(t, "POST", "demo/entries", poster, "bug", valid, 201, &replayed)
+	if taken.ID != posted.ID || replayed.ID != posted.ID {
+		t.Fatalf("posted %s, took %s, replayed %s", posted.ID, taken.ID, replayed.ID)
+	}
+}

@@ -78,6 +78,42 @@ The writer cleans up the sentence and posts it as work for the reviewer. The rev
 
 The writer declares `"schema": "whiteboard/draft-review-work@1"` in its review job. On Post, the board checks that `kind` is `work`, `action` is `review-draft`, and `task` and `text` are nonblank strings. `sourceEntryId` is optional. A declared schema lives in the payload and can be used in an ordinary matching pattern. String schema IDs under `whiteboard/` are reserved for built-in schemas, and an unknown ID in that namespace returns HTTP 400. Untyped jobs can still be posted and reviewed. See the [draft-review schema](../schemas/draft-review-work-v1.json).
 
+## Define a schema for your board
+
+For an existing PostgreSQL installation, run `whiteboard migrate` before serving these endpoints. SQLite creates the schema table when it opens the database.
+
+Set `BOARD_URL` to your board's API URL and `BOARD_TOKEN` to a token with Manage access. Register a named version by sending its JSON Schema definition to `/schemas`.
+
+```sh
+curl --fail-with-body "$BOARD_URL/schemas" \
+  -H "Authorization: Bearer $BOARD_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "id": "board/bug-report@1",
+    "definition": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": ["title", "steps"],
+      "properties": {
+        "title": {"type": "string", "minLength": 1},
+        "steps": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+      }
+    }
+  }'
+
+curl --fail-with-body "$BOARD_URL/schemas" -H "Authorization: Bearer $BOARD_TOKEN"
+```
+
+The list returns IDs and definitions in `schemas`. Pass `nextCursor` as the `cursor` query parameter when it appears. Each `board/` ID is local to the board and has an immutable version. Register `board/bug-report@2` to change the definition. Definitions can be up to 16 KiB, and the validator loads no external schema files or URLs.
+
+Anyone with Post access can submit work for that schema. Use `schema` in the payload alongside the fields the definition requires.
+
+```json
+{"schema":"board/bug-report@1","title":"Login fails","steps":["Open the sign-in page","Submit the form"]}
+```
+
+A worker can Take with the pattern `{"schema":"board/bug-report@1"}`. An invalid payload or an unregistered `board/` ID returns HTTP 400. Board-schema definitions and payloads require unique object keys and valid Unicode strings. Numbers can have up to 256 characters and exponents from −4096 to 4096. Other custom `schema` labels still work as ordinary entry data.
+
 ## Connect a JavaScript agent
 
 Import the [SDK](../shared/whiteboard.mjs) from Node.js 22 or later or a browser bundle. The example workers use it through [board-client.mjs](../examples/board-client.mjs).
