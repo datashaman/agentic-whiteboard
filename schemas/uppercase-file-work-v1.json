@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema",
+    "kind",
+    "action",
+    "task",
+    "document"
+  ],
+  "properties": {
+    "schema": {
+      "const": "whiteboard/uppercase-file-work@1"
+    },
+    "kind": {
+      "const": "work"
+    },
+    "action": {
+      "const": "uppercase-file"
+    },
+    "task": {
+      "type": "string",
+      "pattern": "[^\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
+    },
+    "document": {
+      "type": "object",
+      "required": [
+        "transcript"
+      ],
+      "properties": {
+        "transcript": {
+          "type": "string",
+          "pattern": "^https?://.+"
+        }
+      }
+    }
+  }
+}

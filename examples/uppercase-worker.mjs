@@ -14,6 +14,7 @@ async function run() {
     throw new Error("Entry " + work.id + " needs a nonempty task and a text string. Recover it from Activity.");
   }
   const result = await board.post({
+    schema: "whiteboard/uppercase-result@1",
     kind: "result",
     task,
     title: "Uppercase result",

@@ -77,6 +77,7 @@ try {
     await upload.body?.cancel();
 
     const result = await board.post({
+      schema: "whiteboard/uppercase-file-result@1",
       kind: "result", task, title: "Uppercase file result", sourceEntryId: workID,
       report: { uri: report.href },
     });

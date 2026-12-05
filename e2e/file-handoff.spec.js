@@ -75,6 +75,7 @@ test("a private file moves through work and Activity under separate permissions"
         "Idempotency-Key": randomUUID(),
       },
       data: { payload: {
+        schema: "whiteboard/uppercase-file-work@1",
         kind: "work", action: "uppercase-file", task: "file-demo", title: "Uppercase a transcript",
         document: { transcript },
       } },
@@ -108,6 +109,7 @@ test("a private file moves through work and Activity under separate permissions"
       const activity = page.getByRole("region", { name: "Activity", exact: true });
       await activity.getByText("Uppercase file result", { exact: true }).click();
       const payload = JSON.parse(await activity.getByLabel("Entry JSON").innerText());
+      expect(payload.schema).toBe("whiteboard/uppercase-file-result@1");
       expect(payload.sourceEntryId).toBe(original.id);
       const uri = payload.report.uri;
       expect(uri.startsWith(storeURL + "report-entry-" + original.id + "-")).toBe(true);

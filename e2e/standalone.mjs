@@ -95,6 +95,7 @@ try {
   assert.equal(events.length, 3);
   const result = events[0].entry.payload;
   assert.equal(result.kind, "result");
+  assert.equal(result.schema, "whiteboard/uppercase-file-result@1");
   assert.equal(result.sourceEntryId, work.id);
   const report = await request(result.report.uri);
   assert.equal(report, "LOCAL FILE HANDOFF");
