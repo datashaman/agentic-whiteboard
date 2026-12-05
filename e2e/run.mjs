@@ -44,6 +44,7 @@ try {
   run("npm", ["--prefix", "web", "run", "build"]);
   run(binary, ["migrate"]);
   run(binary, ["board", "create", board, "Whiteboard browser test"]);
+  const managerToken = issueToken("Agent manager", "manage");
   const browserToken = issueToken("Maintainer", "read,post");
   const agentToken = issueToken("README Agent", "read,post,take");
   const observerToken = issueToken("Board observer", "read");
@@ -84,6 +85,7 @@ try {
       WHITEBOARD_E2E_CREATE_TOKEN: randomBytes(32).toString("hex"),
       WHITEBOARD_E2E_REMOTE_CREATE_TOKEN: randomBytes(32).toString("hex"),
       WHITEBOARD_E2E_BOARD: board,
+      WHITEBOARD_E2E_MANAGER_TOKEN: managerToken,
       WHITEBOARD_E2E_BROWSER_TOKEN: browserToken,
       WHITEBOARD_E2E_AGENT_TOKEN: agentToken,
       WHITEBOARD_E2E_OBSERVER_TOKEN: observerToken,

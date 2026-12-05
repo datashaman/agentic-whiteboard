@@ -21,7 +21,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | token issue SLUG ACTOR post,read,take | token revoke SLUG ID"
+const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | token issue SLUG ACTOR post,read,take,manage | token revoke SLUG ID"
 
 var slugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -125,12 +125,12 @@ func parsePermissions(input string) ([]string, error) {
 	for _, part := range strings.Split(input, ",") {
 		permission := strings.TrimSpace(part)
 		switch permission {
-		case "post", "read", "take":
+		case "post", "read", "take", "manage":
 			if !slices.Contains(permissions, permission) {
 				permissions = append(permissions, permission)
 			}
 		default:
-			return nil, errors.New("permissions must be a comma-separated list of post, read, take")
+			return nil, errors.New("permissions must be a comma-separated list of post, read, take, manage")
 		}
 	}
 	return permissions, nil

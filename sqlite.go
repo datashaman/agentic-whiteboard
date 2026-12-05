@@ -36,10 +36,12 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
 	_, err = db.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS boards(slug TEXT PRIMARY KEY,name TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0,archive_generation INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards, actor TEXT NOT NULL, digest BLOB UNIQUE NOT NULL,permissions TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS agents(token_id INTEGER PRIMARY KEY REFERENCES tokens(id));
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, board TEXT NOT NULL REFERENCES boards,payload BLOB NOT NULL, match_data TEXT NOT NULL, posted_at INTEGER NOT NULL,expires_at INTEGER,live INTEGER NOT NULL DEFAULT 1,reposted_from INTEGER REFERENCES entries);
  CREATE INDEX IF NOT EXISTS live_entries ON entries(board,id) WHERE live;
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards,token_id INTEGER NOT NULL REFERENCES tokens,entry_id INTEGER NOT NULL REFERENCES entries,operation TEXT NOT NULL,request_key BLOB NOT NULL,inputs TEXT NOT NULL,at INTEGER NOT NULL,UNIQUE(board,token_id,request_key));
- CREATE INDEX IF NOT EXISTS board_history ON events(board,at DESC,id DESC);`)
+ CREATE INDEX IF NOT EXISTS board_history ON events(board,at DESC,id DESC);
+ CREATE INDEX IF NOT EXISTS events_token_activity ON events(board,token_id,at DESC);`)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -74,7 +76,7 @@ func (s *localStore) createBoard(ctx context.Context, slug, name, actor string, 
 	}
 	var id string
 	if n == 1 {
-		err = tx.QueryRowContext(ctx, "INSERT INTO tokens(board,actor,digest,permissions) VALUES(?,?,?,'post,read,take') RETURNING id", slug, actor, digest).Scan(&id)
+		err = tx.QueryRowContext(ctx, "INSERT INTO tokens(board,actor,digest,permissions) VALUES(?,?,?,'post,read,take,manage') RETURNING id", slug, actor, digest).Scan(&id)
 	} else {
 		err = tx.QueryRowContext(ctx, "SELECT t.id FROM tokens t JOIN boards b ON b.slug=t.board WHERE b.slug=? AND b.name=? AND actor=? AND digest=? AND NOT revoked", slug, name, actor, digest).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {

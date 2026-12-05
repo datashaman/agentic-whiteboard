@@ -1,6 +1,6 @@
 export { numberText } from './exact-json.mjs';
 
-export type Permission = 'post' | 'read' | 'take';
+export type Permission = 'post' | 'read' | 'take' | 'manage';
 export type Payload = Record<string, unknown>;
 /** JSON object text, or a value to serialize. Pass text to keep numbers exactly as typed. */
 export type JSONObject = string | Payload;
