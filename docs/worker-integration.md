@@ -85,7 +85,19 @@ The reviewer posts `whiteboard/draft-review-result@1` with an entry ID and feedb
 
 For an existing PostgreSQL installation, run `whiteboard migrate` before serving these endpoints. SQLite creates the schema table when it opens the database.
 
-Set `BOARD_URL` to your board's API URL and `BOARD_TOKEN` to a token with Manage access. From the repository root, register the [bug report schema](../examples/schemas/bug-report.json) and the [triage result schema](../examples/schemas/bug-triage-result.json).
+With Manage access, open **Schemas** in the browser to inspect definitions or choose **Register schema**. Enter an ID such as `board/bug-report@1` and paste the JSON Schema definition. To change a published schema, register a new version.
+
+If you operate the database, use the same Whiteboard config as the server to register and list schemas from the CLI. Registration reads the same JSON document with `id` and `definition` as the API.
+
+```sh
+whiteboard schemas register demo examples/schemas/bug-report.json
+whiteboard schemas register demo examples/schemas/bug-triage-result.json
+whiteboard schemas list demo
+```
+
+Pass a returned `nextCursor` as the optional last argument to `schemas list` for the next page.
+
+To register by API, set `BOARD_URL` to your board's API URL and `BOARD_TOKEN` to a token with Manage access. From the repository root, register the [bug report schema](../examples/schemas/bug-report.json) and the [triage result schema](../examples/schemas/bug-triage-result.json).
 
 ```sh
 for schema in bug-report bug-triage-result; do
@@ -99,6 +111,8 @@ curl --fail-with-body "$BOARD_URL/schemas" -H "Authorization: Bearer $BOARD_TOKE
 ```
 
 The list returns IDs and definitions in `schemas`. Pass `nextCursor` as the `cursor` query parameter when it appears. Each `board/` ID is local to the board and has an immutable version. Register `board/bug-report@2` to change the definition. Definitions can be up to 16 KiB, and the validator loads no external schema files or URLs.
+
+The JavaScript SDK exposes the same operations. Construct `board` with a Manage token, then call `registerSchema(id, definition)` and `listSchemas({ cursor })`. For example, `await board.registerSchema("board/bug-report@1", { type: "object", required: ["title"], properties: { title: { type: "string" } } })`. Pass the definition as JSON text to preserve numbers exactly as written. If a registration reply is lost, check the schema list before retrying the same ID.
 
 Anyone with Post access can submit work for that schema. Use `schema` in the payload alongside the fields the definition requires.
 

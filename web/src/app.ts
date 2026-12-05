@@ -82,6 +82,17 @@ const showRevokedTokens = element<HTMLInputElement>('show-revoked-tokens');
 const issuedToken = element('issued-token');
 const issuedTokenValue = element<HTMLInputElement>('issued-token-value');
 const accessBoardURL = element<HTMLInputElement>('access-board-url');
+const schemaDialog = element<HTMLDialogElement>('schema-dialog');
+const schemaForm = element<HTMLFormElement>('schema-form');
+const schemaID = element<HTMLInputElement>('schema-id');
+const schemaDefinition = element<HTMLTextAreaElement>('schema-definition');
+const schemaList = element('schema-list');
+const schemaStatus = element('schema-status');
+const schemaError = element('schema-error');
+const schemaPagination = element('schema-pagination');
+const moreSchemas = element<HTMLButtonElement>('more-schemas');
+const registerSchema = element<HTMLButtonElement>('register-schema');
+const cancelSchema = element<HTMLButtonElement>('cancel-schema');
 const createBoardDialog = element<HTMLDialogElement>('create-board');
 const createBoardForm = element<HTMLFormElement>('create-board-form');
 const createBoardFields = element<HTMLFieldSetElement>('create-board-fields');
@@ -188,6 +199,10 @@ function disconnect(reason = '') {
   fileForm.reset();
   tokenDialog.close();
   tokenList.replaceChildren();
+  schemaDialog.close();
+  schemaList.replaceChildren();
+  schemaPagination.hidden = true;
+  message(schemaStatus);
   showRevokedTokens.checked = false;
   element('token-revoked-filter').hidden = true;
   message(tokenStatus);
@@ -484,8 +499,11 @@ function render(session: Session) {
   const read = has(session, 'read');
   const files = board.localFiles && (read || has(session, 'post'));
   const manage = has(session, 'manage');
-  const canView = current.view === 'files' ? files : current.view === 'access' ? manage : read || has(session, 'take');
+  const manageView = current.view === 'access' || current.view === 'schemas';
+  const canView = current.view === 'files' ? files : manageView ? manage : read || has(session, 'take');
   element('open-token-dialog').hidden = board.archived;
+  element('open-schema-dialog').hidden = board.archived;
+  registerSchema.disabled = board.archived || session.mutating;
   const view = canView ? current.view : undefined;
   fileForm.hidden = !has(session, 'post');
   uploadButton.disabled = session.mutating;
@@ -496,12 +514,12 @@ function render(session: Session) {
   }
   element('view-bar').hidden = !view && !files && !manage;
   for (const item of viewButtons) {
-    item.hidden = item.dataset.view === 'access' ? !manage : item.dataset.view === 'files' ? !files
+    item.hidden = item.dataset.view === 'access' || item.dataset.view === 'schemas' ? !manage : item.dataset.view === 'files' ? !files
       : item.dataset.view === 'entries' ? !read && !has(session, 'take') : !read;
     item.setAttribute('aria-pressed', String(item.dataset.view === view));
     element(item.dataset.view!).hidden = item.dataset.view !== view;
   }
-  element('issue-filter').hidden = !read || view === 'files' || view === 'access';
+  element('issue-filter').hidden = !read || view === 'files' || manageView;
   element('post-access').hidden = Boolean(view) || !has(session, 'post');
   element('browse-form').hidden = !read;
   element('take-form').hidden = read || !has(session, 'take');
@@ -584,15 +602,24 @@ async function refresh(session: Session) {
   const load = session.panelLoad = new AbortController();
   const filesSelected = session.view.current.view === 'files';
   const accessSelected = session.view.current.view === 'access';
+  const schemasSelected = session.view.current.view === 'schemas';
   try {
     if (accessSelected) message(tokenStatus, 'Loading tokens…');
     if (filesSelected) message(fileStatus, has(session, 'read') ? 'Loading files…' : 'Read access is required to list files.');
+    if (schemasSelected) {
+      schemaPagination.hidden = true;
+      message(schemaStatus, 'Loading schemas…');
+    }
     await session.view.refresh(() => {
       if (active === session) render(session);
     });
     if (load.signal.aborted) return;
     if (accessSelected && has(session, 'manage')) {
       await loadTokens(session, load.signal);
+      return;
+    }
+    if (schemasSelected && has(session, 'manage')) {
+      await loadSchemas(session, load.signal);
       return;
     }
     if (!filesSelected || !has(session, 'read')) return;
@@ -625,9 +652,77 @@ async function refresh(session: Session) {
     if (load.signal.aborted) return;
     if (filesSelected) message(fileStatus);
     if (accessSelected) message(tokenStatus);
+    if (schemasSelected) message(schemaStatus);
     report(session, error);
   }
 }
+
+async function loadSchemas(session: Session, signal: AbortSignal, cursor?: string) {
+  const page = await session.api.listSchemas({ cursor, signal });
+  if (signal.aborted || active !== session) return;
+
+  const rows = page.schemas.map(schema => {
+    const details = node('details', 'record');
+    const summary = node('summary');
+    summary.append(node('code', '', schema.id));
+    const body = node('div', 'record-body');
+    const definition = node('pre', '', JSON.stringify(schema.definition, null, 2));
+    definition.setAttribute('aria-label', 'Schema definition for ' + schema.id);
+    body.append(definition);
+    details.append(summary, body);
+    return details;
+  });
+  if (!cursor) schemaList.replaceChildren();
+  schemaList.append(...rows);
+  const nextCursor = page.nextCursor;
+  schemaPagination.hidden = !nextCursor;
+  message(schemaStatus, schemaList.children.length ? '' : 'No schemas registered yet.');
+  if (cursor) rows[0]?.querySelector('summary')?.focus();
+
+  moreSchemas.onclick = nextCursor ? async () => {
+    moreSchemas.disabled = true;
+    try {
+      await loadSchemas(session, signal, nextCursor);
+    } catch (error) {
+      if (!signal.aborted) report(session, error);
+    } finally {
+      moreSchemas.disabled = false;
+    }
+  } : null;
+}
+
+element('open-schema-dialog').onclick = () => schemaDialog.showModal();
+cancelSchema.onclick = () => schemaDialog.close();
+schemaDialog.oncancel = event => {
+  if (cancelSchema.disabled) event.preventDefault();
+};
+schemaDialog.onclose = () => {
+  schemaForm.reset();
+  message(schemaError);
+};
+
+schemaForm.onsubmit = async event => {
+  event.preventDefault();
+  const session = active;
+  if (!session || !has(session, 'manage') || session.view.board.archived) return;
+  await mutate(session, registerSchema, async () => {
+    cancelSchema.disabled = true;
+    message(schemaError);
+    try {
+      const id = schemaID.value.trim();
+      const definition = jsonObject(schemaDefinition.value);
+      await session.api.registerSchema(id, definition);
+      if (active !== session) return;
+      schemaDialog.close();
+      announce('Registered ' + id + '.');
+      await refresh(session);
+    } catch (error) {
+      report(session, error, schemaError);
+    } finally {
+      cancelSchema.disabled = false;
+    }
+  });
+};
 
 function tokensPath(session: Session) {
   return '/api/boards/' + encodeURIComponent(session.view.board.id) + '/tokens';
@@ -840,7 +935,7 @@ async function repost(session: Session, entryId: string, control: HTMLButtonElem
 }
 
 function matchBoardPath() {
-  return /^\/boards\/([^/]+)(?:\/(tasks|entries|activity|files|access|agents))?\/?$/.exec(location.pathname);
+  return /^\/boards\/([^/]+)(?:\/(tasks|entries|activity|files|access|agents|schemas))?\/?$/.exec(location.pathname);
 }
 
 const boardPath = matchBoardPath()?.[1];
@@ -855,7 +950,7 @@ function selectFromURL(session: Session, query: URLSearchParams, pathView?: stri
   const read = has(session, 'read');
   let view: View = read ? 'tasks' : 'entries';
   const requested = pathView ?? query.get('view');
-  if (((requested === 'access' || requested === 'agents') && has(session, 'manage')) || requested === 'entries' || (requested === 'activity' && read) ||
+  if (((requested === 'access' || requested === 'agents' || requested === 'schemas') && has(session, 'manage')) || requested === 'entries' || (requested === 'activity' && read) ||
       (requested === 'files' && session.view.board.localFiles && (read || has(session, 'post')))) {
     view = requested === 'agents' ? 'access' : requested;
   }

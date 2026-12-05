@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,7 +22,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID"
+const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID | schemas list SLUG [CURSOR] | schemas register SLUG FILE"
 
 var slugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -122,6 +123,37 @@ func (a *api) operator(ctx context.Context, output io.Writer, args []string) err
 			return errors.New("token not found on this board")
 		}
 		return err
+	case (len(args) == 3 || len(args) == 4) && args[0] == "schemas" && args[1] == "list":
+		var cursor string
+		if len(args) == 4 {
+			cursor = args[3]
+		}
+		page, err := a.boardSchemas(ctx, args[2], cursor)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(page)
+	case len(args) == 4 && args[0] == "schemas" && args[1] == "register":
+		file, err := os.Open(args[3])
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		data, err := io.ReadAll(io.LimitReader(file, maxRequestBytes+1))
+		if err != nil {
+			return err
+		}
+		if len(data) > maxRequestBytes {
+			return errors.New("schema registration file exceeds 4 MiB")
+		}
+		record, err := decodeJSONObject[boardSchema](data)
+		if err != nil {
+			return err
+		}
+		if err := a.insertSchema(ctx, args[2], nil, record); err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(record)
 	default:
 		return errors.New(usage)
 	}

@@ -21,21 +21,23 @@ type boardSchema struct {
 
 const schemaDefinition = "SELECT definition FROM board_schemas WHERE board = $1 AND id = $2"
 
+func validateBoardSchema(record boardSchema) error {
+	if !boardSchemaID.MatchString(record.ID) {
+		return invalidRequest("schema ID must be a versioned board ID such as board/bug-report@1")
+	}
+	if len(record.Definition) == 0 || len(record.Definition) > 16<<10 || record.Definition[0] != '{' || !jsontext.Value(record.Definition).IsValid() {
+		return invalidRequest("schema definition must be a JSON object of at most 16 KiB with unique keys and valid Unicode strings")
+	}
+	if _, err := compileEntrySchema(record.Definition); err != nil {
+		return invalidRequest("invalid schema definition: " + err.Error())
+	}
+	return nil
+}
+
 func (a *api) registerSchema(w http.ResponseWriter, r *http.Request, access boardAccess) {
 	record, err := decodeRequest[boardSchema](w, r)
-	if err == nil && !boardSchemaID.MatchString(record.ID) {
-		err = invalidRequest("schema ID must be a versioned board ID such as board/bug-report@1")
-	}
-	if err == nil && (len(record.Definition) == 0 || len(record.Definition) > 16<<10 || record.Definition[0] != '{' || !jsontext.Value(record.Definition).IsValid()) {
-		err = invalidRequest("schema definition must be a JSON object of at most 16 KiB with unique keys and valid Unicode strings")
-	}
 	if err == nil {
-		if _, problem := compileEntrySchema(record.Definition); problem != nil {
-			err = invalidRequest("invalid schema definition: " + problem.Error())
-		}
-	}
-	if err == nil {
-		err = a.insertSchema(r.Context(), access, record)
+		err = a.insertSchema(r.Context(), access.ID, &access, record)
 	}
 	if err != nil {
 		writeFailure(w, r, err)
@@ -44,22 +46,40 @@ func (a *api) registerSchema(w http.ResponseWriter, r *http.Request, access boar
 	writeJSON(w, http.StatusCreated, record)
 }
 
-func (a *api) insertSchema(ctx context.Context, access boardAccess, record boardSchema) error {
+// The local operator CLI has direct database access and passes no board token.
+func (a *api) insertSchema(ctx context.Context, board string, access *boardAccess, record boardSchema) error {
+	if err := validateBoardSchema(record); err != nil {
+		return err
+	}
 	const insert = `INSERT INTO board_schemas (board, id, definition) VALUES ($1, $2, $3)
 		ON CONFLICT (board, id) DO NOTHING RETURNING id`
 	save := func(row func(string, ...any) pgx.Row, tokenQuery, stateQuery string) error {
-		var id int64
-		if err := row(tokenQuery, access.ID, access.tokenID).Scan(&id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
-				return unauthorized
+		if access != nil {
+			var id int64
+			if err := row(tokenQuery, board, access.tokenID).Scan(&id); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+					return unauthorized
+				}
+				return err
 			}
-			return err
-		}
-		if err := access.checkArchive(row(stateQuery, access.ID)); err != nil {
-			return err
+			if err := access.checkArchive(row(stateQuery, board)); err != nil {
+				return err
+			}
+		} else {
+			var archived bool
+			var generation int64
+			if err := row(stateQuery, board).Scan(&archived, &generation); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+					return errors.New("board not found")
+				}
+				return err
+			}
+			if archived {
+				return boardArchived
+			}
 		}
 		var savedID string
-		err := row(insert, access.ID, record.ID, string(record.Definition)).Scan(&savedID)
+		err := row(insert, board, record.ID, string(record.Definition)).Scan(&savedID)
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 			return &apiError{http.StatusConflict, "schema_exists", "this schema version already exists; register a new version"}
 		}
@@ -90,40 +110,45 @@ func (a *api) insertSchema(ctx context.Context, access boardAccess, record board
 }
 
 func (a *api) listSchemas(w http.ResponseWriter, r *http.Request, access boardAccess) {
-	cursor := r.URL.Query().Get("cursor")
-	if cursor != "" && !boardSchemaID.MatchString(cursor) {
-		writeFailure(w, r, invalidRequest("cursor must be a board schema ID"))
+	result, err := a.boardSchemas(r.Context(), access.ID, r.URL.Query().Get("cursor"))
+	if err != nil {
+		writeFailure(w, r, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+type schemaPage struct {
+	Schemas    []boardSchema `json:"schemas"`
+	NextCursor string        `json:"nextCursor,omitempty"`
+}
+
+func (a *api) boardSchemas(ctx context.Context, board, cursor string) (schemaPage, error) {
+	if cursor != "" && !boardSchemaID.MatchString(cursor) {
+		return schemaPage{}, invalidRequest("cursor must be a board schema ID")
+	}
 	const query = `SELECT id, definition FROM board_schemas WHERE board = $1 AND id > $2 ORDER BY id LIMIT $3`
-	ctx := r.Context()
 	var rows tokenNameRows
 	if a.local != nil {
-		result, err := a.local.db.QueryContext(ctx, query, access.ID, cursor, pageSize+1)
+		result, err := a.local.db.QueryContext(ctx, query, board, cursor, pageSize+1)
 		if err != nil {
-			writeFailure(w, r, err)
-			return
+			return schemaPage{}, err
 		}
 		defer result.Close()
 		rows = result
 	} else {
-		result, err := a.db.Query(ctx, query, access.ID, cursor, pageSize+1)
+		result, err := a.db.Query(ctx, query, board, cursor, pageSize+1)
 		if err != nil {
-			writeFailure(w, r, err)
-			return
+			return schemaPage{}, err
 		}
 		defer result.Close()
 		rows = result
 	}
-	result := struct {
-		Schemas    []boardSchema `json:"schemas"`
-		NextCursor string        `json:"nextCursor,omitempty"`
-	}{Schemas: make([]boardSchema, 0)}
+	result := schemaPage{Schemas: make([]boardSchema, 0)}
 	for rows.Next() {
 		var id, definition string
 		if err := rows.Scan(&id, &definition); err != nil {
-			writeFailure(w, r, err)
-			return
+			return schemaPage{}, err
 		}
 		if len(result.Schemas) == pageSize {
 			result.NextCursor = result.Schemas[pageSize-1].ID
@@ -131,9 +156,5 @@ func (a *api) listSchemas(w http.ResponseWriter, r *http.Request, access boardAc
 		}
 		result.Schemas = append(result.Schemas, boardSchema{ID: id, Definition: json.RawMessage(definition)})
 	}
-	if err := rows.Err(); err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
+	return result, rows.Err()
 }

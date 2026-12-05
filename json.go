@@ -23,7 +23,15 @@ func decodeRequest[T any](w http.ResponseWriter, r *http.Request) (T, error) {
 	if errors.As(err, &tooLarge) {
 		return value, &apiError{http.StatusRequestEntityTooLarge, "body_too_large", "request body exceeds 4 MiB"}
 	}
-	if err != nil || !utf8.Valid(data) {
+	if err != nil {
+		return value, invalidRequest("request must be a valid JSON object")
+	}
+	return decodeJSONObject[T](data)
+}
+
+func decodeJSONObject[T any](data []byte) (T, error) {
+	var value T
+	if !utf8.Valid(data) {
 		return value, invalidRequest("request must be a valid JSON object")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
