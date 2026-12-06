@@ -68,7 +68,7 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	mux.HandleFunc("GET /api/boards/{slug}/tokens", a.withPermission("manage", a.listBoardTokens))
 	mux.HandleFunc("POST /api/boards/{slug}/tokens", a.withPermission("manage", a.addBoardToken))
 	mux.HandleFunc("DELETE /api/boards/{slug}/tokens/{id}", a.withPermission("manage", a.revokeBoardToken))
-	mux.HandleFunc("GET /api/boards/{slug}/schemas", a.withPermission("manage", a.listSchemas))
+	mux.HandleFunc("GET /api/boards/{slug}/schemas", a.withPermission("manage", a.listSchemas, "post"))
 	mux.HandleFunc("POST /api/boards/{slug}/schemas", a.withPermission("manage", a.registerSchema))
 	mux.HandleFunc("POST /api/boards/{slug}/schema-policy", a.withPermission("manage", a.changeSchemaPolicy))
 	mux.HandleFunc("GET /api/boards/{slug}/tasks", a.withPermission("read", a.tasks))
@@ -100,15 +100,16 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	return mux
 }
 
-func (a *api) withPermission(permission string, handle func(http.ResponseWriter, *http.Request, boardAccess)) http.HandlerFunc {
+func (a *api) withPermission(permission string, handle func(http.ResponseWriter, *http.Request, boardAccess), alternatives ...string) http.HandlerFunc {
+	allowed := append([]string{permission}, alternatives...)
 	return func(w http.ResponseWriter, r *http.Request) {
 		access, err := a.authenticate(r.Context(), r.PathValue("slug"), r.Header.Get("Authorization"))
 		if err != nil {
 			writeFailure(w, r, err)
 			return
 		}
-		if !slices.Contains(access.Permissions, permission) {
-			writeError(w, http.StatusForbidden, "forbidden", permission+" permission is required")
+		if !slices.ContainsFunc(allowed, func(permission string) bool { return slices.Contains(access.Permissions, permission) }) {
+			writeError(w, http.StatusForbidden, "forbidden", strings.Join(allowed, " or ")+" permission is required")
 			return
 		}
 		handle(w, r, access)

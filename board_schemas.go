@@ -154,13 +154,22 @@ func (a *api) listSchemas(w http.ResponseWriter, r *http.Request, access boardAc
 }
 
 type schemaPage struct {
-	Schemas    []boardSchema `json:"schemas"`
-	NextCursor string        `json:"nextCursor,omitempty"`
+	Schemas        []boardSchema `json:"schemas"`
+	BuiltInSchemas []boardSchema `json:"builtInSchemas,omitempty"`
+	NextCursor     string        `json:"nextCursor,omitempty"`
 }
 
 func (a *api) boardSchemas(ctx context.Context, board, cursor string) (schemaPage, error) {
 	if cursor != "" && !boardSchemaID.MatchString(cursor) {
 		return schemaPage{}, invalidRequest("cursor must be a board schema ID")
+	}
+	result := schemaPage{Schemas: make([]boardSchema, 0)}
+	if cursor == "" {
+		var err error
+		result.BuiltInSchemas, err = builtInSchemaCatalog()
+		if err != nil {
+			return schemaPage{}, err
+		}
 	}
 	const query = `SELECT id, definition FROM board_schemas WHERE board = $1 AND id > $2 ORDER BY id LIMIT $3`
 	var rows tokenNameRows
@@ -179,7 +188,6 @@ func (a *api) boardSchemas(ctx context.Context, board, cursor string) (schemaPag
 		defer result.Close()
 		rows = result
 	}
-	result := schemaPage{Schemas: make([]boardSchema, 0)}
 	for rows.Next() {
 		var id, definition string
 		if err := rows.Scan(&id, &definition); err != nil {

@@ -41,8 +41,14 @@ serveStdio(() => {
     annotations: { readOnlyHint: true },
   }, ({ pattern, cursor }, { mcpReq: { signal } }) => result(() => board.browse(jsonObject(pattern), { cursor, signal })));
 
+  server.registerTool("whiteboard_list_schemas", {
+    description: "Discover the schemas this board accepts. The first page includes built-in definitions. Pass nextCursor to continue through board-registered schemas.",
+    inputSchema: z.strictObject({ cursor: z.string().min(1).optional() }),
+    annotations: { readOnlyHint: true },
+  }, ({ cursor }, { mcpReq: { signal } }) => result(() => board.listSchemas({ cursor, signal })));
+
   server.registerTool("whiteboard_post", {
-    description: "Post one new entry. A worker may act on it immediately if it matches the worker's pattern.",
+    description: "Post one new entry. Use whiteboard_list_schemas to discover accepted schemas. A worker may act on a matching entry immediately.",
     inputSchema: z.strictObject({
       payload: z.string().describe("Entry payload as JSON object text. Include the fields required by the target workflow."),
       requestId: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Use a fresh ID for each intended Post. Reuse that ID and identical payload when retrying it."),

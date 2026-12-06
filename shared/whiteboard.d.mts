@@ -43,7 +43,7 @@ export interface Overview {
 export interface EntryPage { entries: Entry[]; nextCursor?: string }
 export interface EventPage { events: BoardEvent[]; nextCursor?: string }
 export interface BoardSchema { id: string; definition: Payload }
-export interface SchemaPage { schemas: BoardSchema[]; nextCursor?: string }
+export interface SchemaPage { schemas: BoardSchema[]; builtInSchemas?: BoardSchema[]; nextCursor?: string }
 
 /** Stores Idempotency-Keys for requests whose outcome is still unknown. */
 export interface KeyStore {

@@ -134,13 +134,15 @@ func TestBoardSchemaRegistration(t *testing.T) {
 	f := newAPIFixture(t)
 	_, manager := f.token(t, "demo", "Manager", "manage")
 	_, poster := f.token(t, "demo", "Poster", "post,take")
+	_, reader := f.token(t, "demo", "Reader", "read")
 	f.operator(t, "board", "create", "other", "Other board")
 	_, other := f.token(t, "other", "Other manager", "manage,post")
 	const registration = `{"id":"board/bug-report@1","definition":{"type":"object","required":["title"],"properties":{"title":{"$ref":"#/$defs/title"},"issue":{"const":9007199254740993}},"$defs":{"title":{"type":"string","minLength":1}}}}`
 	const invalid = `{"payload":{"schema":"board/bug-report@1","issue":9007199254740993}}`
 	const valid = `{"payload":{"schema":"board/bug-report@1","title":"Login fails","issue":9007199254740993}}`
 	f.call(t, "POST", "demo/schemas", poster, "", registration, 403, nil)
-	f.call(t, "GET", "demo/schemas", poster, "", "", 403, nil)
+	f.call(t, "GET", "demo/schemas", reader, "", "", 403, nil)
+	f.call(t, "GET", "demo/schemas", other, "", "", 401, nil)
 	f.call(t, "POST", "demo/entries", poster, "bug", valid, 400, nil)
 	for _, definition := range []string{`{"type":42}`, `{"$ref":"file:///unavailable.json"}`, `{"$ref":"https://example.invalid/schema"}`} {
 		f.call(t, "POST", "demo/schemas", manager, "", `{"id":"board/bug-report@1","definition":`+definition+`}`, 400, nil)
@@ -149,13 +151,17 @@ func TestBoardSchemaRegistration(t *testing.T) {
 	f.call(t, "POST", "demo/schemas", manager, "", strings.Replace(registration, `"title"`, `"body"`, 1), 409, nil)
 	f.call(t, "POST", "demo/schemas", manager, "", strings.Replace(registration, "@1", "@2", 1), 201, nil)
 	f.restart(t)
-	var listed struct{ Schemas []boardSchema }
-	f.call(t, "GET", "demo/schemas", manager, "", "", 200, &listed)
+	var listed schemaPage
+	f.call(t, "GET", "demo/schemas", poster, "", "", 200, &listed)
 	if len(listed.Schemas) != 2 || listed.Schemas[0].ID != "board/bug-report@1" || listed.Schemas[1].ID != "board/bug-report@2" || !strings.Contains(string(listed.Schemas[0].Definition), "9007199254740993") {
 		t.Fatalf("unexpected persisted schemas: %+v", listed)
 	}
-	f.call(t, "GET", "demo/schemas?cursor=board%2Fbug-report%401", manager, "", "", 200, &listed)
-	if len(listed.Schemas) != 1 || listed.Schemas[0].ID != "board/bug-report@2" {
+	if len(listed.BuiltInSchemas) == 0 || listed.BuiltInSchemas[0].ID != "whiteboard/artifact-acceptance@1" || !strings.Contains(string(listed.BuiltInSchemas[0].Definition), "sourceEntryId") {
+		t.Fatalf("unexpected built-in schema catalog: %+v", listed.BuiltInSchemas)
+	}
+	listed = schemaPage{}
+	f.call(t, "GET", "demo/schemas?cursor=board%2Fbug-report%401", poster, "", "", 200, &listed)
+	if len(listed.Schemas) != 1 || listed.Schemas[0].ID != "board/bug-report@2" || len(listed.BuiltInSchemas) != 0 {
 		t.Fatalf("unexpected schemas after cursor: %+v", listed)
 	}
 	f.call(t, "GET", "other/schemas", other, "", "", 200, &listed)

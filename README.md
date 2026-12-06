@@ -175,6 +175,8 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 | List credentials | `GET /tokens`, including revoked credentials | Manage |
 | Issue a credential | `POST /tokens` with `name` and a `permissions` array containing any of `read`, `post`, `take`, and `manage` | Manage |
 | Revoke a credential | `DELETE /tokens/{id}` for another credential on the board | Manage |
+| List accepted schema definitions | `GET /schemas`, with optional `cursor` | Post or Manage |
+| Register a schema version | `POST /schemas` with `id` and `definition` | Manage |
 | Set strict schema policy | `POST /schema-policy` with `{"strict":true}` or `{"strict":false}` | Manage |
 
 Patterns match the specified top-level fields by JSON value. An empty pattern matches all live entries. Read and Take pick the oldest match and return HTTP 204 when a completed lookup finds no match after the requested wait. If the final database lookup times out, the server returns HTTP 503 with code `lookup_timed_out` and the client can retry. Post and Take require an idempotency key. Use a fresh key for each new operation and reuse it when retrying that operation.

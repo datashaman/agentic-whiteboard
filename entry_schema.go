@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +19,7 @@ import (
 //go:embed schemas/*.json
 var builtInSchemaFiles embed.FS
 
-var builtInSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
+var builtInSchemaCatalog = sync.OnceValues(func() ([]boardSchema, error) {
 	files := map[string]string{
 		"whiteboard/draft-review-work@1":     "draft-review-work-v1.json",
 		"whiteboard/revise-draft-work@1":     "revise-draft-work-v1.json",
@@ -29,17 +30,30 @@ var builtInSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, erro
 		"whiteboard/uppercase-file-result@1": "uppercase-file-result-v1.json",
 		"whiteboard/artifact-acceptance@1":   "artifact-acceptance-v1.json",
 	}
-	compiled := make(map[string]*jsonschema.Schema, len(files))
+	catalog := make([]boardSchema, 0, len(files))
 	for id, filename := range files {
 		definition, err := builtInSchemaFiles.ReadFile("schemas/" + filename)
 		if err != nil {
 			return nil, err
 		}
-		schema, err := compileEntrySchema(definition)
+		catalog = append(catalog, boardSchema{ID: id, Definition: definition})
+	}
+	slices.SortFunc(catalog, func(a, b boardSchema) int { return strings.Compare(a.ID, b.ID) })
+	return catalog, nil
+})
+
+var builtInSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
+	catalog, err := builtInSchemaCatalog()
+	if err != nil {
+		return nil, err
+	}
+	compiled := make(map[string]*jsonschema.Schema, len(catalog))
+	for _, record := range catalog {
+		schema, err := compileEntrySchema(record.Definition)
 		if err != nil {
 			return nil, err
 		}
-		compiled[id] = schema
+		compiled[record.ID] = schema
 	}
 	return compiled, nil
 })

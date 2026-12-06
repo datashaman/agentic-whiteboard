@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,6 +22,10 @@ let processExit, server;
 
 try {
   cli("board", "create", "review", "Review");
+  const schemaPath = join(cwd, "schema.json");
+  await writeFile(schemaPath, '{"id":"board/mcp-demo@1","definition":{"type":"object","required":["exact"],"properties":{"exact":{"const":9007199254740993}}}}');
+  cli("schemas", "register", "review", schemaPath);
+  cli("schemas", "strict", "review", "on");
   const { token } = JSON.parse(cli("access", "issue", "review", "MCP client", "read,post"));
   const worker = JSON.parse(cli("access", "issue", "review", "Reviewer", "take,post")).token;
   const socket = createServer().listen(0, "127.0.0.1");
@@ -50,7 +54,7 @@ try {
     command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: token },
   }));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["whiteboard_browse", "whiteboard_list_files", "whiteboard_post", "whiteboard_read"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["whiteboard_browse", "whiteboard_list_files", "whiteboard_list_schemas", "whiteboard_post", "whiteboard_read"]);
   const { prompts } = await client.listPrompts();
   assert.deepEqual(prompts.map(prompt => prompt.name), ["request_draft_review"]);
   const prompt = await client.getPrompt({ name: "request_draft_review", arguments: { draft: "The draft is ready." } });
@@ -62,6 +66,14 @@ try {
     assert.ok(!output.isError, JSON.stringify(output.content));
     return output.content[0].text;
   };
+  const catalogText = await call("whiteboard_list_schemas", {});
+  const catalog = JSON.parse(catalogText);
+  assert.ok(catalog.builtInSchemas.some(schema => schema.id === "whiteboard/draft-review-work@1"));
+  assert.deepEqual(catalog.schemas.map(schema => schema.id), ["board/mcp-demo@1"]);
+  assert.match(catalogText, /"const":9007199254740993/);
+  const schema = catalog.schemas[0].id;
+  const custom = await call("whiteboard_post", { payload: `{"schema":${JSON.stringify(schema)},"exact":9007199254740993}`, requestId: "catalog-post" });
+  assert.match(custom, /"exact":9007199254740993/);
   const pattern = '{"kind":"result","task":"mcp-demo"}';
   assert.equal(await call("whiteboard_read", { pattern }), "null");
   const invalid = await client.callTool({ name: "whiteboard_post", arguments: { payload: "[]", requestId: "invalid" } });
