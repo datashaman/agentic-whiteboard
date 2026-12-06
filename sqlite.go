@@ -40,6 +40,7 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
  CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards, actor TEXT NOT NULL, digest BLOB UNIQUE NOT NULL,permissions TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS agents(token_id INTEGER PRIMARY KEY REFERENCES tokens(id));
  CREATE TABLE IF NOT EXISTS board_schemas(board TEXT NOT NULL REFERENCES boards, id TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(board,id));
+ CREATE TABLE IF NOT EXISTS board_schema_policies(board TEXT PRIMARY KEY REFERENCES boards(slug),strict INTEGER NOT NULL CHECK(strict IN (0,1)));
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, board TEXT NOT NULL REFERENCES boards,payload BLOB NOT NULL, match_data TEXT NOT NULL, posted_at INTEGER NOT NULL,expires_at INTEGER,live INTEGER NOT NULL DEFAULT 1,reposted_from INTEGER REFERENCES entries);
  CREATE INDEX IF NOT EXISTS live_entries ON entries(board,id) WHERE live;
  CREATE INDEX IF NOT EXISTS entries_reposts ON entries(reposted_from) WHERE reposted_from IS NOT NULL;
@@ -317,19 +318,28 @@ func (s *localStore) checkArchive(ctx context.Context, a boardAccess) error {
 }
 
 func (s *localStore) post(ctx context.Context, a boardAccess, key [32]byte, inputs, payload, match json.RawMessage, expiry *time.Time) (entry, error) {
-	validation := validateEntrySchema(payload, func(id string) pgx.Row {
-		return s.db.QueryRowContext(ctx, schemaDefinition, a.ID, id)
-	})
 	return s.change(ctx, a, key, "post", inputs, func(t *localTx) (entry, error) {
-		if validation != nil {
-			return entry{}, validation
+		if err := t.validatePost(payload, false); err != nil {
+			return entry{}, err
 		}
 		return t.post(payload, match, expiry)
 	})
 }
 
 func (s *localStore) repost(ctx context.Context, a boardAccess, key [32]byte, inputs json.RawMessage, id int64) (entry, error) {
-	return s.change(ctx, a, key, "post", inputs, func(t *localTx) (entry, error) { return t.repost(id) })
+	return s.change(ctx, a, key, "post", inputs, func(t *localTx) (entry, error) {
+		e, err := t.repost(id)
+		if err == nil {
+			err = t.validatePost(e.Payload, true)
+		}
+		return e, err
+	})
+}
+
+func (t *localTx) validatePost(payload json.RawMessage, repost bool) error {
+	return validatePostSchema(func(query string, args ...any) pgx.Row {
+		return t.QueryRowContext(t.ctx, query, args...)
+	}, t.board, payload, repost)
 }
 
 func (s *localStore) take(_ context.Context, ctx context.Context, a boardAccess, key [32]byte, inputs, _ json.RawMessage, id string, p json.RawMessage) (entry, error) {

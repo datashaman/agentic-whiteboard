@@ -24,6 +24,7 @@ func TestSQLiteContract(t *testing.T) {
 		{"EntrySchema", TestDraftReviewEntrySchema},
 		{"ArtifactAcceptance", TestArtifactAcceptanceSchema},
 		{"BoardSchemas", TestBoardSchemaRegistration},
+		{"StrictSchemaPolicy", TestStrictBoardSchemaPolicy},
 		{"TypedBugTriage", TestTypedBugTriageRoundTrip},
 		{"TaskView", TestTaskViewOptIn},
 		{"PagedTasks", TestPagedTasksPreserveTypedIssuesAndAttributeResults},

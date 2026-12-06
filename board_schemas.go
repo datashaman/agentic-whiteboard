@@ -21,6 +21,41 @@ type boardSchema struct {
 
 const schemaDefinition = "SELECT definition FROM board_schemas WHERE board = $1 AND id = $2"
 
+func (a *api) changeSchemaPolicy(w http.ResponseWriter, r *http.Request, access boardAccess) {
+	input, err := decodeRequest[struct {
+		Strict *bool `json:"strict"`
+	}](w, r)
+	if err == nil {
+		if input.Strict == nil {
+			err = invalidRequest("provide strict as a boolean")
+		} else {
+			err = a.setSchemaPolicy(r.Context(), access.ID, *input.Strict)
+		}
+	}
+	if err != nil {
+		writeFailure(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *api) setSchemaPolicy(ctx context.Context, board string, strict bool) error {
+	const insert = `INSERT INTO board_schema_policies(board, strict) SELECT slug, $2 FROM boards WHERE slug=$1`
+	const upsert = ` ON CONFLICT(board) DO UPDATE SET strict=excluded.strict RETURNING board`
+	var saved string
+	var err error
+	if a.local != nil {
+		err = a.local.db.QueryRowContext(ctx, insert+upsert, board, strict).Scan(&saved)
+	} else {
+		// Post and Repost hold FOR SHARE on the board until they commit.
+		err = a.db.QueryRow(ctx, insert+" FOR NO KEY UPDATE"+upsert, board, strict).Scan(&saved)
+	}
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+		return &apiError{404, "not_found", "board not found"}
+	}
+	return err
+}
+
 func validateBoardSchema(record boardSchema) error {
 	if !boardSchemaID.MatchString(record.ID) {
 		return invalidRequest("schema ID must be a versioned board ID such as board/bug-report@1")
