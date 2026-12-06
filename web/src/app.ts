@@ -1,6 +1,6 @@
 import {
   APIError, Whiteboard, createBoard, jsonObject, sessionKeys,
-  type BoardEvent, type Entry, type Payload, type Permission, type TaskView,
+  type BoardEvent, type Entry, type EntryViewHeader, type Payload, type Permission, type TaskView,
 } from './api';
 import { BoardView, defaultBoardView, type ActivityFocus, type View, type ViewAction } from './board-view';
 import { issueLabel, issueOf } from './tasks';
@@ -83,6 +83,13 @@ const issuedToken = element('issued-token');
 const issuedTokenValue = element<HTMLInputElement>('issued-token-value');
 const accessBoardURL = element<HTMLInputElement>('access-board-url');
 const schemaDialog = element<HTMLDialogElement>('schema-dialog');
+const entryViewDialog = element<HTMLDialogElement>('entry-view-dialog');
+const entryViewForm = element<HTMLFormElement>('entry-view-form');
+const entryViewDefinition = element<HTMLTextAreaElement>('entry-view-definition');
+const entryViewError = element('entry-view-error');
+const saveEntryView = element<HTMLButtonElement>('save-entry-view');
+const cancelEntryView = element<HTMLButtonElement>('cancel-entry-view');
+let entryViewLoad: AbortController | undefined;
 const schemaForm = element<HTMLFormElement>('schema-form');
 const schemaID = element<HTMLInputElement>('schema-id');
 const schemaDefinition = element<HTMLTextAreaElement>('schema-definition');
@@ -207,6 +214,7 @@ function disconnect(reason = '') {
   tokenDialog.close();
   tokenList.replaceChildren();
   schemaDialog.close();
+  entryViewDialog.close();
   schemaList.replaceChildren();
   schemaPagination.hidden = true;
   message(schemaStatus);
@@ -349,7 +357,7 @@ function renderPayload(raw: HTMLElement, links: HTMLElement, payload: Payload) {
 }
 
 function record(session: Session, entry: Entry, openId: string | undefined,
-  action?: () => HTMLButtonElement, event?: BoardEvent) {
+  action?: () => HTMLButtonElement, event?: BoardEvent, entryView?: EntryViewHeader) {
   const details = node('details', 'record');
   details.dataset.id = event?.id ?? entry.id;
   details.name = event ? 'activity-record' : 'live-record';
@@ -366,7 +374,10 @@ function record(session: Session, entry: Entry, openId: string | undefined,
       node('span', 'event-verb', event.operation === 'take' ? 'took' : 'posted'),
     );
   }
-  label.append(node('strong', 'record-title', titleOf(entry)));
+  const title = entryView
+    ? entry.presentation?.title?.trim() || (typeof entry.payload.title === 'string' && entry.payload.title.trim()) || 'Entry ' + entry.id
+    : titleOf(entry);
+  label.append(node('strong', 'record-title', title));
   if (typeof entry.payload.kind === 'string') label.append(tag(entry.payload.kind));
   const expired = tag('Expired');
   expired.hidden = !entry.expired;
@@ -376,6 +387,15 @@ function record(session: Session, entry: Entry, openId: string | undefined,
   if (issueKey) meta.append(tag(issueLabel(issueKey), true));
   meta.append(tag('ID ' + entry.id), timestamp(event?.at ?? entry.postedAt));
   summary.append(label, meta);
+  if (entryView && entry.presentation?.cells?.length) {
+    const cells = node('span', 'entry-view-cells');
+    entryView.columns.forEach((column, index) => {
+      const cell = node('span', 'entry-view-cell');
+      cell.append(node('span', 'hint', column), node('span', '', entry.presentation?.cells?.[index] ?? ''));
+      cells.append(cell);
+    });
+    summary.append(cells);
+  }
   details.append(summary);
 
   const body = node('div', 'record-body');
@@ -476,12 +496,34 @@ function renderRecords(session: Session) {
     }
     if (!events.length) list.append(node('p', 'empty', 'No activity for this selection on this page.'));
   } else {
-    const entries = data.entries;
+    const { entries, entryView } = data;
+    const groups = new Map<string, HTMLElement>();
+    if (entryView) {
+      const header = node('header', 'entry-view-header');
+      header.append(node('h2', '', entryView.name));
+      if (entries.some(entry => entry.presentation?.groupKey)) header.append(node('p', 'hint', 'Grouped on this page'));
+      list.append(header);
+    }
     for (const entry of entries) {
       const action = has(session, 'take')
         ? () => button('Take', control => void take(session, entry.id, control))
         : undefined;
-      list.append(record(session, entry, openId, action));
+      const { group, groupKey } = entry.presentation ?? {};
+      let container = list;
+      if (entryView && groupKey && group) {
+        const existing = groups.get(groupKey);
+        if (existing) {
+          container = existing;
+        } else {
+          const heading = group.join(' / ');
+          container = node('section', 'entry-view-group');
+          container.setAttribute('aria-label', heading);
+          container.append(node('h3', '', heading));
+          groups.set(groupKey, container);
+          list.append(container);
+        }
+      }
+      container.append(record(session, entry, openId, action, undefined, entryView));
     }
     if (!entries.length) list.append(node('p', 'empty', 'No live entries match this selection on this page.'));
   }
@@ -771,6 +813,51 @@ schemaPolicyForm.onsubmit = async event => {
       report(session, error, schemaPolicyStatus);
     } finally {
       schemaStrict.disabled = false;
+    }
+  });
+};
+
+element('open-entry-view-dialog').onclick = async () => {
+  const session = active;
+  if (!session || !has(session, 'manage')) return;
+  entryViewDefinition.value = '';
+  entryViewDefinition.readOnly = true;
+  saveEntryView.disabled = true;
+  message(entryViewError);
+  const load = entryViewLoad = new AbortController();
+  entryViewDialog.showModal();
+  try {
+    const view = await session.api.entryView({ signal: load.signal });
+    if (active !== session || load.signal.aborted) return;
+    entryViewDefinition.value = JSON.stringify(view, null, 2);
+    entryViewDefinition.readOnly = false;
+    saveEntryView.disabled = false;
+  } catch (error) {
+    if (!load.signal.aborted) report(session, error, entryViewError);
+  }
+};
+cancelEntryView.onclick = () => entryViewDialog.close();
+entryViewDialog.onclose = () => entryViewLoad?.abort();
+entryViewDialog.oncancel = event => {
+  if (cancelEntryView.disabled) event.preventDefault();
+};
+entryViewForm.onsubmit = async event => {
+  event.preventDefault();
+  const session = active;
+  if (!session || saveEntryView.disabled) return;
+  await mutate(session, saveEntryView, async () => {
+    cancelEntryView.disabled = true;
+    message(entryViewError);
+    try {
+      const input = entryViewDefinition.value.trim();
+      await session.api.setEntryView(input === 'null' ? null : jsonObject(input));
+      if (active !== session) return;
+      entryViewDialog.close();
+      announce('Entries view saved.');
+    } catch (error) {
+      if (entryViewDialog.open) report(session, error, entryViewError);
+    } finally {
+      cancelEntryView.disabled = false;
     }
   });
 };

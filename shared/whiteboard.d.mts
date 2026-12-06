@@ -23,6 +23,7 @@ export interface Entry {
   postedAt: string;
   expiresAt?: string;
   expired?: boolean;
+  presentation?: { title?: string; cells?: string[]; group?: string[]; groupKey?: string };
 }
 
 export interface BoardEvent {
@@ -40,7 +41,8 @@ export interface Overview {
   events: BoardEvent[];
 }
 
-export interface EntryPage { entries: Entry[]; nextCursor?: string }
+export interface EntryViewHeader { name: string; columns: string[] }
+export interface EntryPage { entries: Entry[]; nextCursor?: string; view?: EntryViewHeader }
 export interface EventPage { events: BoardEvent[]; nextCursor?: string }
 export interface BoardSchema { id: string; definition: Payload }
 export interface SchemaPage { schemas: BoardSchema[]; builtInSchemas?: BoardSchema[]; nextCursor?: string }
@@ -94,7 +96,7 @@ export class Whiteboard {
   repost(entryId: string, options?: MutationOptions): Promise<Entry>;
   /** Resolves null when nothing matches within waitMs. */
   read(pattern: JSONObject, options?: { waitMs?: number; signal?: AbortSignal }): Promise<Entry | null>;
-  browse(pattern: JSONObject, options?: { cursor?: string; summary?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EntryPage>;
+  browse(pattern: JSONObject, options?: { cursor?: string; summary?: boolean; view?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EntryPage>;
   history(options?: { cursor?: string; entryId?: string; summary?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EventPage>;
   /** Includes entries already taken. */
   entry(id: string, options?: { signal?: AbortSignal }): Promise<Entry>;
@@ -105,6 +107,8 @@ export class Whiteboard {
   }>;
   listSchemas(options?: { cursor?: string; signal?: AbortSignal }): Promise<SchemaPage>;
   setStrict(strict: boolean, options?: { signal?: AbortSignal }): Promise<null>;
+  entryView(options?: { signal?: AbortSignal }): Promise<Payload | null>;
+  setEntryView(view: JSONObject | null, options?: { signal?: AbortSignal }): Promise<null>;
   registerSchema(id: string, definition: JSONObject, options?: { signal?: AbortSignal }): Promise<BoardSchema>;
   setTaskView(mode: TaskView, options?: { signal?: AbortSignal }): Promise<null>;
 }

@@ -188,6 +188,12 @@ code, pre { font-family: var(--mono); }
 .list:empty { display: none; }
 .record-pages { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 12px; }
 .record + .record { border-top: 1px solid var(--edge); }
+.entry-view-header, .entry-view-group h3 { padding: 12px 16px; overflow-wrap: anywhere; }
+.entry-view-header h2 { font-size: 18px; }
+.entry-view-group h3 { font-size: 14px; background: var(--wall); }
+.entry-view-group, .entry-view-group + .record { border-top: 1px solid var(--edge); }
+.entry-view-cells { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 8px 20px; }
+.entry-view-cell { display: grid; gap: 2px; }
 summary {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;

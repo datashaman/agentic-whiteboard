@@ -27,6 +27,7 @@ func TestSQLiteContract(t *testing.T) {
 		{"StrictSchemaPolicy", TestStrictBoardSchemaPolicy},
 		{"TypedBugTriage", TestTypedBugTriageRoundTrip},
 		{"TaskView", TestTaskViewOptIn},
+		{"EntryView", TestEntryViewConfigurationAndProjection},
 		{"PagedTasks", TestPagedTasksPreserveTypedIssuesAndAttributeResults},
 	} {
 		t.Run(tc.name, tc.run)

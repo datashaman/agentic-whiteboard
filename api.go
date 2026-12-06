@@ -71,6 +71,8 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	mux.HandleFunc("GET /api/boards/{slug}/schemas", a.withPermission("manage", a.listSchemas, "post"))
 	mux.HandleFunc("POST /api/boards/{slug}/schemas", a.withPermission("manage", a.registerSchema))
 	mux.HandleFunc("POST /api/boards/{slug}/schema-policy", a.withPermission("manage", a.changeSchemaPolicy))
+	mux.HandleFunc("GET /api/boards/{slug}/entry-view", a.withPermission("read", a.getEntryView, "manage"))
+	mux.HandleFunc("POST /api/boards/{slug}/entry-view", a.withPermission("manage", a.setEntryView))
 	mux.HandleFunc("GET /api/boards/{slug}/tasks", a.withPermission("read", a.tasks))
 	mux.HandleFunc("POST /api/boards/{slug}/task-view", a.withPermission("manage", a.changeTaskView))
 	mux.HandleFunc("GET /api/boards/{slug}/overview", a.withPermission("read", a.overview))

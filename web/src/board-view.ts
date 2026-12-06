@@ -1,4 +1,4 @@
-import { APIError, type Board, type Whiteboard, type BoardEvent, type Entry, type Permission } from './api';
+import { APIError, type Board, type Whiteboard, type BoardEvent, type Entry, type EntryViewHeader, type Permission } from './api';
 import { issueOf, type Lane, type TaskRef } from './tasks';
 
 export type View = 'tasks' | 'entries' | 'activity' | 'files' | 'access' | 'schemas';
@@ -30,6 +30,7 @@ interface Selection {
 interface ViewData {
   issues: string[];
   entries: Entry[];
+  entryView?: EntryViewHeader;
   events: BoardEvent[];
   cards: { ref: TaskRef; entry: Entry; lane: Lane; attribution: string; takenAt?: string }[];
   nextCursor?: string;
@@ -214,7 +215,7 @@ export class BoardView {
     const scoped = Boolean(records.issue || records.task);
     const [overview, live, history, focused, tasks, head] = await Promise.all([
       defaultBoardView(this.board) === 'tasks' ? this.reader.overview({ issuesOnly: true, signal }) : undefined,
-      view === 'entries' ? this.reader.browse(pattern, records) : undefined,
+      view === 'entries' ? this.reader.browse(pattern, { ...records, view: true }) : undefined,
       view === 'activity' ? (!scoped && firstPage) || this.reader.history(records) : undefined,
       focus ? this.reader.history({ entryId: focus.entryId, summary: true, signal }) : undefined,
       view === 'tasks' ? this.reader.tasks({ cursor, issue: issue ? issueJSON(issue) : undefined, filter: selection.filter, signal }) : undefined,
@@ -224,6 +225,7 @@ export class BoardView {
     return {
       issues: (overview?.issues ?? []).map(value => issueOf({ issue: value })),
       entries: live?.entries ?? [],
+      entryView: live?.view,
       events: history?.events ?? [],
       cards: tasks?.cards.flatMap(({ entry, lane, actor, takenAt }) => {
         const { task } = entry.payload;

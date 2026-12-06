@@ -15,11 +15,12 @@ import (
 )
 
 type entry struct {
-	ID        string          `json:"id"`
-	Payload   json.RawMessage `json:"payload"`
-	PostedAt  time.Time       `json:"postedAt"`
-	ExpiresAt *time.Time      `json:"expiresAt,omitempty"`
-	Expired   bool            `json:"expired,omitempty"`
+	ID           string             `json:"id"`
+	Payload      json.RawMessage    `json:"payload"`
+	PostedAt     time.Time          `json:"postedAt"`
+	ExpiresAt    *time.Time         `json:"expiresAt,omitempty"`
+	Expired      bool               `json:"expired,omitempty"`
+	Presentation *entryPresentation `json:"presentation,omitempty"`
 }
 
 const expiryFields = "expires_at, (live AND expires_at IS NOT NULL AND expires_at <= statement_timestamp())"
@@ -70,8 +71,16 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 		writeFailure(w, r, err)
 		return
 	}
+	var view *entryViewConfig
+	if r.URL.Query().Get("view") == "1" {
+		view, err = a.entryView(r.Context(), access.ID)
+		if err != nil {
+			writeFailure(w, r, err)
+			return
+		}
+	}
 	if a.local != nil {
-		a.browseLocal(w, r, access.ID, pattern, cursor)
+		a.browseLocal(w, r, access.ID, pattern, cursor, view)
 		return
 	}
 	scope, args, err := a.recordScope(r, "entries", []any{access.ID, pattern, cursor, pageSize + 1})
@@ -80,6 +89,9 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 		return
 	}
 	fields, summary := listFields(r)
+	if view != nil {
+		fields = "match_data"
+	}
 	rows, err := a.db.Query(r.Context(),
 		"SELECT id::text, "+fields+", posted_at, "+expiryFields+filterEntries+" AND id > $3"+scope+" ORDER BY entries.id LIMIT $4", args...)
 	if err != nil {
@@ -88,8 +100,8 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entry, error) {
 		result, err := scanEntry(row)
-		if err == nil && summary {
-			result.Payload, err = decodeSummary(result.Payload)
+		if err == nil {
+			err = prepareBrowseEntry(&result, view, summary, false)
 		}
 		return result, err
 	})
@@ -97,15 +109,41 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 		writeFailure(w, r, err)
 		return
 	}
+	writeBrowsePage(w, entries, view)
+}
+
+func prepareBrowseEntry(e *entry, view *entryViewConfig, summary, local bool) error {
+	var err error
+	if view != nil {
+		e.Presentation = view.project(e.Payload)
+	}
+	if view != nil || (summary && local) {
+		e.Payload, err = localSummary(e.Payload, true)
+	} else if summary {
+		e.Payload, err = decodeSummary(e.Payload)
+	}
+	return err
+}
+
+func writeBrowsePage(w http.ResponseWriter, entries []entry, view *entryViewConfig) {
+	type viewHeader struct {
+		Name    string   `json:"name"`
+		Columns []string `json:"columns"`
+	}
+	var header *viewHeader
+	if view != nil {
+		header = &viewHeader{view.Name, append([]string{}, view.Columns...)}
+	}
 	var next string
 	if len(entries) > pageSize {
 		entries = entries[:pageSize]
 		next = entries[pageSize-1].ID
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Entries    []entry `json:"entries"`
-		NextCursor string  `json:"nextCursor,omitempty"`
-	}{Entries: entries, NextCursor: next})
+		Entries    []entry     `json:"entries"`
+		NextCursor string      `json:"nextCursor,omitempty"`
+		View       *viewHeader `json:"view,omitempty"`
+	}{Entries: entries, NextCursor: next, View: header})
 }
 
 func (a *api) entryDetails(w http.ResponseWriter, r *http.Request, access boardAccess) {

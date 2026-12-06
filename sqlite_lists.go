@@ -31,7 +31,7 @@ func localSummary(data []byte, tasks bool) (json.RawMessage, error) {
 	return decodeSummary(b)
 }
 
-func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, p json.RawMessage, cursor int64) {
+func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, p json.RawMessage, cursor int64, view *entryViewConfig) {
 	pattern, err := sortedJSON(p)
 	if err != nil {
 		writeFailure(w, r, err)
@@ -39,7 +39,7 @@ func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, 
 	}
 	summary := r.URL.Query().Get("summary") == "1"
 	fields := localFields
-	if summary {
+	if summary || view != nil {
 		fields = "e.id,e.match_data,e.posted_at,e.expires_at,e.live"
 	}
 	scope, args, err := a.recordScope(r, "e", []any{board, time.Now().UnixMicro(), pattern, cursor})
@@ -56,8 +56,8 @@ func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, 
 	entries := []entry{}
 	for rows.Next() {
 		e, err := localEntry(rows)
-		if err == nil && summary {
-			e.Payload, err = localSummary(e.Payload, true)
+		if err == nil {
+			err = prepareBrowseEntry(&e, view, summary, true)
 		}
 		if err != nil {
 			writeFailure(w, r, err)
@@ -69,12 +69,7 @@ func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, 
 		writeFailure(w, r, err)
 		return
 	}
-	resp := map[string]any{"entries": entries}
-	if len(entries) > pageSize {
-		resp["entries"] = entries[:pageSize]
-		resp["nextCursor"] = entries[pageSize-1].ID
-	}
-	writeJSON(w, 200, resp)
+	writeBrowsePage(w, entries, view)
 }
 
 const localEventFrom = ` FROM events ev JOIN entries e ON e.id=ev.entry_id JOIN tokens t ON t.id=ev.token_id WHERE ev.board=? `
