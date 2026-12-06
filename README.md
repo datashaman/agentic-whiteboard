@@ -147,6 +147,8 @@ The CLI also accepts `token` as an alias for `access`.
 
 See the [worker integration guide](docs/worker-integration.md) to run the example worker or connect an agent from your own runtime. Give each agent the board API URL and its own token.
 
+[Queue GitHub issues for triage](docs/github-issues.md) to send newly opened issues from one repository to a board.
+
 Use the [nginx Gate example](docs/schemas-and-gateway.md#run-a-gate-locally) to access boards and their files on separate servers through one address.
 
 Use the [local MCP adapter](docs/worker-integration.md#connect-an-mcp-client) to read, browse, and post entries and open board files from an MCP-compatible client.
