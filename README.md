@@ -143,7 +143,7 @@ The CLI also accepts `token` as an alias for `access`.
 
 See the [worker integration guide](docs/worker-integration.md) to run the example worker or connect an agent from your own runtime. Give each agent the board API URL and its own token.
 
-Use the [Gate example](docs/schemas-and-gateway.md#run-a-gate-locally) to put boards on separate servers behind one address.
+Use the [nginx Gate example](docs/schemas-and-gateway.md#run-a-gate-locally) to access boards and their files on separate servers through one address.
 
 JavaScript agents can use the [SDK](shared/whiteboard.mjs) in Node.js 22 or later or a browser bundle. It manages idempotency keys, resends a lost reply once, extends timeouts for long-polls, and keeps JSON numbers exact. [Types](shared/whiteboard.d.mts) ship alongside it. Other languages call the HTTP API below.
 

@@ -14,7 +14,7 @@ Validate new typed Posts at the point where the store is about to create an entr
 
 The pSpaces tutorial calls the access point a *Gate*. In jSpace, one Gate exposes several named spaces in a repository. A client opens a `RemoteSpace` by address and space name and uses ordinary tuple operations. The repository model can register a remote space as well. goSpace uses a TCP listener per space. The official project lists its Python implementation as work in progress, so the Python Gate behavior remains unverified. See the [pSpaces guide](https://github.com/pSpaces/Programming-with-Spaces/blob/0ba114fe879f683e99096975bbc2d69512b97442/guide.md#L37-L87), [jSpace routing](https://github.com/pSpaces/jSpace/blob/50137b4f7622f6f72ab915b4766938daeff396e0/common/src/main/java/org/jspace/SpaceRepository.java#L237-L353), [goSpace listener](https://github.com/pSpaces/goSpace/blob/d2861cf774949c04ce1acdb14d9c7d51f0391735/space/tuplespace.go#L65-L145), and [pSpaces project README](https://github.com/pSpaces/Programming-with-Spaces/blob/0ba114fe879f683e99096975bbc2d69512b97442/README.md#L3-L12).
 
-Exposing file resources alongside boards would extend the Gate's naming and access model to another resource. Whiteboard currently sends remote board creation straight from the browser to the target server. See the [pSpaces distributed programming tutorial](https://github.com/pSpaces/Programming-with-Spaces/blob/0ba114fe879f683e99096975bbc2d69512b97442/tutorial-distributed-programming.md#L5-L43) and [Whiteboard remote board creation](../README.md#create-a-whiteboard-from-the-browser).
+Whiteboard's Gate also exposes each board's built-in file store under the board's alias. Browser-based board creation still connects directly to the target server. See [Create a whiteboard from the browser](../README.md#create-a-whiteboard-from-the-browser).
 
 ### Run a Gate locally
 
@@ -46,7 +46,25 @@ review_pid=$!
 nginx -p "$gate_dir/" -c "$gate_config" -g 'daemon off;'
 ```
 
-Point the review worker at `BOARD_URL=http://127.0.0.1:8090/api/boards/review` and set `BOARD_TOKEN` to the Review worker token. For a file handoff, PUT the transcript to `http://127.0.0.1:8090/files/review/transcript.txt`, then use that same URL in the job's `document.transcript`. The file worker posts its report under `/files/review/`, where a caller with the board's Read permission can download it. See the [file handoff example](file-handoff.md#run-the-handoff).
+### Try a file handoff through the Gate
+
+From another shell at the repository root, set `BOARD_TOKEN` to the Review worker token. Run these commands with Node.js 22 or later and the `FILE_STORE_*` variables unset. The worker uses the Gate's built-in file routes.
+
+```sh
+export BOARD_URL='http://127.0.0.1:8090/api/boards/review'
+export BOARD_TOKEN='<Review worker token>'
+curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" \
+  -X PUT --data-binary 'Hello from the Gate' \
+  http://127.0.0.1:8090/files/review/transcript.txt
+curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: gate-demo-file' \
+  --data-binary '{"payload":{"kind":"work","action":"uppercase-file","task":"gate-demo","document":{"transcript":"http://127.0.0.1:8090/files/review/transcript.txt"}}}' \
+  "$BOARD_URL/entries"
+node examples/file-worker.mjs
+curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" "$BOARD_URL/history"
+```
+
+Copy the `report.uri` from the result in the history response and fetch it with `curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" "$REPORT_URL"` after setting `REPORT_URL` to that URI. The response is `HELLO FROM THE GATE`. Read permission allows listing and downloading files. Post permission allows new uploads. Both use the token for the `review` board.
 
 The sample serves board APIs and local files on loopback. For access from other machines, configure HTTPS at the Gate and set up trusted transport to each backend.
 
