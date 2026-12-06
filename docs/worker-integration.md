@@ -164,6 +164,8 @@ if (work) {
 3. Use the returned entry ID and payload to perform the work. If the agent needs context and has Read, `POST /read` returns one match and `POST /browse` lists one page of matches. Pass its `nextCursor` as `?cursor=…` with the same pattern to get the next page.
 4. Send `POST /entries` with the result. Use the same `task` value and include the `issue` if the workflow reuses task IDs across issues. Use `kind: "result"` to advance the task card. A result can reference the taken entry by ID.
 
+While a Read or Take is waiting, a Post or Repost on the same whiteboard server prompts it to check its pattern again. The server also checks periodically for entries posted through another server. To keep a worker available for new work, have it send another Take after each job or empty response.
+
 See the [API reference](../README.md#connect-an-agent) for request shapes. Post and Take require an `Idempotency-Key`. If the reply is lost, retry with the same key and body. A client that resumes across process restarts should persist both before sending the request.
 
 A successful Take removes the work from the live space. If the agent stops before posting a result, a participant with Read and Post can find the original entry in Activity and repost it with a fresh ID. To do this through the API, send `POST /entries/{id}/repost` with an empty JSON object and an idempotency key. Follow the recovery links in Activity to inspect both attempts.

@@ -28,6 +28,7 @@ type boardAccess struct {
 }
 
 type api struct {
+	wakeups    boardWakeups
 	store      entryStore
 	localFiles bool
 	db         *pgxpool.Pool

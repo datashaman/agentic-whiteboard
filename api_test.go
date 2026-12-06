@@ -540,9 +540,9 @@ func TestInterruptedLookupReturnsRetryableError(t *testing.T) {
 	}
 }
 
-func TestIdleLookupUsesBackoff(t *testing.T) {
+func TestIdleLookupLimitsProbes(t *testing.T) {
 	attempts := 0
-	_, err := waitForEntry(context.Background(), time.Second, func(context.Context) (entry, error) {
+	_, err := waitForEntry(context.Background(), time.Second, nil, func(context.Context) (entry, error) {
 		attempts++
 		return entry{}, pgx.ErrNoRows
 	})
@@ -889,7 +889,7 @@ func TestServeOptionalBuiltUIAlongsideHeadlessAPI(t *testing.T) {
 func TestWaitChecksAtDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ready := time.Now().Add(12 * time.Millisecond)
-		_, err := waitForEntry(context.Background(), 20*time.Millisecond, func(context.Context) (entry, error) {
+		_, err := waitForEntry(context.Background(), 20*time.Millisecond, nil, func(context.Context) (entry, error) {
 			if time.Now().Before(ready) {
 				return entry{}, pgx.ErrNoRows
 			}
