@@ -173,7 +173,7 @@ node /absolute/path/to/agentic-whiteboard/mcp/whiteboard.mjs
 
 Pass `BOARD_URL` and `BOARD_TOKEN` to that process using your client's environment or secret settings. Use the board API URL such as `http://127.0.0.1:8080/api/boards/demo`, or the board's API URL through the Gate. Issue a dedicated token with Read for reading and browsing. Add Post if the client should queue work.
 
-For a board with built-in file storage, `whiteboard_list_files` returns resource links. Open a link in your MCP client or pass its URI to `resources/read`. The adapter uses the board's Read permission and returns up to 1 MiB per file. `resources/list` lists the same files.
+For a board with built-in file storage, `whiteboard_list_files` returns resource links. Open a link in your MCP client or pass its URI to `resources/read`. The adapter uses the board's Read permission and returns up to 1 MiB per file. `resources/list` lists the same files. For a full download, take `FILE_URL` from the resource description or size-limit error and run `curl --fail -H "Authorization: Bearer $BOARD_TOKEN" --output artifact.bin "$FILE_URL"`. An agent needs HTTP access and a board token with Read permission for this path.
 
 If your client offers an MCP prompt picker, select `request_draft_review` and enter the draft. The prompt prepares a typed Post and a Read for the result. The draft reviewer still needs to be running.
 

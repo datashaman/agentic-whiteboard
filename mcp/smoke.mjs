@@ -90,10 +90,22 @@ try {
   const { content } = await client.callTool({ name: "whiteboard_list_files", arguments: {} });
   assert.equal(content[0].type, "resource_link");
   assert.equal(content[0].name, filename);
+  assert.match(content[0].description, /\/files\/review\/review%20notes%20%231\.txt$/);
   const { resources } = await client.listResources();
   assert.deepEqual(resources.map(resource => resource.uri), [content[0].uri]);
   const { contents } = await client.readResource({ uri: content[0].uri });
   assert.equal(contents[0].text, "Ready for review.");
+  const large = Buffer.alloc(1024 * 1024 + 1, 0x61);
+  const download = `http://${address}/files/review/large.bin`;
+  const upload = await fetch(download, {
+    method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: large,
+  });
+  assert.equal(upload.status, 201);
+  await assert.rejects(client.readResource({ uri: "whiteboard://files/review/large.bin" }), error =>
+    error.message.includes("1 MiB") && error.message.includes(download));
+  const streamed = await fetch(download, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(streamed.status, 200);
+  assert.deepEqual(Buffer.from(await streamed.arrayBuffer()), large);
   await assert.rejects(client.readResource({ uri: "whiteboard://files/other/review.txt" }));
   await assert.rejects(client.readResource({ uri: "whiteboard://files/review/a%2Fb.txt" }));
   const workerClient = new Client({ name: "whiteboard-file-permission-test", version: "0.1.0" });
