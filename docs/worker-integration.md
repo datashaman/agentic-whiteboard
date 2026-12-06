@@ -34,6 +34,8 @@ node examples/uppercase-worker.mjs
 
 The [worker](../examples/uppercase-worker.mjs) waits up to ten seconds for one uppercase job. It prints the IDs of the work and result entries, then exits. In the browser, **Tasks** shows **Uppercase a message** under **Result posted**. Open the card to see `HELLO, WHITEBOARD!` in the result.
 
+Run `node examples/uppercase-worker.mjs --watch` to keep waiting after a job or an empty response. The worker retries transient Take and result Post failures with the same request identity and a one-second delay. On Ctrl+C or SIGTERM it lets the outstanding Take settle and posts the result if that Take claimed work. An idle shutdown can take up to the remainder of the ten-second wait. Invalid credentials and archived boards stop the worker.
+
 Use a fresh request ID and task ID to queue another item. Reuse the original request ID when retrying the same post.
 
 ## Run a draft-and-review handoff
