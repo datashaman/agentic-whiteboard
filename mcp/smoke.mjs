@@ -54,7 +54,8 @@ try {
     command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: token },
   }));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["browse", "list_files", "list_schemas", "post", "read"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["browse", "list_files", "list_schemas", "post", "read", "take"]);
+  assert.equal(tools.find(tool => tool.name === "take").annotations.destructiveHint, true);
   const { prompts } = await client.listPrompts();
   assert.deepEqual(prompts.map(prompt => prompt.name), ["request_draft_review"]);
   const prompt = await client.getPrompt({ name: "request_draft_review", arguments: { draft: "The draft is ready." } });
@@ -74,6 +75,10 @@ try {
   const schema = catalog.schemas[0].id;
   const custom = await call("post", { payload: `{"schema":${JSON.stringify(schema)},"exact":9007199254740993}`, requestId: "catalog-post" });
   assert.match(custom, /"exact":9007199254740993/);
+  const exactTake = { entryId: JSON.parse(custom).id, requestId: "claim-custom" };
+  const unauthorizedTake = await client.callTool({ name: "take", arguments: exactTake });
+  assert.equal(unauthorizedTake.isError, true);
+  assert.match(unauthorizedTake.content[0].text, /403/);
   const pattern = '{"kind":"result","task":"mcp-demo"}';
   assert.equal(await call("read", { pattern }), "null");
   const invalid = await client.callTool({ name: "post", arguments: { payload: "[]", requestId: "invalid" } });
@@ -125,6 +130,18 @@ try {
     await workerClient.connect(new StdioClientTransport({
       command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: worker },
     }));
+    const ambiguous = await workerClient.callTool({ name: "take", arguments: { ...exactTake, pattern: "{}" } });
+    assert.equal(ambiguous.isError, true);
+    assert.match(ambiguous.content[0].text, /Supply an entryId or a pattern/);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const claimed = await workerClient.callTool({ name: "take", arguments: exactTake });
+      assert.ok(!claimed.isError, claimed.content[0].text);
+      assert.equal(JSON.parse(claimed.content[0].text).id, exactTake.entryId);
+    }
+    const patternTake = await workerClient.callTool({ name: "take", arguments: { pattern, requestId: "claim-review" } });
+    assert.ok(!patternTake.isError, patternTake.content[0].text);
+    assert.equal(JSON.parse(patternTake.content[0].text).id, review.id);
+    assert.equal(await call("read", { pattern }), "null");
     const denied = await workerClient.callTool({ name: "list_files", arguments: {} });
     assert.equal(denied.isError, true);
     assert.match(denied.content[0].text, /403/);

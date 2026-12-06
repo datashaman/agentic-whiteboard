@@ -165,7 +165,7 @@ if (work) {
 
 ## Connect an MCP client
 
-The local adapter connects an MCP client to one board. `read` returns the oldest matching live entry, `browse` returns a page of matches, and `post` adds an entry. A worker can still Take a posted job using its own token.
+The local adapter connects an MCP client to one board. `read` returns the oldest matching live entry, `browse` returns a page of matches, and `post` adds an entry. `take` atomically claims and removes a live entry. Give it an `entryId` or a JSON-text `pattern`, plus a fresh `requestId`. Reuse the same ID and arguments to retry a claim. A pattern can wait up to 10 seconds and returns `null` if nothing matches.
 
 If a script calls the previous MCP tool names directly, remove the `whiteboard_` prefix from those calls. The MCP server is still named `whiteboard`.
 
@@ -177,7 +177,7 @@ From the repository root, install the adapter with `npm --prefix mcp ci --omit=d
 node /absolute/path/to/agentic-whiteboard/mcp/whiteboard.mjs
 ```
 
-Pass `BOARD_URL` and `BOARD_TOKEN` to that process using your client's environment or secret settings. Use the board API URL such as `http://127.0.0.1:8080/api/boards/demo`, or the board's API URL through the Gate. Issue a dedicated token with Read for reading and browsing. Add Post if the client should queue work.
+Pass `BOARD_URL` and `BOARD_TOKEN` to that process using your client's environment or secret settings. Use the board API URL such as `http://127.0.0.1:8080/api/boards/demo`, or the board's API URL through the Gate. Issue a dedicated token with Read for reading and browsing. Add Post if the client should queue work and Take if it should claim work.
 
 For a board with built-in file storage, `list_files` returns resource links. Open a link in your MCP client or pass its URI to `resources/read`. The adapter uses the board's Read permission and returns up to 1 MiB per file. `resources/list` lists the same files. For a full download, take `FILE_URL` from the resource description or size-limit error and run `curl --fail -H "Authorization: Bearer $BOARD_TOKEN" --output artifact.bin "$FILE_URL"`. An agent needs HTTP access and a board token with Read permission for this path.
 

@@ -25,13 +25,16 @@ async function result(run) {
 }
 
 const pattern = z.string().describe('JSON object as text. Use {} to match any live entry, or e.g. {"kind":"result","task":"draft-demo"}.');
+const wait = z.number().int().min(0).max(10_000).optional();
+const requestId = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/)
+  .describe("Use a fresh ID for each operation. Reuse it with identical arguments to retry that operation.");
 
 serveStdio(() => {
   const server = new McpServer({ name: "whiteboard", version: "0.1.0" }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
   registerFiles(server, board.url, BOARD_TOKEN);
   server.registerTool("read", {
     description: "Read the oldest matching live entry. Returns null when no entry matches within the wait.",
-    inputSchema: z.strictObject({ pattern, waitMs: z.number().int().min(0).max(10_000).optional() }),
+    inputSchema: z.strictObject({ pattern, waitMs: wait }),
     annotations: { readOnlyHint: true },
   }, ({ pattern, waitMs }, { mcpReq: { signal } }) => result(() => board.read(jsonObject(pattern), { waitMs, signal })));
 
@@ -51,10 +54,26 @@ serveStdio(() => {
     description: "Post one new entry. Use list_schemas to discover accepted schemas. A worker may act on a matching entry immediately.",
     inputSchema: z.strictObject({
       payload: z.string().describe("Entry payload as JSON object text. Include the fields required by the target workflow."),
-      requestId: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/).describe("Use a fresh ID for each intended Post. Reuse that ID and identical payload when retrying it."),
+      requestId,
     }),
     annotations: { destructiveHint: false, idempotentHint: true },
   }, ({ payload, requestId }, { mcpReq: { signal } }) => result(() => board.post(jsonObject(payload), { key: requestId, signal })));
+
+  server.registerTool("take", {
+    description: "Atomically claim and remove a live entry. Supply exactly one of entryId or pattern. Pattern claims take the oldest match and return null if nothing matches within the wait.",
+    inputSchema: z.strictObject({
+      entryId: z.string().regex(/^[1-9][0-9]{0,18}$/).describe("Exact entry ID as a string.").optional(),
+      pattern: pattern.optional(),
+      waitMs: wait.describe("Optional wait for a pattern match only."),
+      requestId,
+    }).refine(({ entryId, pattern, waitMs }) => entryId !== undefined
+      ? pattern === undefined && waitMs === undefined
+      : pattern !== undefined, "Supply an entryId or a pattern, with waitMs allowed only for a pattern."),
+    annotations: { destructiveHint: true, idempotentHint: true },
+  }, ({ entryId, pattern, waitMs, requestId }, { mcpReq: { signal } }) => result(() => {
+    const target = entryId !== undefined ? { entryId } : { pattern: jsonObject(pattern), waitMs };
+    return board.take(target, { key: requestId, signal });
+  }));
 
   server.registerPrompt("request_draft_review", {
     description: "Queue a draft review and look for the reviewer's result.",
