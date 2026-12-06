@@ -28,7 +28,7 @@ func TestSQLiteContract(t *testing.T) {
 		{"TypedBugTriage", TestTypedBugTriageRoundTrip},
 		{"TaskView", TestTaskViewOptIn},
 		{"EntryView", TestEntryViewConfigurationAndProjection},
-		{"PagedTasks", TestPagedTasksPreserveTypedIssuesAndAttributeResults},
+		{"PagedTasks", TestPagedTasksPreserveTypedIssuesAndAttributeResults}, {"ManagedRun", TestManagedDraftRunRecovery},
 	} {
 		t.Run(tc.name, tc.run)
 	}

@@ -49,7 +49,7 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards,token_id INTEGER NOT NULL REFERENCES tokens,entry_id INTEGER NOT NULL REFERENCES entries,operation TEXT NOT NULL,request_key BLOB NOT NULL,inputs TEXT NOT NULL,at INTEGER NOT NULL,UNIQUE(board,token_id,request_key));
  CREATE INDEX IF NOT EXISTS board_history ON events(board,at DESC,id DESC);
  CREATE INDEX IF NOT EXISTS events_entry_operation ON events(board,entry_id,operation);
- CREATE INDEX IF NOT EXISTS events_token_activity ON events(board,token_id,at DESC);`)
+ CREATE INDEX IF NOT EXISTS events_token_activity ON events(board,token_id,at DESC);`+workflowSQL)
 	if err != nil {
 		db.Close()
 		return nil, err

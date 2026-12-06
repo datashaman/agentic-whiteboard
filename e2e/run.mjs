@@ -68,6 +68,14 @@ try {
   const schemaManagerToken = issueToken("Schema manager", "manage", schemasBoard);
   const schemaReaderToken = issueToken("Schema reader", "read", schemasBoard);
 
+  const workflowBoard = board + "-workflow";
+  run(binary, ["board", "create", workflowBoard, "Draft workflow test"]);
+  run(binary, ["workflow", "install", workflowBoard, "draft-review@1"]);
+  const workflowManager = issueToken("Editor", "read,post,manage", workflowBoard);
+  const workflowWriter = issueToken("Writer", "take,post", workflowBoard);
+  const workflowReviewer = issueToken("Original reviewer", "take,post", workflowBoard);
+  const workflowReplacement = issueToken("Replacement reviewer", "take,post", workflowBoard);
+
   const sockets = [createServer().listen(0, "127.0.0.1"), createServer().listen(0, "127.0.0.1")];
   await Promise.all(sockets.map(socket => once(socket, "listening")));
   const [address, remote] = sockets.map(socket => `127.0.0.1:${socket.address().port}`);
@@ -105,6 +113,11 @@ try {
       WHITEBOARD_E2E_LIVE_BOARD: liveBoard,
       WHITEBOARD_E2E_LIVE_AGENT_TOKEN: liveAgentToken,
       WHITEBOARD_E2E_LIVE_OBSERVER_TOKEN: liveObserverToken,
+      WHITEBOARD_E2E_WORKFLOW_BOARD: workflowBoard,
+      WHITEBOARD_E2E_WORKFLOW_MANAGER: workflowManager,
+      WHITEBOARD_E2E_WORKFLOW_WRITER: workflowWriter,
+      WHITEBOARD_E2E_WORKFLOW_REVIEWER: workflowReviewer,
+      WHITEBOARD_E2E_WORKFLOW_REPLACEMENT: workflowReplacement,
       WHITEBOARD_E2E_SCHEMAS_BOARD: schemasBoard,
       WHITEBOARD_E2E_SCHEMA_MANAGER_TOKEN: schemaManagerToken,
       WHITEBOARD_E2E_SCHEMA_READER_TOKEN: schemaReaderToken,

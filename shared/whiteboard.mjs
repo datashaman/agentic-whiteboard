@@ -77,7 +77,7 @@ function client(token, options) {
   };
 }
 
-async function request(config, url, { body, signal, waitMs = 0, key } = {}) {
+async function request(config, url, { body, signal, waitMs = 0, key, exact = true } = {}) {
   const headers = new Headers({ Authorization: 'Bearer ' + config.token });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
   if (key) headers.set('Idempotency-Key', key);
@@ -97,7 +97,8 @@ async function request(config, url, { body, signal, waitMs = 0, key } = {}) {
     const error = await response.json().catch(() => ({}));
     throw new APIError(response.status, error.code, error.message || fallback);
   }
-  return response.status === 204 ? null : parseExactJSON(await response.text(), unsupported);
+  if (response.status === 204) return null;
+  return exact ? parseExactJSON(await response.text(), unsupported) : response.json();
 }
 
 // Sends a Post, Take, or other keyed request. A lost reply or 5xx is resent once with the same
@@ -208,6 +209,31 @@ export class Whiteboard {
 
   tasks({ cursor, filter, issue, signal } = {}) {
     return request(this.#config, this.url + '/tasks' + query({ cursor, filter, issue }), { signal });
+  }
+
+  workflow({ signal } = {}) {
+    return request(this.#config, this.url + '/workflow', { signal, exact: false });
+  }
+
+  listRuns({ before, signal } = {}) {
+    return request(this.#config, this.url + '/runs' + query({ before }), { signal, exact: false });
+  }
+
+  startRun(input, { signal } = {}) {
+    return request(this.#config, this.url + '/runs', { body: JSON.stringify(input), signal, exact: false });
+  }
+
+  run(id, { signal } = {}) {
+    return request(this.#config, this.url + '/runs/' + encodeURIComponent(id), { signal, exact: false });
+  }
+
+  nextRun(step, { signal } = {}) {
+    return request(this.#config, this.url + '/runs/next' + query({ step }), { signal, exact: false });
+  }
+
+  runAction(id, action, input, { signal } = {}) {
+    const url = this.url + '/runs/' + encodeURIComponent(id) + '/' + encodeURIComponent(action);
+    return request(this.#config, url, { body: JSON.stringify(input), signal, exact: false });
   }
 
   setTaskView(mode, { signal } = {}) {

@@ -153,6 +153,8 @@ Use the [local MCP adapter](docs/worker-integration.md#connect-an-mcp-client) to
 
 JavaScript agents can use the [SDK](shared/whiteboard.mjs) in Node.js 22 or later or a browser bundle. It manages idempotency keys, resends a lost reply once, extends timeouts for long-polls, and keeps JSON numbers exact. [Types](shared/whiteboard.d.mts) ship alongside it. Other languages call the HTTP API below.
 
+The [managed draft review](docs/managed-draft-review.md) shows how to submit a draft in the browser, run separate writer and reviewer processes, recover an expired claim, and approve a stored revision.
+
 The [draft-and-review demo](docs/worker-integration.md#run-a-draft-and-review-handoff) shows two separate workers handing off work and how to recover when one stops after Take.
 
 The [private file handoff](docs/file-handoff.md) shows a worker sharing file references through the board and opening them with separate filestore credentials.

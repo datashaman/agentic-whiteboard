@@ -58,6 +58,7 @@
       <p id="board-error" class="notice error" role="alert" hidden></p>
       <div id="view-bar" class="view-bar">
         <nav aria-label="Whiteboard views">
+          <button type="button" data-view="runs" aria-controls="runs" aria-pressed="false" hidden>Runs</button>
           <button type="button" data-view="tasks" aria-controls="tasks" aria-pressed="false" hidden>Tasks</button>
           <button type="button" data-view="entries" aria-controls="entries" aria-pressed="false">Live entries</button>
           <button type="button" data-view="activity" aria-controls="activity" aria-pressed="false">Activity</button>
@@ -90,6 +91,16 @@
           </section>
         </div>
       </div>
+      <section id="runs" class="record-view stack" aria-label="Runs" hidden>
+        <div id="runs-toolbar" class="controls runs-toolbar">
+          <h2>Draft and review</h2>
+          <button id="open-run" type="button" class="primary" aria-haspopup="dialog">New draft</button>
+        </div>
+        <p id="runs-status" class="hint" role="status" hidden></p>
+        <ul id="run-list" class="list file-list" aria-label="Workflow runs"></ul>
+        <div id="run-pagination" class="controls" hidden></div>
+        <article id="run-detail" class="run-detail stack" hidden></article>
+      </section>
       <section id="entries" class="record-view" aria-label="Live entries" hidden>
         <form id="browse-form" class="sheet query-form">
           <div class="stack field">
@@ -176,6 +187,44 @@
       <p id="post-access" class="empty sheet" hidden>This access token can post entries. Read access is required to view tasks, live entries, and activity.</p>
     </div>
   </main>
+
+  <dialog id="new-run-dialog" aria-labelledby="new-run-title">
+    <form id="new-run-form" class="stack">
+      <h2 id="new-run-title">New draft</h2>
+      <div class="field stack">
+        <label for="run-title">Title</label>
+        <input id="run-title" maxlength="160" required>
+      </div>
+      <div class="field stack">
+        <label for="run-text">Draft</label>
+        <textarea id="run-text" rows="6" maxlength="16384" required></textarea>
+      </div>
+      <p id="new-run-error" class="error" role="alert" hidden></p>
+      <div class="controls dialog-actions">
+        <button id="cancel-new-run" type="button">Cancel</button>
+        <button id="submit-run" type="submit" class="primary">Start run</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="change-run-dialog" aria-labelledby="change-run-title">
+    <form id="change-run-form" class="stack">
+      <h2 id="change-run-title">Request changes</h2>
+      <div class="field stack">
+        <label for="change-run-reason">What should change?</label>
+        <textarea id="change-run-reason" rows="3" maxlength="4096" required></textarea>
+      </div>
+      <div class="field stack">
+        <label for="change-run-text">Replacement draft (optional)</label>
+        <textarea id="change-run-text" rows="4" maxlength="16384"></textarea>
+      </div>
+      <p id="change-run-error" class="error" role="alert" hidden></p>
+      <div class="controls dialog-actions">
+        <button id="cancel-change-run" type="button">Cancel</button>
+        <button id="submit-change-run" type="submit" class="primary">Send to writer</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="entry-view-dialog" class="sheet" aria-labelledby="entry-view-dialog-title">
     <form id="entry-view-form" class="stack">

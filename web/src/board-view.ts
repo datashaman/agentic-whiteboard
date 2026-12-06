@@ -1,7 +1,7 @@
 import { APIError, type Board, type Whiteboard, type BoardEvent, type Entry, type EntryViewHeader, type Permission } from './api';
 import { issueOf, type Lane, type TaskRef } from './tasks';
 
-export type View = 'tasks' | 'entries' | 'activity' | 'files' | 'access' | 'schemas';
+export type View = 'tasks' | 'entries' | 'activity' | 'files' | 'access' | 'schemas' | 'runs';
 
 export function defaultBoardView(board: Board): View {
   return board.permissions.includes('read') && (board.taskView === 'typed' || board.taskView === 'legacy') ? 'tasks' : 'entries';

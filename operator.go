@@ -22,7 +22,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | board task-view SLUG off|typed|legacy | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID | schemas list SLUG [CURSOR] | schemas register SLUG FILE | schemas strict SLUG on|off"
+const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | board task-view SLUG off|typed|legacy | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID | schemas list SLUG [CURSOR] | schemas register SLUG FILE | schemas strict SLUG on|off | workflow install SLUG draft-review@1"
 
 var slugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -42,11 +42,13 @@ func (a *api) operator(ctx context.Context, output io.Writer, args []string) err
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(782620435, 1)"); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, schemaSQL); err != nil {
+			if _, err := tx.Exec(ctx, schemaSQL+workflowSQL); err != nil {
 				return err
 			}
 			return migrateUnicode(ctx, tx)
 		})
+	case len(args) == 4 && args[0] == "workflow" && args[1] == "install":
+		return a.installWorkflow(ctx, args[2], args[3])
 	case len(args) == 4 && args[0] == "board" && args[1] == "create":
 		if !slugPattern.MatchString(args[2]) || strings.TrimSpace(args[3]) == "" {
 			return errors.New("board create requires a URL slug and a nonempty name")

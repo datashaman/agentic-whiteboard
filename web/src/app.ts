@@ -1,6 +1,6 @@
 import {
   APIError, Whiteboard, createBoard, jsonObject, sessionKeys,
-  type BoardEvent, type Entry, type EntryViewHeader, type Payload, type Permission, type TaskView,
+  type BoardEvent, type Entry, type EntryViewHeader, type Payload, type Permission, type RunStage, type TaskView, type WorkflowRun,
 } from './api';
 import { BoardView, defaultBoardView, type ActivityFocus, type View, type ViewAction } from './board-view';
 import { issueLabel, issueOf } from './tasks';
@@ -13,6 +13,7 @@ interface Session {
   disclosure?: AbortController;
   activityCheck?: AbortController;
   mutating: boolean;
+  runRefresh?: number;
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -61,6 +62,16 @@ const postButton = element<HTMLButtonElement>('open-composer');
 const takeId = element<HTMLInputElement>('entry-id');
 const issue = element<HTMLSelectElement>('issue');
 const viewButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('nav [data-view]'));
+const runList = element('run-list');
+const runDetail = element('run-detail');
+const runPagination = element('run-pagination');
+const runStatus = element('runs-status');
+const newRun = element<HTMLButtonElement>('open-run');
+const newRunDialog = element<HTMLDialogElement>('new-run-dialog');
+const newRunForm = element<HTMLFormElement>('new-run-form');
+const changeRunDialog = element<HTMLDialogElement>('change-run-dialog');
+const changeRunForm = element<HTMLFormElement>('change-run-form');
+let changeTarget: { id: string; attempt: string } | undefined;
 const tasks = element('tasks');
 const taskFilters = Array.from(tasks.querySelectorAll<HTMLButtonElement>('[data-task-filter]'));
 const lanes = Array.from(document.querySelectorAll<HTMLElement>('[data-lane]'));
@@ -200,6 +211,7 @@ function disconnect(reason = '') {
   active?.disclosure?.abort();
   active?.activityCheck?.abort();
   active?.panelLoad?.abort();
+  window.clearTimeout(active?.runRefresh);
   saveConnection();
   active = undefined;
   workspace.hidden = true;
@@ -215,6 +227,16 @@ function disconnect(reason = '') {
   tokenList.replaceChildren();
   schemaDialog.close();
   entryViewDialog.close();
+  newRunDialog.close();
+  changeRunDialog.close();
+  newRunForm.reset();
+  changeRunForm.reset();
+  changeTarget = undefined;
+  runDetail.replaceChildren();
+  runList.replaceChildren();
+  runPagination.replaceChildren();
+  delete runDetail.dataset.state;
+  message(runStatus);
   schemaList.replaceChildren();
   schemaPagination.hidden = true;
   message(schemaStatus);
@@ -552,6 +574,10 @@ function renderActivityNotice(available: boolean) {
   activityStatus.textContent = available ? 'New activity is available.' : '';
 }
 
+function canSeeRuns(session: Session) {
+  return Boolean(session.view.board.workflow) && (has(session, 'read') || has(session, 'manage') || has(session, 'post'));
+}
+
 function render(session: Session) {
   const { current, board, loading } = session.view;
   const read = has(session, 'read');
@@ -559,7 +585,8 @@ function render(session: Session) {
   const files = board.localFiles && (read || has(session, 'post'));
   const manage = has(session, 'manage');
   const manageView = current.view === 'access' || current.view === 'schemas';
-  const canView = current.view === 'tasks' ? showTasks : current.view === 'files' ? files : manageView ? manage : read || has(session, 'take');
+  const runs = canSeeRuns(session);
+  const canView = current.view === 'runs' ? runs : current.view === 'tasks' ? showTasks : current.view === 'files' ? files : manageView ? manage : read || has(session, 'take');
   element('open-token-dialog').hidden = board.archived;
   element('open-schema-dialog').hidden = board.archived;
   registerSchema.disabled = board.archived || session.mutating;
@@ -581,20 +608,21 @@ function render(session: Session) {
     composer.close();
     boardName.focus();
   }
-  element('view-bar').hidden = !view && !files && !manage;
+  element('view-bar').hidden = !view && !files && !manage && !runs;
   for (const item of viewButtons) {
-    item.hidden = item.dataset.view === 'tasks' ? !showTasks : item.dataset.view === 'access' || item.dataset.view === 'schemas' ? !manage : item.dataset.view === 'files' ? !files
+    item.hidden = item.dataset.view === 'runs' ? !runs : item.dataset.view === 'tasks' ? !showTasks : item.dataset.view === 'access' || item.dataset.view === 'schemas' ? !manage : item.dataset.view === 'files' ? !files
       : item.dataset.view === 'entries' ? !read && !has(session, 'take') : !read;
     item.setAttribute('aria-pressed', String(item.dataset.view === view));
     element(item.dataset.view!).hidden = item.dataset.view !== view;
   }
-  element('issue-filter').hidden = !showTasks || view === 'files' || manageView;
+  element('issue-filter').hidden = !showTasks || view === 'files' || view === 'runs' || manageView;
   element('post-access').hidden = Boolean(view) || !has(session, 'post');
   element('browse-form').hidden = !read;
   element('take-form').hidden = read || !has(session, 'take');
   element('task-scope').hidden = !current.task;
   element('task-scope-id').textContent = current.task?.id ?? '';
-  postButton.hidden = !has(session, 'post');
+  postButton.hidden = !has(session, 'post') || view === 'runs';
+  newRun.hidden = !has(session, 'post');
   refreshButton.disabled = loading;
   browseButton.disabled = loading;
   newActivity.disabled = loading;
@@ -646,10 +674,10 @@ async function boardRequest(session: Session, path: string, options: RequestInit
   return response;
 }
 
-async function downloadFile(session: Session, name: string, control: HTMLButtonElement) {
+async function downloadFile(session: Session, name: string, control: HTMLButtonElement, path = filePath(session, name)) {
   control.disabled = true;
   try {
-    const response = await boardRequest(session, filePath(session, name));
+    const response = await boardRequest(session, path);
     const blob = await response.blob();
     if (active !== session) return;
     const url = URL.createObjectURL(blob);
@@ -666,6 +694,7 @@ async function downloadFile(session: Session, name: string, control: HTMLButtonE
 }
 
 async function refresh(session: Session) {
+  window.clearTimeout(session.runRefresh);
   session.activityCheck?.abort();
   session.panelLoad?.abort();
   const load = session.panelLoad = new AbortController();
@@ -683,6 +712,10 @@ async function refresh(session: Session) {
       if (active === session) render(session);
     });
     if (load.signal.aborted) return;
+    if (session.view.current.view === 'runs' && canSeeRuns(session)) {
+      await loadRuns(session, load.signal);
+      return;
+    }
     if (accessSelected && has(session, 'manage')) {
       await loadTokens(session, load.signal);
       return;
@@ -723,12 +756,223 @@ async function refresh(session: Session) {
       await navigate(session, { type: 'view', view: 'entries' });
       return;
     }
+    if (session.view.current.view === 'runs') message(runStatus);
     if (filesSelected) message(fileStatus);
     if (accessSelected) message(tokenStatus);
     if (schemasSelected) message(schemaStatus);
     report(session, error);
   }
 }
+
+const runStage: Record<RunStage, string> = {
+  draft: 'Revise draft', review: 'Review draft', approval: 'Awaiting approval', approved: 'Approved',
+};
+
+function runsHref(session: Session, id?: string) {
+  return boardHref(session.view.board.id, undefined, 'runs') + (id ? '/' + encodeURIComponent(id) : '');
+}
+
+function runLink(label: string, href: string) {
+  const link = node('a', '', label);
+  link.href = href;
+  return link;
+}
+
+async function loadRuns(session: Session, signal: AbortSignal) {
+  const id = matchBoardPath()?.[3];
+  runDetail.hidden = !id;
+  element('runs-toolbar').hidden = Boolean(id);
+  const read = has(session, 'read') || has(session, 'manage');
+  runList.hidden = Boolean(id) || !read;
+  runPagination.hidden = true;
+  if (!read) {
+    message(runStatus, id ? 'Read or Manage access is required to view a run.' : '');
+    return;
+  }
+  if (!id) {
+    delete runDetail.dataset.state;
+    runDetail.replaceChildren();
+    message(runStatus, 'Loading runs…');
+    const before = new URLSearchParams(location.search).get('before') ?? undefined;
+    const page = await session.api.listRuns({ before, signal });
+    if (signal.aborted) return;
+    runList.replaceChildren(...page.runs.map(run => {
+      const row = node('li', 'file-row');
+      const stage = runStage[run.stage];
+      const labels = { queued: 'Queued', running: 'In progress', blocked: 'Needs attention' };
+      const state = run.status === 'approval' || run.status === 'approved' ? stage : stage + ' · ' + labels[run.status];
+      row.append(runLink(run.title, runsHref(session, run.id)), node('span', 'hint', state));
+      return row;
+    }));
+    runPagination.replaceChildren();
+    if (before) runPagination.append(runLink('Latest runs', runsHref(session)));
+    if (page.next) runPagination.append(runLink('Older runs', runsHref(session) + '?before=' + page.next));
+    runPagination.hidden = !runPagination.children.length;
+    message(runStatus, page.runs.length ? '' : 'No runs yet.');
+    return;
+  }
+  if (runDetail.dataset.id !== id) {
+    runDetail.replaceChildren();
+    message(runStatus, 'Loading run…');
+  }
+  const run = await session.api.run(id, { signal });
+  if (signal.aborted) return;
+  message(runStatus);
+  const state = JSON.stringify([run.id, run.status, run.stage, session.view.board.archived,
+    run.attempts.map(item => [item.id, item.ended, item.retry?.at, item.decision?.at])]);
+  if (state !== runDetail.dataset.state) {
+    runDetail.dataset.state = state;
+    runDetail.dataset.id = run.id;
+    renderRun(session, run);
+  }
+  if (run.status === 'queued' || run.status === 'running') {
+    session.runRefresh = window.setTimeout(() => {
+      if (!signal.aborted && !document.hidden && !session.mutating) {
+        void loadRuns(session, signal).catch(error => {
+          if (!signal.aborted) report(session, error);
+        });
+      }
+    }, 2000);
+  }
+}
+
+function renderRun(session: Session, run: WorkflowRun) {
+  const manage = has(session, 'manage') && !session.view.board.archived;
+  const attempt = run.attempts.find(item => item.id === run.active);
+  const draft = run.attempts.find(item => item.id === run.draft);
+  const review = run.attempts.find(item => item.id === run.review);
+  const stage = runStage[run.stage];
+  const statusText = {
+    queued: attempt ? 'An attempt expired. Waiting for another worker.' : 'Waiting for a worker.',
+    running: 'In progress · ' + attempt?.actor,
+    blocked: run.retryable ? 'Both attempts expired. Retry to put this step back in the queue.' : 'This run reached its attempt limit.',
+    approval: 'Review complete. A board manager can make the decision.',
+    approved: 'Approved by ' + review?.decision?.actor,
+  }[run.status];
+  const summary = node('header', 'stack');
+  const heading = node('h2', '', run.title);
+  heading.tabIndex = -1;
+  const outcome = node('div', 'sheet stack');
+  outcome.append(node('h3', '', stage), node('p', 'hint', statusText));
+  const controls = node('div', 'controls');
+  if (manage && run.status === 'approval' && review) {
+    controls.append(button('Approve draft', control => {
+      void runOperation(session, control, () => session.api.runAction(run.id, 'decision', { attempt: review.id, action: 'approve' }));
+    }, 'primary'), button('Request changes', () => {
+      changeTarget = { id: run.id, attempt: review.id };
+      changeRunForm.reset();
+      message(element('change-run-error'));
+      changeRunDialog.showModal();
+    }));
+  }
+  if (manage && run.retryable && attempt) {
+    controls.append(button('Retry step', control => {
+      void runOperation(session, control, () => session.api.runAction(run.id, 'retry', { attempt: attempt.id }));
+    }, 'primary'));
+  }
+  if (controls.children.length) outcome.append(controls);
+  summary.append(runLink('All runs', runsHref(session)), heading,
+    node('p', 'hint', 'Started by ' + run.actor + ' · ' + clockFormat.format(run.created)), outcome);
+  const artifact = node('section', 'sheet stack');
+  artifact.append(node('h3', '', draft ? 'Revised draft' : 'Original draft'),
+    node('p', 'run-copy', draft?.output ?? run.text));
+  if (draft) {
+    artifact.append(button('Download revised draft', control => {
+      void downloadFile(session, 'revised-draft.txt', control,
+        session.api.url + '/runs/' + run.id + '/artifacts/' + draft.id);
+    }));
+  }
+  if (review?.output) artifact.append(node('h3', '', 'Review feedback'), node('p', 'run-copy', review.output));
+  const history = node('section', 'sheet stack');
+  history.append(node('h3', '', 'Attempts'));
+  const timeline = node('ol', 'run-attempts');
+  for (const item of run.attempts) {
+    const state = item.ended ? 'Completed' : item.leaseEnds <= run.asOf ? 'Lease expired' : 'In progress';
+    const line = node('li');
+    const details = node('details');
+    const label = node('summary', '', runStage[item.step] + ' · ' + item.actor + ' · ' + state);
+    details.append(label, node('p', 'hint', clockFormat.format(item.started) + ' · ' + item.id));
+    if (item.output) details.append(node('p', 'run-copy', item.output));
+    if (item.retry) details.append(node('p', '', 'Retried by ' + item.retry.actor + ' · ' + clockFormat.format(item.retry.at)));
+    if (item.decision) {
+      const decision = item.decision.action === 'approve' ? 'Approved by ' : 'Changes requested by ';
+      details.append(node('p', '', decision + item.decision.actor + ' · ' + clockFormat.format(item.decision.at)));
+      if (item.decision.reason) details.append(node('p', 'run-copy', item.decision.reason));
+    }
+    line.append(details);
+    timeline.append(line);
+  }
+  history.append(timeline.children.length ? timeline : node('p', 'hint', 'No worker has claimed a step yet.'));
+  runDetail.replaceChildren(summary, artifact, history);
+}
+
+async function runOperation(session: Session, control: HTMLButtonElement, operation: () => Promise<unknown>) {
+  try {
+    await mutate(session, control, async () => {
+      await operation();
+      await refresh(session);
+      if (active === session && session.view.current.view === 'runs') runDetail.querySelector('h2')?.focus();
+    });
+  } catch (error) {
+    report(session, error);
+  }
+}
+
+newRun.onclick = () => {
+  message(element('new-run-error'));
+  newRunDialog.showModal();
+};
+element('cancel-new-run').onclick = () => newRunDialog.close();
+element('cancel-change-run').onclick = () => changeRunDialog.close();
+
+async function submitRun(session: Session, title: string, text: string) {
+  const bytes = new TextEncoder().encode(JSON.stringify([session.api.url, session.token, title, text]));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  const key = 'whiteboard:run:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  const id = sessionKeys.get(key) ?? crypto.randomUUID();
+  sessionKeys.set(key, id);
+  const result = await session.api.startRun({ id, title, text });
+  sessionKeys.delete(key);
+  return result.id;
+}
+
+newRunForm.onsubmit = event => {
+  event.preventDefault();
+  const session = active;
+  if (!session) return;
+  const errorMessage = element('new-run-error');
+  message(errorMessage);
+  const control = element<HTMLButtonElement>('submit-run');
+  void mutate(session, control, async () => {
+    const id = await submitRun(session, element<HTMLInputElement>('run-title').value, element<HTMLTextAreaElement>('run-text').value);
+    if (active !== session) return;
+    newRunDialog.close();
+    newRunForm.reset();
+    if (has(session, 'read') || has(session, 'manage')) location.assign(runsHref(session, id));
+    else message(runStatus, 'Run started. Save its ID ' + id + '.');
+  }).catch(error => report(session, error, errorMessage));
+};
+
+changeRunForm.onsubmit = event => {
+  event.preventDefault();
+  const session = active;
+  const target = changeTarget;
+  if (!session || !target) return;
+  const targetError = element('change-run-error');
+  message(targetError);
+  const control = element<HTMLButtonElement>('submit-change-run');
+  void mutate(session, control, async () => {
+    await session.api.runAction(target.id, 'decision', {
+      attempt: target.attempt, action: 'request-changes',
+      reason: element<HTMLTextAreaElement>('change-run-reason').value,
+      text: element<HTMLTextAreaElement>('change-run-text').value,
+    });
+    if (active !== session) return;
+    changeRunDialog.close();
+    await refresh(session);
+    runDetail.querySelector('h2')?.focus();
+  }).catch(error => report(session, error, targetError));
+};
 
 async function loadSchemas(session: Session, signal: AbortSignal, cursor?: string) {
   const page = await session.api.listSchemas({ cursor, signal });
@@ -1073,7 +1317,7 @@ async function repost(session: Session, entryId: string, control: HTMLButtonElem
 }
 
 function matchBoardPath() {
-  return /^\/boards\/([^/]+)(?:\/(tasks|entries|activity|files|access|agents|schemas))?\/?$/.exec(location.pathname);
+  return /^\/boards\/([^/]+)(?:\/(tasks|entries|activity|files|access|agents|schemas|runs)(?:\/([a-f0-9-]+))?)?\/?$/.exec(location.pathname);
 }
 
 const boardPath = matchBoardPath()?.[1];
@@ -1089,7 +1333,8 @@ function selectFromURL(session: Session, query: URLSearchParams, pathView?: stri
   let view = defaultBoardView(session.view.board);
   const requested = pathView ?? query.get('view');
   if (((requested === 'access' || requested === 'agents' || requested === 'schemas') && has(session, 'manage')) || requested === 'entries' || (requested === 'activity' && read) ||
-      (requested === 'files' && session.view.board.localFiles && (read || has(session, 'post')))) {
+      (requested === 'files' && session.view.board.localFiles && (read || has(session, 'post'))) ||
+      (requested === 'runs' && canSeeRuns(session))) {
     view = requested === 'agents' ? 'access' : requested;
   }
   session.view.select({ type: 'view', view });
@@ -1110,6 +1355,8 @@ window.addEventListener('popstate', () => {
   const session = active;
   if (!session) return;
   const path = matchBoardPath();
+  newRunDialog.close();
+  changeRunDialog.close();
   if (path?.[1] !== encodeURIComponent(session.view.board.id)) {
     location.reload();
     return;
@@ -1130,7 +1377,8 @@ async function connect({ slug, token }: BoardConnection, moveFocus = false) {
     const sameBoard = urlBoardSlug === board.id;
     const query = new URLSearchParams(sameBoard ? location.search : '');
     const { error: linkError, focus } = selectFromURL(session, query, sameBoard ? matchBoardPath()?.[2] : undefined);
-    history.replaceState(null, '', boardHref(board.id, focus, session.view.current.view, defaultBoardView(board)));
+    const keepRunURL = sameBoard && matchBoardPath()?.[2] === 'runs' && session.view.current.view === 'runs';
+    if (!keepRunURL) history.replaceState(null, '', boardHref(board.id, focus, session.view.current.view, defaultBoardView(board)));
     urlBoardSlug = board.id;
     saveConnection({ slug: board.id, token });
     tokenInput.value = '';
@@ -1238,6 +1486,7 @@ window.setInterval(() => {
   if (active) void checkActivity(active);
 }, 5_000);
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && active?.view.current.view === 'runs' && !active.mutating) void refresh(active);
   if (!active) return;
   if (document.hidden) active.activityCheck?.abort();
   else void checkActivity(active);
