@@ -3,6 +3,9 @@
 !go.mod
 !go.sum
 !schema.sql
+!workflow.sql
+!workflows/
+!workflows/**
 !schemas/
 !schemas/**
 !shared/

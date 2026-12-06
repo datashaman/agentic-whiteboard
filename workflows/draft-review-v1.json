@@ -1,0 +1,23 @@
+{
+  "id": "draft-review@1",
+  "name": "Draft and review",
+  "steps": [
+    { "id": "draft", "label": "Revise draft", "output": "Revised draft", "next": "review" },
+    { "id": "review", "label": "Review draft", "output": "Review feedback", "next": "approval" }
+  ],
+  "schema": {
+    "type": "object",
+    "required": ["title", "text"],
+    "properties": {
+      "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+      "text": { "type": "string", "minLength": 1, "maxLength": 16384 }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["output"],
+    "properties": {
+      "output": { "type": "string", "minLength": 1, "maxLength": 20000 }
+    }
+  }
+}

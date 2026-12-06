@@ -17,8 +17,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY *.go schema.sql ./
+COPY *.go schema.sql workflow.sql ./
 COPY schemas/ ./schemas/
+COPY workflows/ ./workflows/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/whiteboard .
 
 FROM alpine:3.23

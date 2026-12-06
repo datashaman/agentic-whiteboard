@@ -1,4 +1,5 @@
 import { connectBoard } from "./board-client.mjs";
+import { reviseDraft, reviewDraft } from "./draft-review-text.mjs";
 
 async function run() {
   const [role, option, ...extra] = process.argv.slice(2);
@@ -26,18 +27,13 @@ async function run() {
   const source = { task, issue, sourceEntryId: work.id };
   let payload;
   if (writing) {
-    const sentence = text.trim().replace(/\s+/g, " ").replace(/^./u, first => first.toUpperCase());
     payload = {
       ...source, kind: "work", action: "review-draft", title: "Review the revised draft",
       schema: "whiteboard/draft-review-work@1",
-      text: /[.!?]$/.test(sentence) ? sentence : sentence + ".",
+      text: reviseDraft(text),
     };
   } else {
-    const feedback = [];
-    if (!/^\p{Lu}/u.test(text)) feedback.push("Start with a capital letter.");
-    if (!/[.!?]$/.test(text)) feedback.push("End with a period, question mark, or exclamation point.");
-    if (!feedback.length) feedback.push("The draft starts with a capital letter and ends with punctuation.");
-    payload = { ...source, schema: "whiteboard/draft-review-result@1", kind: "result", title: "Draft review", feedback };
+    payload = { ...source, schema: "whiteboard/draft-review-result@1", kind: "result", title: "Draft review", feedback: reviewDraft(text) };
   }
   const output = await board.post(payload);
   console.log("Took entry " + work.id + " and posted " + payload.title + " as entry " + output.id + ".");

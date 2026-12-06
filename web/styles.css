@@ -268,3 +268,13 @@ dialog .hint { margin-top: 4px; }
 .file-row + .file-row { border-top: 1px solid var(--edge); }
 .file-row > span { overflow-wrap: anywhere; min-width: 0; }
 #artifact { min-width: 0; max-width: 100%; }
+
+.runs-toolbar { justify-content: space-between; }
+.run-detail { max-width: 860px; }
+.run-detail h2, .run-detail h3, .runs-toolbar h2 { margin: 0; }
+.run-detail .hint { margin: 0; }
+.run-detail .sheet { padding: 16px; }
+.run-copy { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-attempts { margin: 0; padding-inline-start: 24px; }
+.run-attempts > li { padding-block: 8px; }
+.run-attempts summary { cursor: pointer; }

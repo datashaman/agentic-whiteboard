@@ -15,6 +15,62 @@ export interface Board {
   localFiles?: boolean;
   taskView?: TaskView;
   strict?: boolean;
+  workflow?: string;
+}
+
+export type WorkflowStep = 'draft' | 'review';
+export type RunStage = WorkflowStep | 'approval' | 'approved';
+export type RunStatus = 'queued' | 'running' | 'blocked' | 'approval' | 'approved';
+export interface WorkflowDefinition {
+  id: string;
+  name: string;
+  steps: { id: WorkflowStep; label: string; output: string; next: RunStage }[];
+  schema: Payload;
+  outputSchema: Payload;
+}
+export interface RunSummary {
+  id: string;
+  title: string;
+  stage: RunStage;
+  status: RunStatus;
+  created: number;
+}
+export interface RunDecision {
+  action: 'approve' | 'request-changes' | 'retry';
+  actor: string;
+  at: number;
+  reason?: string;
+  text?: string;
+}
+export interface RunAttempt {
+  id: string;
+  step: WorkflowStep;
+  actor: string;
+  started: number;
+  leaseEnds: number;
+  ended?: number;
+  output?: string;
+  decision?: RunDecision;
+  retry?: RunDecision;
+}
+export interface WorkflowRun extends RunSummary {
+  retryable: boolean;
+  asOf: number;
+  actor: string;
+  text: string;
+  remaining: number;
+  active?: string;
+  draft?: string;
+  review?: string;
+  changes?: string;
+  attempts: RunAttempt[];
+}
+export interface RunClaim {
+  attempt: string;
+  text: string;
+  changes?: string;
+  leaseEnds: number;
+  renewMs: number;
 }
 
 export interface Entry {
@@ -110,5 +166,14 @@ export class Whiteboard {
   entryView(options?: { signal?: AbortSignal }): Promise<Payload | null>;
   setEntryView(view: JSONObject | null, options?: { signal?: AbortSignal }): Promise<null>;
   registerSchema(id: string, definition: JSONObject, options?: { signal?: AbortSignal }): Promise<BoardSchema>;
+  workflow(options?: { signal?: AbortSignal }): Promise<WorkflowDefinition>;
+  listRuns(options?: { before?: string; signal?: AbortSignal }): Promise<{ runs: RunSummary[]; next?: string }>;
+  startRun(input: { id: string; title: string; text: string }, options?: { signal?: AbortSignal }): Promise<{ id: string }>;
+  run(id: string, options?: { signal?: AbortSignal }): Promise<WorkflowRun>;
+  nextRun(step: WorkflowStep, options?: { signal?: AbortSignal }): Promise<{ id: string } | null>;
+  runAction(id: string, action: 'claim', input: { attempt: string; step: WorkflowStep }, options?: { signal?: AbortSignal }): Promise<RunClaim>;
+  runAction(id: string, action: 'renew' | 'retry', input: { attempt: string }, options?: { signal?: AbortSignal }): Promise<null>;
+  runAction(id: string, action: 'complete', input: { attempt: string; output: string }, options?: { signal?: AbortSignal }): Promise<null>;
+  runAction(id: string, action: 'decision', input: { attempt: string; action: 'approve' | 'request-changes'; reason?: string; text?: string }, options?: { signal?: AbortSignal }): Promise<null>;
   setTaskView(mode: TaskView, options?: { signal?: AbortSignal }): Promise<null>;
 }

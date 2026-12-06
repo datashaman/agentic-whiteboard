@@ -25,6 +25,7 @@ type boardAccess struct {
 	LocalFiles        bool     `json:"localFiles,omitempty"`
 	TaskView          string   `json:"taskView"`
 	Strict            bool     `json:"strict"`
+	Workflow          string   `json:"workflow,omitempty"`
 	tokenID           int64
 	archiveGeneration int64
 }
@@ -76,6 +77,7 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	mux.HandleFunc("GET /api/boards/{slug}/tasks", a.withPermission("read", a.tasks))
 	mux.HandleFunc("POST /api/boards/{slug}/task-view", a.withPermission("manage", a.changeTaskView))
 	mux.HandleFunc("GET /api/boards/{slug}/overview", a.withPermission("read", a.overview))
+	a.workflowRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
 	})
@@ -92,7 +94,8 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 		mux.HandleFunc("GET /{$}", index)
 		mux.HandleFunc("GET /boards/{slug}", index)
 		mux.HandleFunc("GET /boards/{slug}/{$}", index)
-		for _, view := range []string{"tasks", "entries", "activity", "files", "agents", "access", "schemas"} {
+		mux.HandleFunc("GET /boards/{slug}/runs/{run}", index)
+		for _, view := range []string{"tasks", "entries", "activity", "files", "agents", "access", "schemas", "runs"} {
 			mux.HandleFunc("GET /boards/{slug}/"+view, index)
 			mux.HandleFunc("GET /boards/{slug}/"+view+"/{$}", index)
 		}
@@ -131,6 +134,10 @@ func (a *api) board(w http.ResponseWriter, r *http.Request) {
 		err = a.db.QueryRow(r.Context(), boardSchemaPolicy, access.ID).Scan(&access.Strict)
 	}
 	if err != nil {
+		writeFailure(w, r, err)
+		return
+	}
+	if err := a.workflowQueries(r.Context()).row(boardWorkflow, access.ID).Scan(&access.Workflow); err != nil {
 		writeFailure(w, r, err)
 		return
 	}
