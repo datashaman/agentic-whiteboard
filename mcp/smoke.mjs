@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+assert(process.argv[2], "Pass the path to a built whiteboard executable.");
+const binary = resolve(process.argv[2]);
+const cwd = await mkdtemp(join(tmpdir(), "whiteboard-mcp-"));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "DATABASE_URL" && !key.startsWith("WHITEBOARD_")));
+const cli = (...args) => execFileSync(binary, args, { cwd, env, encoding: "utf8", timeout: 5_000 });
+const client = new Client({ name: "whiteboard-smoke-test", version: "0.1.0" });
+const script = name => fileURLToPath(new URL(name, import.meta.url));
+let processExit, server;
+
+try {
+  cli("board", "create", "review", "Review");
+  const { token } = JSON.parse(cli("access", "issue", "review", "MCP client", "read,post"));
+  const worker = JSON.parse(cli("access", "issue", "review", "Reviewer", "take,post")).token;
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const address = `127.0.0.1:${socket.address().port}`;
+  await new Promise(resolve => socket.close(resolve));
+  const BOARD_URL = `http://${address}/api/boards/review`;
+  server = spawn(binary, ["serve"], { cwd, env: { ...env, WHITEBOARD_ADDR: address }, stdio: "inherit" });
+  processExit = once(server, "close");
+  processExit.catch(() => {});
+  const startup = AbortSignal.timeout(5_000);
+  for (;;) {
+    const response = await fetch(BOARD_URL, { signal: startup }).catch(error => {
+      if (error.cause?.code !== "ECONNREFUSED") throw error;
+    });
+    if (response) {
+      await response.body.cancel();
+      assert.equal(response.status, 401);
+      break;
+    }
+    assert.equal(server.exitCode, null);
+    await delay(50, undefined, { signal: startup });
+  }
+
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: token },
+  }));
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["whiteboard_browse", "whiteboard_post", "whiteboard_read"]);
+  const call = async (name, args) => {
+    const output = await client.callTool({ name, arguments: args });
+    assert.ok(!output.isError, JSON.stringify(output.content));
+    return output.content[0].text;
+  };
+  const pattern = '{"kind":"result","task":"mcp-demo"}';
+  assert.equal(await call("whiteboard_read", { pattern }), "null");
+  const invalid = await client.callTool({ name: "whiteboard_post", arguments: { payload: "[]", requestId: "invalid" } });
+  assert.equal(invalid.isError, true);
+  const post = {
+    payload: '{"schema":"whiteboard/draft-review-work@1","kind":"work","action":"review-draft","task":"mcp-demo","text":"The Gate is ready.","exact":9007199254740993}',
+    requestId: "mcp-demo-review",
+  };
+  const posted = await call("whiteboard_post", post);
+  assert.match(posted, /"exact":9007199254740993/);
+  assert.equal(JSON.parse(await call("whiteboard_post", post)).id, JSON.parse(posted).id);
+
+  await promisify(execFile)(process.execPath, [script("../examples/draft-review-worker.mjs"), "reviewer"], {
+    cwd, env: { ...env, BOARD_URL, BOARD_TOKEN: worker }, timeout: 5_000,
+  });
+  const review = JSON.parse(await call("whiteboard_read", { pattern }));
+  assert.equal(review.payload.sourceEntryId, JSON.parse(posted).id);
+  const page = JSON.parse(await call("whiteboard_browse", { pattern }));
+  assert.deepEqual(page.entries.map(entry => entry.id), [review.id]);
+  console.log("MCP client posted and replayed a review request, then read and browsed the worker result.");
+} finally {
+  await client.close();
+  server?.kill();
+  await processExit;
+  await rm(cwd, { recursive: true, force: true });
+}

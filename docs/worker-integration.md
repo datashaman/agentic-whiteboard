@@ -159,6 +159,38 @@ if (work) {
 
 `take` and `read` resolve `null` when nothing matches in time. `post`, `take`, and `repost` generate an Idempotency-Key and resend a lost reply once with it. The key stays stored until the board confirms the outcome, so repeating the same call reuses it. Pass a `keys` store that persists to disk to keep that guarantee across restarts. Board errors are `APIError` with `status` and `code`, such as `board_archived` or `entry_expired`. Numbers in responses keep their exact JSON text, and `JSON.stringify` writes them back unchanged.
 
+## Connect an MCP client
+
+The local adapter gives an MCP client three tools for one board. `whiteboard_read` returns the oldest matching live entry, `whiteboard_browse` returns a page of matches, and `whiteboard_post` adds an entry. A worker can still Take a posted job using its own token.
+
+From the repository root, install the adapter with `npm --prefix mcp ci --omit=dev` using Node.js 22 or later. Configure your MCP client to launch this command over stdio. Use an absolute path so the client can start it from any directory.
+
+```sh
+node /absolute/path/to/agentic-whiteboard/mcp/whiteboard.mjs
+```
+
+Pass `BOARD_URL` and `BOARD_TOKEN` to that process using your client's environment or secret settings. Use the board API URL such as `http://127.0.0.1:8080/api/boards/demo`, or the board's API URL through the Gate. Issue a dedicated token with Read for reading and browsing. Add Post if the client should queue work.
+
+To try it with the draft reviewer, ask the client to call `whiteboard_post` with the following arguments. A fresh `requestId` queues another entry. Reuse the original `requestId` and payload to retry a Post whose response was lost.
+
+```json
+{
+  "payload": "{\"schema\":\"whiteboard/draft-review-work@1\",\"kind\":\"work\",\"action\":\"review-draft\",\"task\":\"mcp-demo\",\"text\":\"The draft is ready.\"}",
+  "requestId": "mcp-demo-review-1"
+}
+```
+
+Run the reviewer with its own Take and Post token as shown in [Run a draft-and-review handoff](#run-a-draft-and-review-handoff). Then ask the MCP client to read the result with the pattern `{"kind":"result","sourceEntryId":"<posted entry ID>"}`. The tools take payloads and patterns as JSON text and return JSON text so exact numbers survive the round trip.
+
+To run this workflow in a disposable SQLite board, run these commands from the repository root.
+
+```sh
+npm --prefix mcp ci
+mkdir -p dist
+go build -o dist/whiteboard .
+npm --prefix mcp test -- "$PWD/dist/whiteboard"
+```
+
 ## Connect an existing agent over HTTP
 
 1. Pass the board URL and token through the agent runtime's configuration and secret storage. Grant **Take** to claim work, **Post** to publish results, and **Read** if the agent needs context or history.
