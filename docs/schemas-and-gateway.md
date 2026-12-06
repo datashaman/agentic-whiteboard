@@ -16,10 +16,40 @@ The pSpaces tutorial calls the access point a *Gate*. In jSpace, one Gate expose
 
 Exposing file resources alongside boards would extend the Gate's naming and access model to another resource. Whiteboard currently sends remote board creation straight from the browser to the target server. See the [pSpaces distributed programming tutorial](https://github.com/pSpaces/Programming-with-Spaces/blob/0ba114fe879f683e99096975bbc2d69512b97442/tutorial-distributed-programming.md#L5-L43) and [Whiteboard remote board creation](../README.md#create-a-whiteboard-from-the-browser).
 
-Try a separate HTTP gateway in front of two standalone Whiteboard instances. Map configured names such as `/api/boards/drafts` and `/api/boards/review` to fixed upstream boards and use the existing board paths from the SDK. Forward each caller's board credential to its selected backend and let the backend enforce permissions, claim entries, and record retry outcomes. Carry the body, idempotency key, and request lifetime through unchanged. Keep the upstream mapping stable for retries. An entry ID belongs to its board, so Activity links and audit evidence need to retain the selected board. See the [Whiteboard route table](../api.go) and [SDK tests for request retries](../shared/whiteboard.test.mjs).
+### Run a Gate locally
 
-Mount the boards' existing file routes to exercise one other resource. Verify that an artifact link returned from upload remains usable from the gateway origin and uses that board's credentials. A separate WebDAV mount can be evaluated once there is a concrete need. The gateway acceptance case is one existing worker running through a gateway URL, two concurrent Takes yielding a single claim, a retry after a lost reply recovering that claim, and an authorized artifact download. Also check a token from the other board, an unavailable backend, and request cancellation. See the [local file handler](../files.go).
+The [nginx Gate example](../examples/gate.nginx.conf) maps `drafts` and `review` to two standalone servers, each with its own `demo` board, SQLite database, and files. Each backend authenticates the caller's token and owns its claims and retry outcomes. Keep each alias mapped to the same board so a retry reaches the original claim and saved links continue to resolve. Stop workers and let in-flight requests finish before changing a mapping.
 
-The draft writer posts typed review work, and the reviewer continues to accept existing untyped work. Board managers can also register their own immutable schema versions under `board/`. The gateway remains a proposal and can be evaluated independently using the existing worker and file API. See [Define a schema for your board](worker-integration.md#define-a-schema-for-your-board).
+With `whiteboard` and `nginx` on your `PATH`, run the following from the repository root. Save the two tokens printed by `access issue`. Keep the Gate foreground process running while using it, then stop it with Ctrl-C and stop the two background servers with `kill "$drafts_pid" "$review_pid"`.
+
+```sh
+gate_dir=$(mktemp -d)
+gate_config="$PWD/examples/gate.nginx.conf"
+mkdir "$gate_dir/drafts" "$gate_dir/review"
+
+(
+  cd "$gate_dir/drafts" || exit 1
+  unset DATABASE_URL
+  whiteboard board create demo Drafts
+  whiteboard access issue demo 'Drafts worker' post,read,take
+)
+(
+  cd "$gate_dir/review" || exit 1
+  unset DATABASE_URL
+  whiteboard board create demo Review
+  whiteboard access issue demo 'Review worker' post,read,take
+)
+(cd "$gate_dir/drafts" && unset DATABASE_URL && exec env WHITEBOARD_ADDR=127.0.0.1:8091 whiteboard serve) &
+drafts_pid=$!
+(cd "$gate_dir/review" && unset DATABASE_URL && exec env WHITEBOARD_ADDR=127.0.0.1:8092 whiteboard serve) &
+review_pid=$!
+nginx -p "$gate_dir/" -c "$gate_config" -g 'daemon off;'
+```
+
+Point the review worker at `BOARD_URL=http://127.0.0.1:8090/api/boards/review` and set `BOARD_TOKEN` to the Review worker token. For a file handoff, PUT the transcript to `http://127.0.0.1:8090/files/review/transcript.txt`, then use that same URL in the job's `document.transcript`. The file worker posts its report under `/files/review/`, where a caller with the board's Read permission can download it. See the [file handoff example](file-handoff.md#run-the-handoff).
+
+The sample serves board APIs and local files on loopback. For access from other machines, configure HTTPS at the Gate and set up trusted transport to each backend.
+
+Run the isolated drill with `node e2e/gate.mjs dist/whiteboard` after building the executable with `make standalone`. It starts both servers and nginx on temporary loopback ports, runs the existing file worker, and checks token and file isolation, a waiting Read, a Take race and replay, a cancelled Take, and a backend outage.
 
 The [board view proposal](board-view-configuration.md) shows how a manager could display work and results from different schemas together.
