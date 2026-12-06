@@ -62,9 +62,10 @@ test('lists and registers schemas with exact definitions and a pagination cursor
   const id = 'board/bug-report@1';
   const definition = '{"type":"object","properties":{"issue":{"const":9007199254740993}}}';
   const schema = '{"id":"' + id + '","definition":' + definition + '}';
+  const builtIn = '{"id":"whiteboard/uppercase-work@1","definition":{"type":"object"}}';
   const { calls, fetch } = stub(
     { status: 201, body: schema },
-    { status: 200, body: '{"schemas":[' + schema + '],"nextCursor":"' + id + '"}' },
+    { status: 200, body: '{"schemas":[' + schema + '],"builtInSchemas":[' + builtIn + '],"nextCursor":"' + id + '"}' },
     { status: 200, body: '{"schemas":[]}' },
   );
   const board = new Whiteboard(url, 'manager', { fetch });
@@ -78,6 +79,7 @@ test('lists and registers schemas with exact definitions and a pagination cursor
   assert.equal(calls[1].init.method, 'GET');
   assert.equal(calls[1].target, url + '/schemas');
   assert.equal(JSON.stringify(page.schemas[0]), schema);
+  assert.equal(JSON.stringify(page.builtInSchemas[0]), builtIn);
   await board.listSchemas({ cursor: page.nextCursor });
   assert.equal(calls[2].target, url + '/schemas?cursor=board%2Fbug-report%401');
 });
