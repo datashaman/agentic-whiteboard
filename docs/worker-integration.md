@@ -165,9 +165,11 @@ if (work) {
 
 ## Connect an MCP client
 
-The local adapter connects an MCP client to one board. `whiteboard_read` returns the oldest matching live entry, `whiteboard_browse` returns a page of matches, and `whiteboard_post` adds an entry. A worker can still Take a posted job using its own token.
+The local adapter connects an MCP client to one board. `read` returns the oldest matching live entry, `browse` returns a page of matches, and `post` adds an entry. A worker can still Take a posted job using its own token.
 
-Before posting to a strict board, use `whiteboard_list_schemas` to find the accepted IDs and their definitions. It uses the configured Post or Manage token and returns the same catalog and pagination cursor as the HTTP API.
+If a script calls the previous MCP tool names directly, remove the `whiteboard_` prefix from those calls. The MCP server is still named `whiteboard`.
+
+Before posting to a strict board, use `list_schemas` to find the accepted IDs and their definitions. It uses the configured Post or Manage token and returns the same catalog and pagination cursor as the HTTP API.
 
 From the repository root, install the adapter with `npm --prefix mcp ci --omit=dev` using Node.js 22 or later. Configure your MCP client to launch this command over stdio. Use an absolute path so the client can start it from any directory.
 
@@ -177,11 +179,11 @@ node /absolute/path/to/agentic-whiteboard/mcp/whiteboard.mjs
 
 Pass `BOARD_URL` and `BOARD_TOKEN` to that process using your client's environment or secret settings. Use the board API URL such as `http://127.0.0.1:8080/api/boards/demo`, or the board's API URL through the Gate. Issue a dedicated token with Read for reading and browsing. Add Post if the client should queue work.
 
-For a board with built-in file storage, `whiteboard_list_files` returns resource links. Open a link in your MCP client or pass its URI to `resources/read`. The adapter uses the board's Read permission and returns up to 1 MiB per file. `resources/list` lists the same files. For a full download, take `FILE_URL` from the resource description or size-limit error and run `curl --fail -H "Authorization: Bearer $BOARD_TOKEN" --output artifact.bin "$FILE_URL"`. An agent needs HTTP access and a board token with Read permission for this path.
+For a board with built-in file storage, `list_files` returns resource links. Open a link in your MCP client or pass its URI to `resources/read`. The adapter uses the board's Read permission and returns up to 1 MiB per file. `resources/list` lists the same files. For a full download, take `FILE_URL` from the resource description or size-limit error and run `curl --fail -H "Authorization: Bearer $BOARD_TOKEN" --output artifact.bin "$FILE_URL"`. An agent needs HTTP access and a board token with Read permission for this path.
 
 If your client offers an MCP prompt picker, select `request_draft_review` and enter the draft. The prompt prepares a typed Post and a Read for the result. The draft reviewer still needs to be running.
 
-To try it with the draft reviewer, ask the client to call `whiteboard_post` with the following arguments. A fresh `requestId` queues another entry. Reuse the original `requestId` and payload to retry a Post whose response was lost.
+To try it with the draft reviewer, ask the client to call `post` with the following arguments. A fresh `requestId` queues another entry. Reuse the original `requestId` and payload to retry a Post whose response was lost.
 
 ```json
 {

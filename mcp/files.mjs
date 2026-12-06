@@ -61,7 +61,7 @@ export function registerFiles(server, boardURL, token) {
     return { contents: [{ uri: uri.href, mimeType: "application/octet-stream", blob: data.toString("base64") }] };
   });
 
-  server.registerTool("whiteboard_list_files", {
+  server.registerTool("list_files", {
     description: "List files in the configured board as MCP resource links. Requires Read access.",
     annotations: { readOnlyHint: true },
   }, async ({ mcpReq: { signal } }) => {

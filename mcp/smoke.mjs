@@ -54,7 +54,7 @@ try {
     command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: token },
   }));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["whiteboard_browse", "whiteboard_list_files", "whiteboard_list_schemas", "whiteboard_post", "whiteboard_read"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["browse", "list_files", "list_schemas", "post", "read"]);
   const { prompts } = await client.listPrompts();
   assert.deepEqual(prompts.map(prompt => prompt.name), ["request_draft_review"]);
   const prompt = await client.getPrompt({ name: "request_draft_review", arguments: { draft: "The draft is ready." } });
@@ -66,32 +66,32 @@ try {
     assert.ok(!output.isError, JSON.stringify(output.content));
     return output.content[0].text;
   };
-  const catalogText = await call("whiteboard_list_schemas", {});
+  const catalogText = await call("list_schemas", {});
   const catalog = JSON.parse(catalogText);
   assert.ok(catalog.builtInSchemas.some(schema => schema.id === "whiteboard/draft-review-work@1"));
   assert.deepEqual(catalog.schemas.map(schema => schema.id), ["board/mcp-demo@1"]);
   assert.match(catalogText, /"const":9007199254740993/);
   const schema = catalog.schemas[0].id;
-  const custom = await call("whiteboard_post", { payload: `{"schema":${JSON.stringify(schema)},"exact":9007199254740993}`, requestId: "catalog-post" });
+  const custom = await call("post", { payload: `{"schema":${JSON.stringify(schema)},"exact":9007199254740993}`, requestId: "catalog-post" });
   assert.match(custom, /"exact":9007199254740993/);
   const pattern = '{"kind":"result","task":"mcp-demo"}';
-  assert.equal(await call("whiteboard_read", { pattern }), "null");
-  const invalid = await client.callTool({ name: "whiteboard_post", arguments: { payload: "[]", requestId: "invalid" } });
+  assert.equal(await call("read", { pattern }), "null");
+  const invalid = await client.callTool({ name: "post", arguments: { payload: "[]", requestId: "invalid" } });
   assert.equal(invalid.isError, true);
   const post = {
     payload: '{"schema":"whiteboard/draft-review-work@1","kind":"work","action":"review-draft","task":"mcp-demo","text":"The Gate is ready.","exact":9007199254740993}',
     requestId: "mcp-demo-review",
   };
-  const posted = await call("whiteboard_post", post);
+  const posted = await call("post", post);
   assert.match(posted, /"exact":9007199254740993/);
-  assert.equal(JSON.parse(await call("whiteboard_post", post)).id, JSON.parse(posted).id);
+  assert.equal(JSON.parse(await call("post", post)).id, JSON.parse(posted).id);
 
   await promisify(execFile)(process.execPath, [script("../examples/draft-review-worker.mjs"), "reviewer"], {
     cwd, env: { ...env, BOARD_URL, BOARD_TOKEN: worker }, timeout: 5_000,
   });
-  const review = JSON.parse(await call("whiteboard_read", { pattern }));
+  const review = JSON.parse(await call("read", { pattern }));
   assert.equal(review.payload.sourceEntryId, JSON.parse(posted).id);
-  const page = JSON.parse(await call("whiteboard_browse", { pattern }));
+  const page = JSON.parse(await call("browse", { pattern }));
   assert.deepEqual(page.entries.map(entry => entry.id), [review.id]);
 
   const filename = "review notes #1.txt";
@@ -99,7 +99,7 @@ try {
     method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: "Ready for review.",
   });
   assert.equal(uploaded.status, 201);
-  const { content } = await client.callTool({ name: "whiteboard_list_files", arguments: {} });
+  const { content } = await client.callTool({ name: "list_files", arguments: {} });
   assert.equal(content[0].type, "resource_link");
   assert.equal(content[0].name, filename);
   assert.match(content[0].description, /\/files\/review\/review%20notes%20%231\.txt$/);
@@ -125,7 +125,7 @@ try {
     await workerClient.connect(new StdioClientTransport({
       command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: worker },
     }));
-    const denied = await workerClient.callTool({ name: "whiteboard_list_files", arguments: {} });
+    const denied = await workerClient.callTool({ name: "list_files", arguments: {} });
     assert.equal(denied.isError, true);
     assert.match(denied.content[0].text, /403/);
     await assert.rejects(workerClient.readResource({ uri: content[0].uri }), /403/);
