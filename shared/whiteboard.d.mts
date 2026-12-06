@@ -14,6 +14,7 @@ export interface Board {
   archived: boolean;
   localFiles?: boolean;
   taskView?: TaskView;
+  strict?: boolean;
 }
 
 export interface Entry {
@@ -103,6 +104,7 @@ export class Whiteboard {
     nextCursor?: string;
   }>;
   listSchemas(options?: { cursor?: string; signal?: AbortSignal }): Promise<SchemaPage>;
+  setStrict(strict: boolean, options?: { signal?: AbortSignal }): Promise<null>;
   registerSchema(id: string, definition: JSONObject, options?: { signal?: AbortSignal }): Promise<BoardSchema>;
   setTaskView(mode: TaskView, options?: { signal?: AbortSignal }): Promise<null>;
 }

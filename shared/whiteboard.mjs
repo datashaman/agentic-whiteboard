@@ -218,6 +218,10 @@ export class Whiteboard {
     return request(this.#config, this.url + '/schemas' + query({ cursor }), { signal });
   }
 
+  setStrict(strict, { signal } = {}) {
+    return request(this.#config, this.url + '/schema-policy', { body: JSON.stringify({ strict }), signal });
+  }
+
   registerSchema(id, definition, { signal } = {}) {
     const body = '{"id":' + JSON.stringify(id) + ',"definition":' + jsonText(definition) + '}';
     return request(this.#config, this.url + '/schemas', { body, signal });

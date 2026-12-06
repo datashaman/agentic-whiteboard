@@ -161,6 +161,11 @@
         <div class="controls dialog-actions">
           <button id="open-schema-dialog" type="button" class="primary" aria-haspopup="dialog">Register schema</button>
         </div>
+        <form id="schema-policy-form" class="controls">
+          <label class="schema-strict-option"><input id="schema-strict" type="checkbox"> Require a valid schema for every Post</label>
+          <button id="save-schema-policy" type="submit">Save schema policy</button>
+        </form>
+        <p id="schema-policy-status" class="hint" role="status" hidden></p>
         <p id="schema-status" class="hint" role="status" hidden></p>
         <div id="schema-list" class="list"></div>
         <div class="controls dialog-actions" id="schema-pagination" hidden>

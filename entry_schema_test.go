@@ -7,6 +7,50 @@ import (
 	"testing"
 )
 
+func TestStrictBoardSchemaPolicy(t *testing.T) {
+	f := newAPIFixture(t)
+	_, manager := f.token(t, "demo", "Manager", "manage")
+	_, worker := f.token(t, "demo", "Worker", "read,post,take")
+	var details boardAccess
+	f.call(t, "GET", "demo", worker, "", "", 200, &details)
+	if details.Strict {
+		t.Fatal("strict should be opt-in")
+	}
+	const untyped = `{"task":"legacy"}`
+	legacy := f.post(t, worker, "original", untyped)
+	f.call(t, "POST", "demo/schema-policy", worker, "", `{"strict":true}`, 403, nil)
+	f.call(t, "POST", "demo/schema-policy", manager, "", `{"strict":null}`, 400, nil)
+	f.call(t, "POST", "demo/schema-policy", manager, "", `{"strict":true}`, 204, nil)
+	f.restart(t)
+	f.call(t, "GET", "demo", worker, "", "", 200, &details)
+	if !details.Strict {
+		t.Fatal("strict policy was not saved")
+	}
+	if replay := f.post(t, worker, "original", untyped); replay.ID != legacy.ID {
+		t.Fatal("a committed Post should replay after enabling strict mode")
+	}
+	for _, payload := range []string{
+		untyped, `{"schema":null}`, `{"schema":5}`, `{"schema":"workflow-local"}`,
+		`{"schema":"board/unknown@1"}`, `{"schema":"whiteboard/unknown@1"}`,
+		`{"schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"t"}`,
+		`{"schema":"legacy","schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"t","text":"Ok"}`,
+	} {
+		f.call(t, "POST", "demo/entries", worker, "fresh", `{"payload":`+payload+`}`, 400, nil)
+	}
+	f.call(t, "POST", "demo/take", worker, "take-original", fmt.Sprintf(`{"entryId":%q}`, legacy.ID), 200, nil)
+	legacyRepost := "demo/entries/" + legacy.ID + "/repost"
+	f.call(t, "POST", legacyRepost, worker, "legacy-repost", `{}`, 400, nil)
+
+	builtIn := f.post(t, worker, "fresh", `{"schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"t","text":"Ok"}`)
+	f.call(t, "POST", "demo/take", worker, "take-typed", fmt.Sprintf(`{"entryId":%q}`, builtIn.ID), 200, nil)
+	f.call(t, "POST", "demo/entries/"+builtIn.ID+"/repost", worker, "typed-repost", `{}`, 201, nil)
+	f.call(t, "POST", "demo/schemas", manager, "", `{"id":"board/test@1","definition":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}}`, 201, nil)
+	f.call(t, "POST", "demo/entries", worker, "custom", `{"payload":{"schema":"board/test@1","text":7}}`, 400, nil)
+	f.post(t, worker, "custom", `{"schema":"board/test@1","text":"Ok"}`)
+	f.operator(t, "schemas", "strict", "demo", "off")
+	f.call(t, "POST", legacyRepost, worker, "legacy-repost", `{}`, 201, nil)
+}
+
 func TestTypedBugTriageRoundTrip(t *testing.T) {
 	f := newAPIFixture(t)
 	_, manager := f.token(t, "demo", "Manager", "manage")

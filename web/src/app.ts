@@ -88,6 +88,10 @@ const schemaID = element<HTMLInputElement>('schema-id');
 const schemaDefinition = element<HTMLTextAreaElement>('schema-definition');
 const schemaList = element('schema-list');
 const schemaStatus = element('schema-status');
+const schemaPolicyForm = element<HTMLFormElement>('schema-policy-form');
+const schemaStrict = element<HTMLInputElement>('schema-strict');
+const schemaPolicyButton = element<HTMLButtonElement>('save-schema-policy');
+const schemaPolicyStatus = element('schema-policy-status');
 const schemaError = element('schema-error');
 const schemaPagination = element('schema-pagination');
 const moreSchemas = element<HTMLButtonElement>('more-schemas');
@@ -522,6 +526,11 @@ function render(session: Session) {
     taskViewMode.value = savedMode;
     taskViewMode.dataset.saved = JSON.stringify([board.id, savedMode]);
   }
+  const savedPolicy = JSON.stringify([board.id, board.strict === true]);
+  if (schemaStrict.dataset.saved !== savedPolicy) {
+    schemaStrict.checked = board.strict === true;
+    schemaStrict.dataset.saved = savedPolicy;
+  }
   const view = canView ? current.view : undefined;
   fileForm.hidden = !has(session, 'post');
   uploadButton.disabled = session.mutating;
@@ -742,6 +751,26 @@ schemaForm.onsubmit = async event => {
       report(session, error, schemaError);
     } finally {
       cancelSchema.disabled = false;
+    }
+  });
+};
+
+schemaPolicyForm.onsubmit = async event => {
+  event.preventDefault();
+  const session = active;
+  if (!session || !has(session, 'manage')) return;
+  await mutate(session, schemaPolicyButton, async () => {
+    schemaStrict.disabled = true;
+    message(schemaPolicyStatus);
+    try {
+      await session.api.setStrict(schemaStrict.checked);
+      if (active !== session) return;
+      await refresh(session);
+      if (active === session) message(schemaPolicyStatus, 'Schema policy saved.');
+    } catch (error) {
+      report(session, error, schemaPolicyStatus);
+    } finally {
+      schemaStrict.disabled = false;
     }
   });
 };

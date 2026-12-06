@@ -85,8 +85,23 @@ func cachedEntrySchema(definition string) (*jsonschema.Schema, error) {
 	return compiled()
 }
 
-// Registered definitions are immutable, so callers can validate before the write transaction.
-func validateEntrySchema(payload json.RawMessage, lookup func(string) pgx.Row) error {
+const boardSchemaPolicy = `SELECT coalesce((SELECT strict FROM board_schema_policies WHERE board=$1), false)`
+
+func validatePostSchema(row func(string, ...any) pgx.Row, board string, payload json.RawMessage, repost bool) error {
+	var strict bool
+	if err := row(boardSchemaPolicy, board).Scan(&strict); err != nil {
+		return err
+	}
+	if repost && !strict {
+		return nil
+	}
+	return validateEntrySchema(payload, strict, func(id string) pgx.Row { return row(schemaDefinition, board, id) })
+}
+
+func validateEntrySchema(payload json.RawMessage, strict bool, lookup func(string) pgx.Row) error {
+	if strict && !jsontext.Value(payload).IsValid() {
+		return invalidRequest("strict boards require unique object keys and valid Unicode strings")
+	}
 	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -123,6 +138,9 @@ func validateEntrySchema(payload json.RawMessage, lookup func(string) pgx.Row) e
 		}
 		compiled, err = cachedEntrySchema(definition)
 	default:
+		if strict {
+			return &apiError{400, "schema_required", "this board requires a recognized schema ID in the payload's schema field"}
+		}
 		return nil
 	}
 	if err != nil {

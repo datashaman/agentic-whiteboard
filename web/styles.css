@@ -164,8 +164,8 @@ nav button[aria-pressed=true] { border-block-end-color: var(--accent); color: va
 .access-board-url { flex: 0 1 36rem; min-width: 0; }
 #access-board-url { flex: 1 1 16rem; width: auto; font-family: var(--mono); }
 .token-permissions { gap: 8px; }
-.token-permissions label, .token-revoked-option { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-.token-permissions input, #show-revoked-tokens { width: auto; margin: 0; flex: none; }
+.token-permissions label, .token-revoked-option, .schema-strict-option { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.token-permissions input, #show-revoked-tokens, #schema-strict { width: auto; margin: 0; flex: none; }
 .query-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

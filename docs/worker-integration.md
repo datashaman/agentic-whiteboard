@@ -91,6 +91,8 @@ The reviewer posts `whiteboard/draft-review-result@1` with an entry ID and feedb
 
 For an existing PostgreSQL installation, run `whiteboard migrate` before serving these endpoints. SQLite creates the schema table when it opens the database.
 
+Boards accept untyped entries by default. To require validation for every new Post and Repost, enable **Require a valid schema for every Post** under **Schemas**, or run `whiteboard schemas strict demo on`. A strict board requires the payload's `schema` field to name a built-in schema or a registered schema on that board. Old entries stay readable and takeable. Previously committed requests still replay their original outcome. To repost an old untyped entry, turn strict mode off or post a new copy with a valid schema. Board details report the current policy in `strict`.
+
 With Manage access, open **Schemas** in the browser to inspect definitions or choose **Register schema**. Enter an ID such as `board/bug-report@1` and paste the JSON Schema definition. To change a published schema, register a new version.
 
 If you operate the database, use the same Whiteboard config as the server to register and list schemas from the CLI. Registration reads the same JSON document with `id` and `definition` as the API.

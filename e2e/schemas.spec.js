@@ -34,6 +34,26 @@ test("Tasks is off by default and a manager can enable the typed preset", async 
   }
 });
 
+test("Managers can enable strict schema validation from the board", async ({ page, request }) => {
+  const path = "/boards/" + process.env.WHITEBOARD_E2E_SCHEMAS_BOARD;
+  const token = process.env.WHITEBOARD_E2E_SCHEMA_MANAGER_TOKEN;
+  const policy = "/api" + path + "/schema-policy";
+  try {
+    await page.goto(path + "/schemas");
+    await page.getByLabel("Access token").fill(token);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    const strict = page.getByRole("checkbox", { name: "Require a valid schema for every Post" });
+    await expect(strict).not.toBeChecked();
+    await strict.check();
+    await page.getByRole("button", { name: "Save schema policy" }).click();
+    await expect(page.getByText("Schema policy saved.")).toBeVisible();
+    await page.reload();
+    await expect(strict).toBeChecked();
+  } finally {
+    await request.post(policy, { headers: { Authorization: "Bearer " + token }, data: { strict: false } });
+  }
+});
+
 test("Managers can register schema versions and inspect API-registered definitions", async ({ page, request, browser }) => {
   const slug = process.env.WHITEBOARD_E2E_SCHEMAS_BOARD;
   const path = "/boards/" + slug;
