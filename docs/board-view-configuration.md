@@ -1,12 +1,12 @@
-# Proposal for a configurable board view
+# Configure an Entries view
 
-Whiteboard already has an opt-in **Tasks** preset. Managers can enable it under **Schemas → Tasks view**. The typed preset shows built-in work and result schemas. Legacy mode also recognizes entries that follow the original task conventions. The configurable view below would let managers define their own presentation rules.
+Open **Schemas → Configure Entries view** with a Manage token. Paste one JSON view for the board and save it. Readers see the view in **Entries**. Open a row to see the full entry and its Activity links. To restore the default list, save `null` in the editor.
 
-An admin with Manage access could configure one shared view per board. A view gives entries from different schema versions a common title, group, and set of columns. JSON Schema continues to define what can be posted. The view describes how to read it on the board.
+A view gives entries from different schema versions a common title, group, and set of columns. JSON Schema defines what can be posted. The Entries view defines how to present it. The separate **Tasks** preset retains its own grouping and lifecycle.
 
 ## Example
 
-An intake board groups reports and replies by their shared task. A report uses its title, and a reply shows its outcome. Both retain links to the underlying entries and Activity.
+An intake board groups reports and replies by their shared task. A report uses its title, and a reply shows its outcome. First register the [bug report](../examples/schemas/bug-report.json) and [bug triage result](../examples/schemas/bug-triage-result.json) schemas on the board.
 
 ```json
 {
@@ -27,14 +27,14 @@ An intake board groups reports and replies by their shared task. A report uses i
 }
 ```
 
-Rules use exact schema IDs, including their version. Field paths are JSON Pointers into the payload. Scalar values render as text and missing fields leave empty cells. The title falls back to the entry's `title`, then its ID. Unmapped entries, including older schema versions and untyped entries, remain visible with the same fallback. Keep links to `sourceEntryId` visible even when a linked entry belongs to a different group.
+Rules use exact schema IDs, including the version. Use JSON Pointers to select fields such as `/report/uri` or `/files/0/name`. A cell can render a string, number, or boolean from `path`, or show constant `text`. Missing fields leave cells blank. Titles fall back to the entry's `title` and then its ID. Unmapped entries stay visible. Open any row to follow its `sourceEntryId` even when the source is in another group.
 
-Group by an ordered list of scalar fields and keep incomplete keys ungrouped. A board that reuses task IDs across issues can group by `["/issue", "/task"]`. Use exact scalar equality so large numeric IDs stay distinct and a number remains distinct from a string.
+Groups cover the current Browse page. Grouping uses the ordered list of field values and exact equality. A board that reuses task IDs across issues can group by `["/issue", "/task"]`. Large numeric IDs remain distinct, and a number and a string with the same digits form different groups. Entries with missing, null, or non-scalar group fields stay ungrouped.
 
-## First slice
+## API and SDK
 
-Store a single view document alongside the board's other configuration. Use Manage access to replace it and Read access to retrieve and render it. Validate rule IDs against built-in and board-registered schemas, reject malformed pointers and unknown column names, and save the document atomically. Set the initial limits on rule and column counts alongside the config validator.
+Use `GET /entry-view` with Read or Manage to fetch the configuration. Use `POST /entry-view` with Manage and a `view` property to save a replacement or clear the view with `{"view":null}`. In JavaScript, use `board.entryView()` and `board.setEntryView(view)`.
 
-Use the existing paginated Entries surface for the first version, with grouping explicitly scoped to the loaded page. Start by projecting the entries the reader already has access to. A view rule does not grant access to any entry or file. Keep Tasks and Activity as they are. Tasks derives state from Post and Take events across pages, so a later board-wide view would need a bounded server projection if grouping across pages becomes important.
+Request `POST /browse?view=1` with Read, or call `board.browse(pattern, { view: true })`, to get the configured name, columns, and per-entry display values alongside the entry summaries. Use the normal entry endpoint to get the complete payload. The configuration can contain up to 32 rules, 8 columns, and 4 group fields per rule in a document of up to 16 KiB.
 
-The first acceptance check should show a typed bug report plus its typed reply in one group, a nested file field in a column, and an older entry using the fallback. It should also cover a missing field, rejection of invalid configuration, and access checks for separate Manage and Read tokens. Compare the result with the existing [task grouping](../web/src/tasks.ts) and [board-scoped schema registration](../board_schemas.go).
+Run `whiteboard migrate` before starting an upgraded PostgreSQL deployment. SQLite creates the settings table on open.

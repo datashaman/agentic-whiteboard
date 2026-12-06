@@ -159,6 +159,7 @@
         </div>
         <p id="task-view-status" class="hint" role="status" hidden></p>
         <div class="controls dialog-actions">
+          <button id="open-entry-view-dialog" type="button" aria-haspopup="dialog">Configure Entries view</button>
           <button id="open-schema-dialog" type="button" class="primary" aria-haspopup="dialog">Register schema</button>
         </div>
         <form id="schema-policy-form" class="controls">
@@ -175,6 +176,20 @@
       <p id="post-access" class="empty sheet" hidden>This access token can post entries. Read access is required to view tasks, live entries, and activity.</p>
     </div>
   </main>
+
+  <dialog id="entry-view-dialog" class="sheet" aria-labelledby="entry-view-dialog-title">
+    <form id="entry-view-form" class="stack">
+      <h2 id="entry-view-dialog-title">Configure Entries view</h2>
+      <label for="entry-view-definition">View JSON</label>
+      <textarea id="entry-view-definition" rows="14" spellcheck="false" aria-describedby="entry-view-hint" required></textarea>
+      <p id="entry-view-hint" class="hint">Set a name, columns, and rules keyed by schema ID. Enter <code>null</code> to restore the default Entries view.</p>
+      <p id="entry-view-error" class="error" role="alert" hidden></p>
+      <div class="controls dialog-actions">
+        <button id="cancel-entry-view" type="button">Cancel</button>
+        <button id="save-entry-view" type="submit" class="primary">Save view</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="schema-dialog" class="sheet" aria-labelledby="schema-dialog-title">
     <form id="schema-form" class="stack">

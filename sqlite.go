@@ -41,6 +41,7 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
  CREATE TABLE IF NOT EXISTS agents(token_id INTEGER PRIMARY KEY REFERENCES tokens(id));
  CREATE TABLE IF NOT EXISTS board_schemas(board TEXT NOT NULL REFERENCES boards, id TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(board,id));
  CREATE TABLE IF NOT EXISTS board_schema_policies(board TEXT PRIMARY KEY REFERENCES boards(slug),strict INTEGER NOT NULL CHECK(strict IN (0,1)));
+ CREATE TABLE IF NOT EXISTS board_entry_views(board TEXT PRIMARY KEY REFERENCES boards(slug),definition TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, board TEXT NOT NULL REFERENCES boards,payload BLOB NOT NULL, match_data TEXT NOT NULL, posted_at INTEGER NOT NULL,expires_at INTEGER,live INTEGER NOT NULL DEFAULT 1,reposted_from INTEGER REFERENCES entries);
  CREATE INDEX IF NOT EXISTS live_entries ON entries(board,id) WHERE live;
  CREATE INDEX IF NOT EXISTS entries_reposts ON entries(reposted_from) WHERE reposted_from IS NOT NULL;

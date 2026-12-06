@@ -171,6 +171,8 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 | Repost a taken entry | `POST /entries/{id}/repost` with `{}` and an `Idempotency-Key` | Read and Post |
 | Tasks | `GET /tasks`, with `filter=open` or `filter=result`, when the view is enabled | Read |
 | Set Tasks view | `POST /task-view` with `{"mode":"off"}`, `{"mode":"typed"}`, or `{"mode":"legacy"}` | Manage |
+| Read Entries view | `GET /entry-view` | Read or Manage |
+| Set Entries view | `POST /entry-view` with a `view` object or `{"view":null}` | Manage |
 | Overview | `GET /overview`, with `issuesOnly=1` for the issue picker | Read |
 | List credentials | `GET /tokens`, including revoked credentials | Manage |
 | Issue a credential | `POST /tokens` with `name` and a `permissions` array containing any of `read`, `post`, `take`, and `manage` | Manage |
@@ -178,6 +180,8 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 | List accepted schema definitions | `GET /schemas`, with optional `cursor` | Post or Manage |
 | Register a schema version | `POST /schemas` with `id` and `definition` | Manage |
 | Set strict schema policy | `POST /schema-policy` with `{"strict":true}` or `{"strict":false}` | Manage |
+
+Use the [Entries view guide](docs/board-view-configuration.md) to configure titles, grouping, and columns for your board's schemas.
 
 Patterns match the specified top-level fields by JSON value. An empty pattern matches all live entries. Read and Take pick the oldest match and return HTTP 204 when a completed lookup finds no match after the requested wait. If the final database lookup times out, the server returns HTTP 503 with code `lookup_timed_out` and the client can retry. Post and Take require an idempotency key. Use a fresh key for each new operation and reuse it when retrying that operation.
 

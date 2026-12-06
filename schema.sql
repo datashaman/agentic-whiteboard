@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS board_schema_policies (
     strict boolean NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS board_entry_views (
+    board text PRIMARY KEY REFERENCES boards(slug),
+    definition text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS entries (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     board text NOT NULL REFERENCES boards(slug),

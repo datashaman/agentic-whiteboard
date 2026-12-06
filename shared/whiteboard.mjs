@@ -190,8 +190,8 @@ export class Whiteboard {
     return request(this.#config, this.url + '/read', { body, signal, waitMs });
   }
 
-  browse(pattern, { cursor, summary, issue, task, signal } = {}) {
-    return request(this.#config, this.url + '/browse' + query({ summary, cursor, issue, task }), { body: '{"pattern":' + jsonText(pattern) + '}', signal });
+  browse(pattern, { cursor, summary, view, issue, task, signal } = {}) {
+    return request(this.#config, this.url + '/browse' + query({ summary, view, cursor, issue, task }), { body: '{"pattern":' + jsonText(pattern) + '}', signal });
   }
 
   history({ cursor, entryId, summary, issue, task, signal } = {}) {
@@ -220,6 +220,14 @@ export class Whiteboard {
 
   setStrict(strict, { signal } = {}) {
     return request(this.#config, this.url + '/schema-policy', { body: JSON.stringify({ strict }), signal });
+  }
+
+  entryView({ signal } = {}) {
+    return request(this.#config, this.url + '/entry-view', { signal });
+  }
+
+  setEntryView(view, { signal } = {}) {
+    return request(this.#config, this.url + '/entry-view', { body: '{"view":' + jsonText(view) + '}', signal });
   }
 
   registerSchema(id, definition, { signal } = {}) {
