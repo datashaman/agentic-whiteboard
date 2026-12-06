@@ -2,6 +2,10 @@ import { APIError, type Board, type Whiteboard, type BoardEvent, type Entry, typ
 import { issueOf, type Lane, type TaskRef } from './tasks';
 
 export type View = 'tasks' | 'entries' | 'activity' | 'files' | 'access' | 'schemas';
+
+export function defaultBoardView(board: Board): View {
+  return board.permissions.includes('read') && (board.taskView === 'typed' || board.taskView === 'legacy') ? 'tasks' : 'entries';
+}
 type TaskFilter = 'open' | 'result';
 export type ActivityFocus = { entryId: string; operation?: BoardEvent['operation'] };
 export type ViewAction =
@@ -53,7 +57,7 @@ export class BoardView {
   constructor(private readonly reader: BoardReader, board: Board) {
     this.access = board;
     this.selection = {
-      view: board.permissions.includes('read') ? 'tasks' : 'entries',
+      view: defaultBoardView(board),
       issue: '', pattern: '{}', filter: 'open', pages: [],
     };
   }
@@ -209,7 +213,7 @@ export class BoardView {
     const records = { cursor, summary: true, issue: issueFilter, task: task && JSON.stringify(task.id), signal };
     const scoped = Boolean(records.issue || records.task);
     const [overview, live, history, focused, tasks, head] = await Promise.all([
-      this.reader.overview({ issuesOnly: true, signal }),
+      defaultBoardView(this.board) === 'tasks' ? this.reader.overview({ issuesOnly: true, signal }) : undefined,
       view === 'entries' ? this.reader.browse(pattern, records) : undefined,
       view === 'activity' ? (!scoped && firstPage) || this.reader.history(records) : undefined,
       focus ? this.reader.history({ entryId: focus.entryId, summary: true, signal }) : undefined,
@@ -218,7 +222,7 @@ export class BoardView {
     ]);
     const entryEvents = focused?.events ?? [];
     return {
-      issues: overview.issues.map(value => issueOf({ issue: value })),
+      issues: (overview?.issues ?? []).map(value => issueOf({ issue: value })),
       entries: live?.entries ?? [],
       events: history?.events ?? [],
       cards: tasks?.cards.flatMap(({ entry, lane, actor, takenAt }) => {

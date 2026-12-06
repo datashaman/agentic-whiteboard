@@ -3,6 +3,37 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
 
+test("Tasks is off by default and a manager can enable the typed preset", async ({ page, request, browser }) => {
+  const path = "/boards/" + process.env.WHITEBOARD_E2E_SCHEMAS_BOARD;
+  const manager = process.env.WHITEBOARD_E2E_SCHEMA_MANAGER_TOKEN;
+  const reader = process.env.WHITEBOARD_E2E_SCHEMA_READER_TOKEN;
+  const headers = { Authorization: "Bearer " + reader };
+  const readerContext = await browser.newContext();
+  try {
+    const view = await readerContext.newPage();
+    await view.goto(path);
+    await view.getByLabel("Access token").fill(reader);
+    await view.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(view.locator('[data-view="entries"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(view.getByRole("button", { name: "Tasks", exact: true })).toBeHidden();
+
+    await page.goto(path + "/schemas");
+    await page.getByLabel("Access token").fill(manager);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await page.getByLabel("Tasks view", { exact: true }).selectOption("typed");
+    await page.getByRole("button", { name: "Save Tasks view" }).click();
+    await expect(page.getByText("Tasks view saved.")).toBeVisible();
+    expect(await (await request.get("/api" + path, { headers })).json()).toMatchObject({ taskView: "typed" });
+    await view.reload();
+    await expect(view.getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
+  } finally {
+    await request.post("/api" + path + "/task-view", {
+      headers: { Authorization: "Bearer " + manager }, data: { mode: "off" },
+    });
+    await readerContext.close();
+  }
+});
+
 test("Managers can register schema versions and inspect API-registered definitions", async ({ page, request, browser }) => {
   const slug = process.env.WHITEBOARD_E2E_SCHEMAS_BOARD;
   const path = "/boards/" + slug;

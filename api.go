@@ -23,6 +23,7 @@ type boardAccess struct {
 	Permissions       []string `json:"permissions"`
 	Archived          bool     `json:"archived"`
 	LocalFiles        bool     `json:"localFiles,omitempty"`
+	TaskView          string   `json:"taskView"`
 	tokenID           int64
 	archiveGeneration int64
 }
@@ -69,6 +70,7 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	mux.HandleFunc("GET /api/boards/{slug}/schemas", a.withPermission("manage", a.listSchemas))
 	mux.HandleFunc("POST /api/boards/{slug}/schemas", a.withPermission("manage", a.registerSchema))
 	mux.HandleFunc("GET /api/boards/{slug}/tasks", a.withPermission("read", a.tasks))
+	mux.HandleFunc("POST /api/boards/{slug}/task-view", a.withPermission("manage", a.changeTaskView))
 	mux.HandleFunc("GET /api/boards/{slug}/overview", a.withPermission("read", a.overview))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
@@ -166,11 +168,12 @@ func (a *api) authenticate(ctx context.Context, slug, authorization string) (boa
 		return a.local.authenticate(ctx, slug, digest[:])
 	}
 	err := a.db.QueryRow(ctx, `
-		SELECT b.slug, b.name, t.actor, t.permissions, b.archived, t.id, b.archive_generation
+		SELECT b.slug, b.name, t.actor, t.permissions, b.archived, t.id, b.archive_generation, coalesce(v.mode, 'off')
 		FROM tokens t JOIN boards b ON b.slug = t.board
+		LEFT JOIN board_task_views v ON v.board = b.slug
 		WHERE t.board = $1 AND t.digest = $2 AND t.revoked_at IS NULL
 	`, slug, digest[:]).Scan(&access.ID, &access.Name, &access.Actor, &access.Permissions, &access.Archived,
-		&access.tokenID, &access.archiveGeneration)
+		&access.tokenID, &access.archiveGeneration, &access.TaskView)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = unauthorized
 	}

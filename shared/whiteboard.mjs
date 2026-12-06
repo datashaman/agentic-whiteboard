@@ -210,6 +210,10 @@ export class Whiteboard {
     return request(this.#config, this.url + '/tasks' + query({ cursor, filter, issue }), { signal });
   }
 
+  setTaskView(mode, { signal } = {}) {
+    return request(this.#config, this.url + '/task-view', { body: JSON.stringify({ mode }), signal });
+  }
+
   listSchemas({ cursor, signal } = {}) {
     return request(this.#config, this.url + '/schemas' + query({ cursor }), { signal });
   }

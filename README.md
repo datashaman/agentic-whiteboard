@@ -98,7 +98,11 @@ WHITEBOARD_WEB_DIR=web/dist go run . serve
 
 Set `DATABASE_URL` to the connection URL for your PostgreSQL instance. The token command prints the access token and its ID. Save the token to connect and keep the ID for revocation.
 
-Open `http://127.0.0.1:8080/boards/demo` and paste the access token. Tasks groups work by its workflow-defined task ID. **Open work** shows available and taken entries. Switch to **Result posted** to browse tasks with results. Open a Taken card to see who took the work and when. With Read and Post access, Repost makes a fresh copy and Activity links it to the original take.
+Open `http://127.0.0.1:8080/boards/demo` and paste the access token. Boards open on **Entries** by default. To use the Tasks workflow, a manager can enable it under **Schemas → Tasks view**, or an operator can run `whiteboard board task-view demo typed`. The typed mode uses the built-in work and result schemas. Choose `legacy` for boards that also use untyped `kind`, `task`, and `issue` conventions. Choose `off` to return to Entries as the default.
+
+After upgrading, enable the view for each board where you want Tasks. Run `whiteboard migrate` before serving an upgraded PostgreSQL installation. SQLite creates the settings table the next time the database opens.
+
+On boards with Tasks enabled, **Open work** shows available and taken entries. Switch to **Result posted** to browse tasks with results. Open a Taken card to see who took the work and when. With Read and Post access, Repost makes a fresh copy and Activity links it to the original take.
 
 Reloading that board in the same browser tab reconnects using the token saved in tab storage. Click **Disconnect** to clear it from the tab.
 
@@ -145,7 +149,7 @@ See the [worker integration guide](docs/worker-integration.md) to run the exampl
 
 Use the [nginx Gate example](docs/schemas-and-gateway.md#run-a-gate-locally) to access boards and their files on separate servers through one address.
 
-Use the [local MCP adapter](docs/worker-integration.md#connect-an-mcp-client) to read, browse, and post entries from an MCP-compatible client.
+Use the [local MCP adapter](docs/worker-integration.md#connect-an-mcp-client) to read, browse, and post entries and open board files from an MCP-compatible client.
 
 JavaScript agents can use the [SDK](shared/whiteboard.mjs) in Node.js 22 or later or a browser bundle. It manages idempotency keys, resends a lost reply once, extends timeouts for long-polls, and keeps JSON numbers exact. [Types](shared/whiteboard.d.mts) ship alongside it. Other languages call the HTTP API below.
 
@@ -165,7 +169,8 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 | History | `GET /history` | Read |
 | Inspect an entry | `GET /entries/{id}`, including entries already taken | Read |
 | Repost a taken entry | `POST /entries/{id}/repost` with `{}` and an `Idempotency-Key` | Read and Post |
-| Tasks | `GET /tasks`, with `filter=open` or `filter=result` | Read |
+| Tasks | `GET /tasks`, with `filter=open` or `filter=result`, when the view is enabled | Read |
+| Set Tasks view | `POST /task-view` with `{"mode":"off"}`, `{"mode":"typed"}`, or `{"mode":"legacy"}` | Manage |
 | Overview | `GET /overview`, with `issuesOnly=1` for the issue picker | Read |
 | List credentials | `GET /tokens`, including revoked credentials | Manage |
 | Issue a credential | `POST /tokens` with `name` and a `permissions` array containing any of `read`, `post`, `take`, and `manage` | Manage |

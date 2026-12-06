@@ -134,7 +134,39 @@ type taskCard struct {
 	TakenAt *time.Time `json:"takenAt,omitempty"`
 }
 
+func (a *api) setTaskView(ctx context.Context, board, mode string) error {
+	if mode != "off" && mode != "typed" && mode != "legacy" {
+		return invalidRequest("task view mode must be off, typed, or legacy")
+	}
+	const query = `INSERT INTO board_task_views(board,mode) VALUES($1,$2)
+		ON CONFLICT(board) DO UPDATE SET mode=excluded.mode`
+	if a.local != nil {
+		_, err := a.local.db.ExecContext(ctx, query, board, mode)
+		return err
+	}
+	_, err := a.db.Exec(ctx, query, board, mode)
+	return err
+}
+
+func (a *api) changeTaskView(w http.ResponseWriter, r *http.Request, access boardAccess) {
+	input, err := decodeRequest[struct {
+		Mode string `json:"mode"`
+	}](w, r)
+	if err == nil {
+		err = a.setTaskView(r.Context(), access.ID, input.Mode)
+	}
+	if err != nil {
+		writeFailure(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *api) tasks(w http.ResponseWriter, r *http.Request, access boardAccess) {
+	if access.TaskView == "off" {
+		writeError(w, http.StatusNotFound, "tasks_disabled", "Tasks view is disabled on this board")
+		return
+	}
 	cursor, err := pageCursor(r)
 	if err != nil {
 		writeFailure(w, r, err)
@@ -163,6 +195,15 @@ func (a *api) tasks(w http.ResponseWriter, r *http.Request, access boardAccess) 
 	}
 	task, workIssue := a.field("e", "task"), a.issueField("e")
 	resultIssue, source := a.issueField("res"), a.field("res", "sourceEntryId")
+	workSchemas, resultSchemas := "", ""
+	links := `('"' || CAST(work.id AS text) || '"')=` + source + ` AND (` + resultIssue + `='' OR ` + resultIssue + `=work.issue)`
+	if access.TaskView == "typed" {
+		workSchemas = ` AND ` + a.field("e", "schema") + ` IN ('"whiteboard/draft-review-work@1"','"whiteboard/revise-draft-work@1"','"whiteboard/uppercase-work@1"','"whiteboard/uppercase-file-work@1"')`
+		resultSchemas = ` AND ` + a.field("res", "schema") + ` IN ('"whiteboard/draft-review-result@1"','"whiteboard/uppercase-result@1"','"whiteboard/uppercase-file-result@1"')`
+	} else {
+		links = `(` + links + `) OR (coalesce(substr(nullif(` + source + `, '""'),1,1),'')<>'"' AND
+			CASE WHEN ` + resultIssue + `<>'' THEN ` + resultIssue + ` ELSE ` + a.workIssue("work.task", "work.board") + ` END=work.issue)`
+	}
 	query := `WITH params AS (
 		SELECT CAST($1 AS text) AS board, CAST($2 AS bigint) AS cursor,
 			CAST($3 AS text) AS issue, CAST($4 AS boolean) AS want_results, ` + clock + ` AS now
@@ -172,7 +213,7 @@ func (a *api) tasks(w http.ResponseWriter, r *http.Request, access boardAccess) 
 			row_number() OVER (PARTITION BY ` + task + ", " + workIssue + ` ORDER BY
 				e.live DESC, CASE WHEN e.live THEN e.id END DESC, post.at DESC, post.id DESC) AS rank
 		FROM entries e JOIN events post ON post.board=e.board AND post.entry_id=e.id AND post.operation='post'
-		WHERE e.board=(SELECT board FROM params) AND ` + a.field("e", "kind") + `='"work"'
+		WHERE e.board=(SELECT board FROM params) AND ` + a.field("e", "kind") + `='"work"'` + workSchemas + `
 			AND ` + a.validTask(task) + `
 			AND ((SELECT issue FROM params) IS NULL OR ` + workIssue + `=(SELECT issue FROM params))
 			AND (NOT e.live OR e.expires_at IS NULL OR e.expires_at>(SELECT now FROM params))
@@ -180,11 +221,9 @@ func (a *api) tasks(w http.ResponseWriter, r *http.Request, access boardAccess) 
 		SELECT work.*, CASE WHEN NOT work.live THEN (
 			SELECT output.token_id FROM entries res
 			JOIN events output ON output.board=res.board AND output.entry_id=res.id AND output.operation='post'
-			WHERE res.board=work.board AND ` + a.field("res", "kind") + `='"result"'
+			WHERE res.board=work.board AND ` + a.field("res", "kind") + `='"result"'` + resultSchemas + `
 				AND ` + a.sameTask(a.field("res", "task"), "work.task") + ` AND (output.at,output.id)>(work.post_at,work.post_id)
-				AND ((` + source + `= ('"' || CAST(work.id AS text) || '"') AND (` + resultIssue + `='' OR ` + resultIssue + `=work.issue))
-					OR (coalesce(substr(nullif(` + source + `, '""'),1,1),'')<>'"' AND
-						CASE WHEN ` + resultIssue + `<>'' THEN ` + resultIssue + ` ELSE ` + a.workIssue("work.task", "work.board") + ` END=work.issue))
+				AND (` + links + `)
 			ORDER BY output.at DESC,output.id DESC LIMIT 1
 		) END AS result_author
 		FROM selected work WHERE rank=1 AND ((SELECT cursor FROM params)=0 OR id<(SELECT cursor FROM params))

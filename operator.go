@@ -22,7 +22,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID | schemas list SLUG [CURSOR] | schemas register SLUG FILE"
+const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | board task-view SLUG off|typed|legacy | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID | schemas list SLUG [CURSOR] | schemas register SLUG FILE"
 
 var slugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -57,6 +57,8 @@ func (a *api) operator(ctx context.Context, output io.Writer, args []string) err
 		}
 		_, err := db.Exec(ctx, "INSERT INTO boards (slug, name) VALUES ($1, $2)", args[2], args[3])
 		return err
+	case len(args) == 4 && args[0] == "board" && args[1] == "task-view":
+		return a.setTaskView(ctx, args[2], args[3])
 	case len(args) == 3 && args[0] == "board" && (args[1] == "archive" || args[1] == "reopen"):
 		archived := args[1] == "archive"
 		if a.local != nil {

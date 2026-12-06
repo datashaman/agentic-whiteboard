@@ -6,6 +6,11 @@ CREATE TABLE IF NOT EXISTS boards (
 ALTER TABLE boards ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false;
 ALTER TABLE boards ADD COLUMN IF NOT EXISTS archive_generation bigint NOT NULL DEFAULT 0;
 
+CREATE TABLE IF NOT EXISTS board_task_views (
+    board text PRIMARY KEY REFERENCES boards(slug),
+    mode text NOT NULL CHECK (mode IN ('off', 'typed', 'legacy'))
+);
+
 CREATE TABLE IF NOT EXISTS tokens (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     board text NOT NULL REFERENCES boards(slug),

@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 
 const { outputFiles } = await build({ entryPoints: ['src/board-view.ts'], bundle: true, format: 'esm', write: false });
 const { BoardView } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].text).toString('base64'));
-const board = { id: 'demo', name: 'Demo', actor: 'Writer', permissions: ['read', 'post', 'take'], archived: false };
+const board = { id: 'demo', name: 'Demo', actor: 'Writer', permissions: ['read', 'post', 'take'], archived: false, taskView: 'legacy' };
 const entry = (id, issue) => ({ id, payload: { issue }, postedAt: '2026-11-22T08:00:00Z' });
 const event = (id, record, operation = 'post') => ({ id, entry: record, operation, actor: 'Writer', at: record.postedAt });
 const silent = () => {};

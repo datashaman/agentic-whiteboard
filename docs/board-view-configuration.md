@@ -1,5 +1,7 @@
 # Proposal for a configurable board view
 
+Whiteboard already has an opt-in **Tasks** preset. Managers can enable it under **Schemas → Tasks view**. The typed preset shows built-in work and result schemas. Legacy mode also recognizes entries that follow the original task conventions. The configurable view below would let managers define their own presentation rules.
+
 An admin with Manage access could configure one shared view per board. A view gives entries from different schema versions a common title, group, and set of columns. JSON Schema continues to define what can be posted. The view describes how to read it on the board.
 
 ## Example

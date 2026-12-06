@@ -1,6 +1,7 @@
 export { numberText } from './exact-json.mjs';
 
 export type Permission = 'post' | 'read' | 'take' | 'manage';
+export type TaskView = 'off' | 'typed' | 'legacy';
 export type Payload = Record<string, unknown>;
 /** JSON object text, or a value to serialize. Pass text to keep numbers exactly as typed. */
 export type JSONObject = string | Payload;
@@ -12,6 +13,7 @@ export interface Board {
   permissions: Permission[];
   archived: boolean;
   localFiles?: boolean;
+  taskView?: TaskView;
 }
 
 export interface Entry {
@@ -102,4 +104,5 @@ export class Whiteboard {
   }>;
   listSchemas(options?: { cursor?: string; signal?: AbortSignal }): Promise<SchemaPage>;
   registerSchema(id: string, definition: JSONObject, options?: { signal?: AbortSignal }): Promise<BoardSchema>;
+  setTaskView(mode: TaskView, options?: { signal?: AbortSignal }): Promise<null>;
 }

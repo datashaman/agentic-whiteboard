@@ -36,6 +36,7 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
 	}
 	_, err = db.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS boards(slug TEXT PRIMARY KEY,name TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0,archive_generation INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS board_task_views(board TEXT PRIMARY KEY REFERENCES boards(slug),mode TEXT NOT NULL CHECK(mode IN ('off','typed','legacy')));
  CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards, actor TEXT NOT NULL, digest BLOB UNIQUE NOT NULL,permissions TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS agents(token_id INTEGER PRIMARY KEY REFERENCES tokens(id));
  CREATE TABLE IF NOT EXISTS board_schemas(board TEXT NOT NULL REFERENCES boards, id TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(board,id));
@@ -57,7 +58,7 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
 func (s *localStore) authenticate(ctx context.Context, slug string, digest []byte) (boardAccess, error) {
 	var a boardAccess
 	var perms string
-	err := s.db.QueryRowContext(ctx, `SELECT b.slug,b.name,t.actor,t.permissions,b.archived,t.id,b.archive_generation FROM tokens t JOIN boards b ON b.slug=t.board WHERE t.board=? AND t.digest=? AND NOT revoked`, slug, digest).Scan(&a.ID, &a.Name, &a.Actor, &perms, &a.Archived, &a.tokenID, &a.archiveGeneration)
+	err := s.db.QueryRowContext(ctx, `SELECT b.slug,b.name,t.actor,t.permissions,b.archived,t.id,b.archive_generation,coalesce(v.mode,'off') FROM tokens t JOIN boards b ON b.slug=t.board LEFT JOIN board_task_views v ON v.board=b.slug WHERE t.board=? AND t.digest=? AND NOT revoked`, slug, digest).Scan(&a.ID, &a.Name, &a.Actor, &perms, &a.Archived, &a.tokenID, &a.archiveGeneration, &a.TaskView)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = unauthorized
 	}

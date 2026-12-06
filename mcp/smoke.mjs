@@ -50,7 +50,13 @@ try {
     command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: token },
   }));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["whiteboard_browse", "whiteboard_post", "whiteboard_read"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["whiteboard_browse", "whiteboard_list_files", "whiteboard_post", "whiteboard_read"]);
+  const { prompts } = await client.listPrompts();
+  assert.deepEqual(prompts.map(prompt => prompt.name), ["request_draft_review"]);
+  const prompt = await client.getPrompt({ name: "request_draft_review", arguments: { draft: "The draft is ready." } });
+  const suggested = JSON.parse(prompt.messages[0].content.text.split("\n")[1]);
+  assert.match(suggested.requestId, /^draft-review-/);
+  assert.equal(JSON.parse(suggested.payload).text, "The draft is ready.");
   const call = async (name, args) => {
     const output = await client.callTool({ name, arguments: args });
     assert.ok(!output.isError, JSON.stringify(output.content));
@@ -75,7 +81,34 @@ try {
   assert.equal(review.payload.sourceEntryId, JSON.parse(posted).id);
   const page = JSON.parse(await call("whiteboard_browse", { pattern }));
   assert.deepEqual(page.entries.map(entry => entry.id), [review.id]);
-  console.log("MCP client posted and replayed a review request, then read and browsed the worker result.");
+
+  const filename = "review notes #1.txt";
+  const uploaded = await fetch(`http://${address}/files/review/${encodeURIComponent(filename)}`, {
+    method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: "Ready for review.",
+  });
+  assert.equal(uploaded.status, 201);
+  const { content } = await client.callTool({ name: "whiteboard_list_files", arguments: {} });
+  assert.equal(content[0].type, "resource_link");
+  assert.equal(content[0].name, filename);
+  const { resources } = await client.listResources();
+  assert.deepEqual(resources.map(resource => resource.uri), [content[0].uri]);
+  const { contents } = await client.readResource({ uri: content[0].uri });
+  assert.equal(contents[0].text, "Ready for review.");
+  await assert.rejects(client.readResource({ uri: "whiteboard://files/other/review.txt" }));
+  await assert.rejects(client.readResource({ uri: "whiteboard://files/review/a%2Fb.txt" }));
+  const workerClient = new Client({ name: "whiteboard-file-permission-test", version: "0.1.0" });
+  try {
+    await workerClient.connect(new StdioClientTransport({
+      command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: worker },
+    }));
+    const denied = await workerClient.callTool({ name: "whiteboard_list_files", arguments: {} });
+    assert.equal(denied.isError, true);
+    assert.match(denied.content[0].text, /403/);
+    await assert.rejects(workerClient.readResource({ uri: content[0].uri }), /403/);
+  } finally {
+    await workerClient.close();
+  }
+  console.log("MCP review handoff, Post replay, and file resource round trip passed.");
 } finally {
   await client.close();
   server?.kill();

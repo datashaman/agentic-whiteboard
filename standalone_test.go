@@ -25,6 +25,8 @@ func TestSQLiteContract(t *testing.T) {
 		{"ArtifactAcceptance", TestArtifactAcceptanceSchema},
 		{"BoardSchemas", TestBoardSchemaRegistration},
 		{"TypedBugTriage", TestTypedBugTriageRoundTrip},
+		{"TaskView", TestTaskViewOptIn},
+		{"PagedTasks", TestPagedTasksPreserveTypedIssuesAndAttributeResults},
 	} {
 		t.Run(tc.name, tc.run)
 	}
