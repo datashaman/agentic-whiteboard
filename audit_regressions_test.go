@@ -15,7 +15,7 @@ import (
 func TestFinalLookupDistinguishesTimeoutFromNoMatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, probeErr := range []error{context.DeadlineExceeded, pgx.ErrNoRows} {
-			_, err := waitForEntry(t.Context(), time.Millisecond, func(ctx context.Context) (entry, error) {
+			_, err := waitForEntry(t.Context(), time.Millisecond, nil, func(ctx context.Context) (entry, error) {
 				<-ctx.Done()
 				return entry{}, probeErr
 			})

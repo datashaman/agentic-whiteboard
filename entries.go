@@ -176,6 +176,7 @@ func (a *api) post(w http.ResponseWriter, r *http.Request, access boardAccess) {
 		writeFailure(w, r, err)
 		return
 	}
+	a.wakeups.signal(access.ID)
 	writeJSON(w, http.StatusCreated, result)
 }
 
@@ -212,6 +213,7 @@ func (a *api) repost(w http.ResponseWriter, r *http.Request, access boardAccess)
 		writeFailure(w, r, err)
 		return
 	}
+	a.wakeups.signal(access.ID)
 	writeJSON(w, http.StatusCreated, result)
 }
 
@@ -308,7 +310,7 @@ func (a *api) read(w http.ResponseWriter, r *http.Request, access boardAccess) {
 		writeFailure(w, r, err)
 		return
 	}
-	result, err := waitForEntry(r.Context(), wait, func(ctx context.Context) (entry, error) {
+	result, err := a.waitForEntry(r.Context(), access.ID, wait, func(ctx context.Context) (entry, error) {
 		if wait > 0 {
 			if _, err := a.authenticate(ctx, access.ID, r.Header.Get("Authorization")); err != nil {
 				return entry{}, err
@@ -394,7 +396,7 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 			return
 		}
 	}
-	result, err := waitForEntry(r.Context(), wait, func(ctx context.Context) (entry, error) {
+	result, err := a.waitForEntry(r.Context(), access.ID, wait, func(ctx context.Context) (entry, error) {
 		return a.store.take(r.Context(), ctx, access, key, replayInputs, legacyInputs, entryID, pattern)
 	})
 	if wait > 0 && errors.Is(err, pgx.ErrNoRows) {
@@ -465,13 +467,12 @@ func parseWait(raw json.RawMessage) (time.Duration, error) {
 	return time.Duration(milliseconds) * time.Millisecond, nil
 }
 
-func waitForEntry(ctx context.Context, wait time.Duration, attempt func(context.Context) (entry, error)) (entry, error) {
+func waitForEntry(ctx context.Context, wait time.Duration, wake <-chan struct{}, attempt func(context.Context) (entry, error)) (entry, error) {
 	if wait == 0 {
 		return attempt(ctx)
 	}
 	waitCtx, stop := context.WithTimeout(ctx, wait)
 	defer stop()
-	delay := 50 * time.Millisecond
 	for waitCtx.Err() == nil {
 		attemptCtx, cancel := context.WithTimeout(waitCtx, 250*time.Millisecond)
 		result, err := attempt(attemptCtx)
@@ -480,13 +481,17 @@ func waitForEntry(ctx context.Context, wait time.Duration, attempt func(context.
 		if !errors.Is(err, pgx.ErrNoRows) && !shortTimeout {
 			return result, err
 		}
+		delay := time.Second
+		if shortTimeout {
+			delay = 100 * time.Millisecond
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-waitCtx.Done():
-			timer.Stop()
+		case <-wake:
 		case <-timer.C:
 		}
-		delay = min(delay*2, 500*time.Millisecond)
+		timer.Stop()
 	}
 	if err := ctx.Err(); err != nil {
 		return entry{}, err
