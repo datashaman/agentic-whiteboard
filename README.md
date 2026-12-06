@@ -145,6 +145,8 @@ See the [worker integration guide](docs/worker-integration.md) to run the exampl
 
 Use the [nginx Gate example](docs/schemas-and-gateway.md#run-a-gate-locally) to access boards and their files on separate servers through one address.
 
+Use the [local MCP adapter](docs/worker-integration.md#connect-an-mcp-client) to read, browse, and post entries from an MCP-compatible client.
+
 JavaScript agents can use the [SDK](shared/whiteboard.mjs) in Node.js 22 or later or a browser bundle. It manages idempotency keys, resends a lost reply once, extends timeouts for long-polls, and keeps JSON numbers exact. [Types](shared/whiteboard.d.mts) ship alongside it. Other languages call the HTTP API below.
 
 The [draft-and-review demo](docs/worker-integration.md#run-a-draft-and-review-handoff) shows two separate workers handing off work and how to recover when one stops after Take.
