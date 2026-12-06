@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
+import { createHash, createHmac } from "node:crypto";
+import { createServer as createHTTPServer } from "node:http";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { ingestDrops } from "../adapters/file-drop.mjs";
+import { linearWebhook } from "../adapters/linear-webhook.mjs";
+import { Whiteboard } from "../shared/whiteboard.mjs";
 
 assert(process.argv[2], "Pass the path to a whiteboard executable built with -tags bundled.");
 const binary = resolve(process.argv[2]);
@@ -111,6 +116,82 @@ try {
   assert.deepEqual(JSON.parse(await request(board + "/history")).events, events);
   assert.equal(await request(result.report.uri), report);
   console.log("Bundled UI and configured file handoff passed, including restart and replay.");
+
+  cli("schemas", "strict", "demo", "on");
+  const schemaPath = name => fileURLToPath(new URL(`../examples/schemas/${name}.json`, import.meta.url));
+  const client = new Whiteboard(board, token);
+  const inbox = join(scratch, "inbox");
+  await mkdir(inbox);
+  await writeFile(join(inbox, "report.txt"), "file-drop fixture");
+  await writeFile(join(inbox, ".partial"), "unfinished");
+  await symlink(config, join(inbox, "symlink"));
+  // A failed Post leaves the upload available for a later retry.
+  await assert.rejects(ingestDrops(inbox, client, token), error => error.errors?.[0].cause?.status === 400);
+  cli("schemas", "register", "demo", schemaPath("file-drop"));
+  await ingestDrops(inbox, client, token);
+  await ingestDrops(inbox, client, token);
+  const drops = await client.browse({ schema: "board/file-drop@1" });
+  assert.equal(drops.entries.length, 1);
+  assert.equal(drops.entries[0].payload.file.name, "report.txt");
+  assert.equal(await request(drops.entries[0].payload.file.uri), "file-drop fixture");
+  await writeFile(join(inbox, "report.txt"), "replacement bytes");
+  await ingestDrops(inbox, client, token);
+  const changedDrops = await client.browse({ schema: "board/file-drop@1" });
+  assert.equal(changedDrops.entries.length, 2);
+  assert.equal(await request(changedDrops.entries[1].payload.file.uri), "replacement bytes");
+
+  const wrongCopy = "verified bytes";
+  const wrongDigest = createHash("sha256").update(wrongCopy).digest("hex");
+  await writeFile(join(inbox, "corrupt.txt"), wrongCopy);
+  await request(origin + "/files/demo/drop-" + wrongDigest, { method: "PUT", status: 201, body: "different byte" });
+  await assert.rejects(ingestDrops(inbox, client, token), error => /does not match/.test(error.errors?.[0].message));
+  assert.equal((await client.browse({ schema: "board/file-drop@1" })).entries.length, 2);
+
+  cli("schemas", "register", "demo", schemaPath("linear-issue-triage"));
+  const teamId = "7964cc27-dd44-4e06-87b7-a89365522208";
+  const labelId = "18cd3630-eab9-4567-b59d-13e7833286fe";
+  const secret = "linear-fixture";
+  const linear = createHTTPServer(linearWebhook({ secret, teamId, labelId, post: client.post.bind(client) }))
+    .listen(0, "127.0.0.1");
+  try {
+    await once(linear, "listening");
+    const timestamp = new Date().toISOString();
+    const payload = {
+      action: "update", type: "Issue", webhookTimestamp: Date.now(), updatedFrom: { labelIds: [] },
+      url: "https://linear.app/example/issue/ENG-42/example",
+      data: {
+        teamId, labelIds: [labelId], id: "d56ad04c-2c12-48b3-9759-e5bf374dff53",
+        identifier: "ENG-42", title: "Missing report", updatedAt: timestamp, description: "Stays in Linear",
+      },
+    };
+    async function send(delivery, key = secret) {
+      const body = JSON.stringify(delivery);
+      const signature = createHmac("sha256", key).update(body).digest("hex");
+      const response = await fetch(`http://127.0.0.1:${linear.address().port}/linear`, {
+        method: "POST", headers: { "Linear-Signature": signature }, body, signal: AbortSignal.timeout(5000),
+      });
+      return response.status;
+    }
+
+    assert.equal(await send(payload, "wrong secret"), 401);
+    assert.equal(await send({ ...payload, webhookTimestamp: Date.now() - 120_000 }), 401);
+    assert.equal(await send({ ...payload, updatedFrom: { labelIds: [labelId] } }), 200);
+    assert.equal(await send({ ...payload, updatedFrom: { title: "Old title" } }), 200);
+    assert.equal(await send({ ...payload, data: { ...payload.data, teamId: "other" } }), 200);
+    assert.equal((await client.browse({ schema: "board/linear-issue-triage@1" })).entries.length, 0);
+    assert.equal(await send(payload), 200);
+    assert.equal(await send({ ...payload, webhookTimestamp: Date.now() }), 200);
+    const triage = await client.browse({ schema: "board/linear-issue-triage@1" });
+    assert.equal(triage.entries.length, 1);
+    assert.equal(triage.entries[0].payload.issue, "ENG-42");
+    assert.equal(triage.entries[0].payload.description, undefined);
+    const nextRevision = new Date(Date.parse(timestamp) + 5000).toISOString();
+    assert.equal(await send({ ...payload, data: { ...payload.data, updatedAt: nextRevision } }), 200);
+    assert.equal((await client.browse({ schema: "board/linear-issue-triage@1" })).entries.length, 2);
+  } finally {
+    await new Promise((resolveClose, reject) => linear.close(error => error ? reject(error) : resolveClose()));
+  }
+  console.log("Linear signed delivery and file-drop retries passed on a strict standalone board.");
 } finally {
   await stop();
   await rm(scratch, { recursive: true, force: true });
