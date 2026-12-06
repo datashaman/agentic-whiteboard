@@ -1,8 +1,8 @@
 import {
   APIError, Whiteboard, createBoard, jsonObject, sessionKeys,
-  type BoardEvent, type Entry, type Payload, type Permission,
+  type BoardEvent, type Entry, type Payload, type Permission, type TaskView,
 } from './api';
-import { BoardView, type ActivityFocus, type View, type ViewAction } from './board-view';
+import { BoardView, defaultBoardView, type ActivityFocus, type View, type ViewAction } from './board-view';
 import { issueLabel, issueOf } from './tasks';
 
 interface Session {
@@ -92,6 +92,9 @@ const schemaError = element('schema-error');
 const schemaPagination = element('schema-pagination');
 const moreSchemas = element<HTMLButtonElement>('more-schemas');
 const registerSchema = element<HTMLButtonElement>('register-schema');
+const taskViewMode = element<HTMLSelectElement>('task-view-mode');
+const saveTaskView = element<HTMLButtonElement>('save-task-view');
+const taskViewStatus = element('task-view-status');
 const cancelSchema = element<HTMLButtonElement>('cancel-schema');
 const createBoardDialog = element<HTMLDialogElement>('create-board');
 const createBoardForm = element<HTMLFormElement>('create-board-form');
@@ -148,9 +151,9 @@ function isEntryId(value: unknown): value is string {
   return typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9_223_372_036_854_775_807n;
 }
 
-function boardHref(slug: string, focus?: ActivityFocus, view?: View) {
+function boardHref(slug: string, focus?: ActivityFocus, view?: View, defaultView?: View) {
   const path = '/boards/' + encodeURIComponent(slug);
-  if (!focus) return view && view !== 'tasks' ? path + '/' + view : path;
+  if (!focus) return view && view !== defaultView ? path + '/' + view : path;
   const query = new URLSearchParams({ entry: focus.entryId });
   if (focus.operation) query.set('event', focus.operation);
   return path + '?' + query;
@@ -506,13 +509,19 @@ function renderActivityNotice(available: boolean) {
 function render(session: Session) {
   const { current, board, loading } = session.view;
   const read = has(session, 'read');
+  const showTasks = defaultBoardView(board) === 'tasks';
   const files = board.localFiles && (read || has(session, 'post'));
   const manage = has(session, 'manage');
   const manageView = current.view === 'access' || current.view === 'schemas';
-  const canView = current.view === 'files' ? files : manageView ? manage : read || has(session, 'take');
+  const canView = current.view === 'tasks' ? showTasks : current.view === 'files' ? files : manageView ? manage : read || has(session, 'take');
   element('open-token-dialog').hidden = board.archived;
   element('open-schema-dialog').hidden = board.archived;
   registerSchema.disabled = board.archived || session.mutating;
+  const savedMode = board.taskView ?? 'off';
+  if (taskViewMode.dataset.saved !== JSON.stringify([board.id, savedMode])) {
+    taskViewMode.value = savedMode;
+    taskViewMode.dataset.saved = JSON.stringify([board.id, savedMode]);
+  }
   const view = canView ? current.view : undefined;
   fileForm.hidden = !has(session, 'post');
   uploadButton.disabled = session.mutating;
@@ -523,12 +532,12 @@ function render(session: Session) {
   }
   element('view-bar').hidden = !view && !files && !manage;
   for (const item of viewButtons) {
-    item.hidden = item.dataset.view === 'access' || item.dataset.view === 'schemas' ? !manage : item.dataset.view === 'files' ? !files
+    item.hidden = item.dataset.view === 'tasks' ? !showTasks : item.dataset.view === 'access' || item.dataset.view === 'schemas' ? !manage : item.dataset.view === 'files' ? !files
       : item.dataset.view === 'entries' ? !read && !has(session, 'take') : !read;
     item.setAttribute('aria-pressed', String(item.dataset.view === view));
     element(item.dataset.view!).hidden = item.dataset.view !== view;
   }
-  element('issue-filter').hidden = !read || view === 'files' || manageView;
+  element('issue-filter').hidden = !showTasks || view === 'files' || manageView;
   element('post-access').hidden = Boolean(view) || !has(session, 'post');
   element('browse-form').hidden = !read;
   element('take-form').hidden = read || !has(session, 'take');
@@ -550,7 +559,7 @@ async function navigate(session: Session, action: ViewAction) {
   const { view: previousView } = session.view.current;
   const reload = session.view.select(action);
   const { view, focus } = session.view.current;
-  const href = boardHref(session.view.board.id, focus, view);
+  const href = boardHref(session.view.board.id, focus, view, defaultBoardView(session.view.board));
   if (href !== location.pathname + location.search) {
     if (view !== previousView || action.type === 'view') history.pushState(null, '', href);
     else history.replaceState(null, '', href);
@@ -659,6 +668,10 @@ async function refresh(session: Session) {
     message(fileStatus, names.length ? '' : 'No files uploaded yet.');
   } catch (error) {
     if (load.signal.aborted) return;
+    if (error instanceof APIError && error.code === 'tasks_disabled' && active === session) {
+      await navigate(session, { type: 'view', view: 'entries' });
+      return;
+    }
     if (filesSelected) message(fileStatus);
     if (accessSelected) message(tokenStatus);
     if (schemasSelected) message(schemaStatus);
@@ -957,7 +970,7 @@ try {
 
 function selectFromURL(session: Session, query: URLSearchParams, pathView?: string): { error?: string; focus?: ActivityFocus } {
   const read = has(session, 'read');
-  let view: View = read ? 'tasks' : 'entries';
+  let view = defaultBoardView(session.view.board);
   const requested = pathView ?? query.get('view');
   if (((requested === 'access' || requested === 'agents' || requested === 'schemas') && has(session, 'manage')) || requested === 'entries' || (requested === 'activity' && read) ||
       (requested === 'files' && session.view.board.localFiles && (read || has(session, 'post')))) {
@@ -1001,7 +1014,7 @@ async function connect({ slug, token }: BoardConnection, moveFocus = false) {
     const sameBoard = urlBoardSlug === board.id;
     const query = new URLSearchParams(sameBoard ? location.search : '');
     const { error: linkError, focus } = selectFromURL(session, query, sameBoard ? matchBoardPath()?.[2] : undefined);
-    history.replaceState(null, '', boardHref(board.id, focus, session.view.current.view));
+    history.replaceState(null, '', boardHref(board.id, focus, session.view.current.view, defaultBoardView(board)));
     urlBoardSlug = board.id;
     saveConnection({ slug: board.id, token });
     tokenInput.value = '';
@@ -1138,6 +1151,18 @@ for (const item of viewButtons) {
     void navigate(active, { type: 'view', view: item.dataset.view as View });
   };
 }
+saveTaskView.onclick = () => {
+  const session = active;
+  if (!session) return;
+  message(taskViewStatus);
+  void mutate(session, saveTaskView, async () => {
+    await session.api.setTaskView(taskViewMode.value as TaskView);
+    await refresh(session);
+    if (active === session) message(taskViewStatus, 'Tasks view saved.');
+  }).catch(error => {
+    if (active === session) message(taskViewStatus, error instanceof Error ? error.message : 'Could not save Tasks view.');
+  });
+};
 for (const filter of taskFilters) {
   filter.onclick = () => {
     if (!active) return;

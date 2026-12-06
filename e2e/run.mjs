@@ -44,6 +44,7 @@ try {
   run("npm", ["--prefix", "web", "run", "build"]);
   run(binary, ["migrate"]);
   run(binary, ["board", "create", board, "Whiteboard browser test"]);
+  run(binary, ["board", "task-view", board, "legacy"]);
   const managerToken = issueToken("Agent manager", "manage");
   const browserToken = issueToken("Maintainer", "read,post");
   const agentToken = issueToken("README Agent", "read,post,take");
@@ -52,9 +53,11 @@ try {
   const draftReviewerToken = issueToken("Draft reviewer", "take,post");
   const pagingBoard = board + "-paging";
   run(binary, ["board", "create", pagingBoard, "Paged whiteboard"]);
+  run(binary, ["board", "task-view", pagingBoard, "legacy"]);
   const pagingToken = issueToken("Maintainer", "read,post,take", pagingBoard);
   const archiveBoard = board + "-archive";
   run(binary, ["board", "create", archiveBoard, "Whiteboard archive test"]);
+  run(binary, ["board", "task-view", archiveBoard, "legacy"]);
   const archiveToken = issueToken("Maintainer", "read,post,take", archiveBoard);
   const liveBoard = board + "-live";
   run(binary, ["board", "create", liveBoard, "Live Activity test"]);

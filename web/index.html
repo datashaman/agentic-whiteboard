@@ -58,7 +58,7 @@
       <p id="board-error" class="notice error" role="alert" hidden></p>
       <div id="view-bar" class="view-bar">
         <nav aria-label="Whiteboard views">
-          <button type="button" data-view="tasks" aria-controls="tasks" aria-pressed="true">Tasks</button>
+          <button type="button" data-view="tasks" aria-controls="tasks" aria-pressed="false" hidden>Tasks</button>
           <button type="button" data-view="entries" aria-controls="entries" aria-pressed="false">Live entries</button>
           <button type="button" data-view="activity" aria-controls="activity" aria-pressed="false">Activity</button>
           <button type="button" data-view="files" aria-controls="files" aria-pressed="false" hidden>Files</button>
@@ -148,6 +148,16 @@
         <ul id="token-list" class="list file-list" aria-label="Board tokens"></ul>
       </section>
       <section id="schemas" class="record-view stack" aria-label="Schemas" hidden>
+        <div class="controls">
+          <label for="task-view-mode">Tasks view</label>
+          <select id="task-view-mode">
+            <option value="off">Off</option>
+            <option value="typed">Built-in work and result schemas</option>
+            <option value="legacy">Include legacy task entries</option>
+          </select>
+          <button id="save-task-view" type="button">Save Tasks view</button>
+        </div>
+        <p id="task-view-status" class="hint" role="status" hidden></p>
         <div class="controls dialog-actions">
           <button id="open-schema-dialog" type="button" class="primary" aria-haspopup="dialog">Register schema</button>
         </div>

@@ -63,6 +63,7 @@ func TestStagedUploadChecksCurrentAccess(t *testing.T) {
 
 func TestPagedTasksPreserveTypedIssuesAndAttributeResults(t *testing.T) {
 	f := newAPIFixture(t)
+	f.operator(t, "board", "task-view", "demo", "legacy")
 	_, token := f.token(t, "demo", "Operator", "read,post,take")
 	number := f.post(t, token, "number", `{"kind":"work","task":"same","issue":42}`)
 	str := f.post(t, token, "string", `{"kind":"work","task":"same","issue":"42"}`)
@@ -112,4 +113,50 @@ func TestPagedTasksPreserveTypedIssuesAndAttributeResults(t *testing.T) {
 	if len(history.Events) != 3 || history.Events[0].Entry.ID != linked.ID || history.Events[1].Entry.ID != number.ID || history.Events[2].Entry.ID != number.ID {
 		t.Fatalf("filtered history: %+v", history.Events)
 	}
+}
+
+func TestTaskViewOptIn(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := f.token(t, "demo", "Operator", "read,post,take,manage")
+	_, reader := f.token(t, "demo", "Reader", "read")
+	var board boardAccess
+	f.call(t, "GET", "demo", reader, "", "", 200, &board)
+	if board.TaskView != "off" {
+		t.Fatal(board.TaskView)
+	}
+	f.call(t, "GET", "demo/tasks", reader, "", "", 404, nil)
+	f.call(t, "POST", "demo/task-view", reader, "", `{"mode":"typed"}`, 403, nil)
+	f.call(t, "POST", "demo/task-view", token, "", `{"mode":"unknown"}`, 400, nil)
+	f.call(t, "POST", "demo/task-view", token, "", `{"mode":"typed"}`, 204, nil)
+	legacy := f.post(t, token, "legacy", `{"kind":"work","task":"old"}`)
+	typed := f.post(t, token, "typed", `{"schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"new","text":"draft"}`)
+	f.restart(t)
+	f.call(t, "GET", "demo", reader, "", "", 200, &board)
+	if board.TaskView != "typed" {
+		t.Fatal(board.TaskView)
+	}
+	var page struct{ Cards []taskCard }
+	f.call(t, "GET", "demo/tasks", reader, "", "", 200, &page)
+	if len(page.Cards) != 1 || page.Cards[0].Entry.ID != typed.ID {
+		t.Fatal(page.Cards)
+	}
+	f.operator(t, "board", "task-view", "demo", "legacy")
+	f.call(t, "GET", "demo/tasks", reader, "", "", 200, &page)
+	if len(page.Cards) != 2 || page.Cards[1].Entry.ID != legacy.ID {
+		t.Fatal(page.Cards)
+	}
+	f.call(t, "POST", "demo/task-view", token, "", `{"mode":"typed"}`, 204, nil)
+	f.call(t, "POST", "demo/take", token, "take-typed", fmt.Sprintf(`{"entryId":%q}`, typed.ID), 200, nil)
+	f.post(t, token, "untyped-result", fmt.Sprintf(`{"kind":"result","task":"new","sourceEntryId":%q}`, typed.ID))
+	f.call(t, "GET", "demo/tasks?filter=result", reader, "", "", 200, &page)
+	if len(page.Cards) != 0 {
+		t.Fatal(page.Cards)
+	}
+	f.post(t, token, "typed-result", fmt.Sprintf(`{"schema":"whiteboard/uppercase-result@1","kind":"result","task":"new","sourceEntryId":%q,"text":"DRAFT"}`, typed.ID))
+	f.call(t, "GET", "demo/tasks?filter=result", reader, "", "", 200, &page)
+	if len(page.Cards) != 1 || page.Cards[0].Entry.ID != typed.ID || page.Cards[0].Lane != "result" {
+		t.Fatal(page.Cards)
+	}
+	f.call(t, "POST", "demo/task-view", token, "", `{"mode":"off"}`, 204, nil)
+	f.call(t, "GET", "demo/tasks", reader, "", "", 404, nil)
 }

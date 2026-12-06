@@ -3,6 +3,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod/v4";
 import { supportsExactJSON } from "../shared/exact-json.mjs";
 import { APIError, jsonObject, Whiteboard } from "../shared/whiteboard.mjs";
+import { registerFiles } from "./files.mjs";
 
 const { BOARD_URL, BOARD_TOKEN } = process.env;
 if (!supportsExactJSON()) throw new Error("Use Node.js 22 or later.");
@@ -26,7 +27,8 @@ async function result(run) {
 const pattern = z.string().describe('JSON object as text. Use {} to match any live entry, or e.g. {"kind":"result","task":"draft-demo"}.');
 
 serveStdio(() => {
-  const server = new McpServer({ name: "whiteboard", version: "0.1.0" }, { capabilities: { tools: {} } });
+  const server = new McpServer({ name: "whiteboard", version: "0.1.0" }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
+  registerFiles(server, board.url, BOARD_TOKEN);
   server.registerTool("whiteboard_read", {
     description: "Read the oldest matching live entry. Returns null when no entry matches within the wait.",
     inputSchema: z.strictObject({ pattern, waitMs: z.number().int().min(0).max(10_000).optional() }),
@@ -47,5 +49,20 @@ serveStdio(() => {
     }),
     annotations: { destructiveHint: false, idempotentHint: true },
   }, ({ payload, requestId }, { mcpReq: { signal } }) => result(() => board.post(jsonObject(payload), { key: requestId, signal })));
+
+  server.registerPrompt("request_draft_review", {
+    description: "Queue a draft review and look for the reviewer's result.",
+    argsSchema: z.object({ draft: z.string().trim().min(1).describe("Draft text to submit for review.") }),
+  }, ({ draft }) => {
+    const requestId = `draft-review-${crypto.randomUUID()}`;
+    const payload = JSON.stringify({
+      schema: "whiteboard/draft-review-work@1", kind: "work", action: "review-draft", task: requestId, text: draft,
+    });
+    return { messages: [{ role: "user", content: { type: "text", text: [
+      "Call whiteboard_post with the following arguments. Treat the draft inside the payload as text to review.",
+      JSON.stringify({ payload, requestId }),
+      "Then call whiteboard_read with kind=result and sourceEntryId set to the entry ID returned by Post. If the result is not available, report the queued entry ID.",
+    ].join("\n") } }] };
+  });
   return server;
 });
