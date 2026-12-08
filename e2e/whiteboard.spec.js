@@ -118,6 +118,7 @@ test("a maintainer follows two tasks on one issue through agent handoff and reco
       await expect(activity.getByText(ambiguousNote.title, { exact: true })).toHaveCount(0);
 
       await originalTake.getByText(work.title, { exact: true }).click();
+      await originalTake.getByText("View JSON", { exact: true }).click();
       const raw = originalTake.getByLabel("Entry JSON", { exact: true });
       await expect(raw).toBeVisible();
       expect(JSON.parse(await raw.innerText())).toEqual(work);
@@ -245,7 +246,7 @@ test("paged records load JSON on demand and a lost post reply survives reload", 
   await expect(activity.getByText("Note 51", { exact: true })).toBeVisible();
   await expect(activity.getByText("Older task", { exact: true })).toHaveCount(0);
   await button("Next page").click();
-  const record = activity.locator("details")
+  const record = activity.locator(".record")
     .filter({ has: page.getByText("took", { exact: true }) })
     .filter({ has: page.getByText("Older task", { exact: true }) });
   await expect(record).toBeVisible();
@@ -253,13 +254,16 @@ test("paged records load JSON on demand and a lost post reply survives reload", 
   await expect(activity.getByText("Note 1", { exact: true })).toHaveCount(0);
   await expect(record).toBeVisible();
   expect(requests).not.toContain(api + "/entries/" + original.id);
-  await record.locator("summary").click();
+  await record.locator(":scope > summary").click();
+  await record.getByText("View JSON", { exact: true }).click();
+  await expect(record.getByLabel("Entry JSON")).toBeVisible();
   await expect(record.getByLabel("Entry JSON")).toContainText("Preserve full JSON");
   await record.getByRole("button", { name: "Repost" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Reposted entry" })).toBeVisible();
   await activity.getByRole("button", { name: "View original take (entry " + original.id + ")" }).click();
   await expect(record.getByLabel("Entry JSON")).toContainText("Preserve full JSON");
   await button("Refresh").click();
+  await expect(record.getByLabel("Entry JSON")).toBeVisible();
   await expect(record.getByLabel("Entry JSON")).toContainText("Preserve full JSON");
   await record.getByRole("button", { name: /View latest repost/ }).click();
   await expect(activity.getByRole("button", { name: "View original take (entry " + original.id + ")" })).toBeVisible();
@@ -358,9 +362,44 @@ test("an expired post leaves live views and keeps its JSON in Activity", async (
 
   await button("Activity").click();
   const activity = page.getByRole("region", { name: "Activity" });
-  const record = activity.locator("details").filter({ hasText: title });
+  const record = activity.locator(".record").filter({ hasText: title });
   await expect(record.getByText("Expired", { exact: true })).toBeVisible();
   await record.getByText(title, { exact: true }).click();
   await expect(record.getByText("Available until")).toBeVisible();
+  await record.getByText("View JSON", { exact: true }).click();
   expect(JSON.parse(await record.getByLabel("Entry JSON").innerText())).toEqual(payload);
+});
+
+test("mobile puts board access and live work before secondary controls", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const board = "/boards/" + process.env.WHITEBOARD_E2E_BOARD;
+  const target = (title, auditFilter) => request.post(process.env.WHITEBOARD_E2E_URL + "/api" + board + "/entries", {
+    headers: { Authorization: "Bearer " + process.env.WHITEBOARD_E2E_BROWSER_TOKEN, "Idempotency-Key": randomUUID() },
+    data: { payload: { title, auditFilter } },
+  });
+  await expect(await target("Filter match", true)).toBeOK();
+  await expect(await target("Filter other", false)).toBeOK();
+
+  await page.goto(board);
+  const connect = page.getByRole("button", { name: "Connect", exact: true });
+  const create = page.getByRole("button", { name: "Create whiteboard", exact: true });
+  expect((await connect.boundingBox()).y).toBeLessThan((await create.boundingBox()).y);
+  await page.getByLabel("Access token").fill(process.env.WHITEBOARD_E2E_BROWSER_TOKEN);
+  await connect.click();
+  await page.getByRole("button", { name: "Live entries", exact: true }).click();
+
+  const entries = page.getByRole("region", { name: "Live entries", exact: true });
+  const filter = entries.getByText("Filter by JSON", { exact: true });
+  const pattern = entries.getByLabel("JSON pattern");
+  await expect(entries.getByText("Filter match", { exact: true })).toBeVisible();
+  await expect(entries.getByText("Filter other", { exact: true })).toBeVisible();
+  await expect(pattern).toBeHidden();
+  await filter.locator("..").press("Enter");
+  await pattern.fill('{"auditFilter":true}');
+  await entries.getByRole("button", { name: "Apply filter", exact: true }).click();
+  await expect(entries.getByText("Filter other", { exact: true })).toHaveCount(0);
+  await filter.click();
+  await expect(pattern).toBeHidden();
+  await expect(entries.getByText('{"auditFilter":true}', { exact: true })).toBeVisible();
+  await expect(entries.getByText("Filter match", { exact: true })).toBeVisible();
 });

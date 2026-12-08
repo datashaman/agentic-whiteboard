@@ -21,24 +21,22 @@
 
   <main class="frame">
     <section id="login" class="login" aria-labelledby="login-title">
-      <div class="login-intro">
-        <p class="eyebrow">Board access</p>
-        <h1 id="login-title">Open a whiteboard</h1>
-        <p>Enter a board slug and the access token issued for that board.</p>
+      <h1 id="login-title">Open a whiteboard</h1>
+      <div class="login-controls">
+        <form id="login-form" class="sheet stack">
+          <div class="stack field">
+            <label for="slug">Board slug</label>
+            <input id="slug" placeholder="demo" autocapitalize="none" spellcheck="false" required>
+          </div>
+          <div class="stack field">
+            <label for="token">Access token</label>
+            <input id="token" type="password" autocomplete="off" required>
+          </div>
+          <p id="login-error" class="error" role="alert" hidden></p>
+          <button type="submit" class="primary">Connect</button>
+        </form>
         <button type="button" data-create-board>Create whiteboard</button>
       </div>
-      <form id="login-form" class="sheet stack">
-        <div class="stack field">
-          <label for="slug">Board slug</label>
-          <input id="slug" placeholder="demo" autocapitalize="none" spellcheck="false" required>
-        </div>
-        <div class="stack field">
-          <label for="token">Access token</label>
-          <input id="token" type="password" autocomplete="off" required>
-        </div>
-        <p id="login-error" class="error" role="alert" hidden></p>
-        <button type="submit" class="primary">Connect</button>
-      </form>
     </section>
 
     <div id="workspace" aria-labelledby="board-name" hidden>
@@ -102,14 +100,20 @@
         <article id="run-detail" class="run-detail stack" hidden></article>
       </section>
       <section id="entries" class="record-view" aria-label="Live entries" hidden>
-        <form id="browse-form" class="sheet query-form">
-          <div class="stack field">
-            <label for="pattern">Pattern</label>
-            <textarea id="pattern" rows="2" aria-describedby="pattern-hint" spellcheck="false">{}</textarea>
-            <p class="hint" id="pattern-hint">Match the specified JSON fields. Use <code>{}</code> for all entries.</p>
-          </div>
-          <button id="browse" type="submit">Browse</button>
-        </form>
+        <details id="browse-filter">
+          <summary class="compact-disclosure">
+            <span>Filter by JSON</span>
+            <code id="applied-pattern" hidden></code>
+          </summary>
+          <form id="browse-form" class="query-form">
+            <div class="stack field">
+              <label for="pattern">JSON pattern</label>
+              <textarea id="pattern" rows="2" aria-describedby="pattern-hint" spellcheck="false">{}</textarea>
+              <p class="hint" id="pattern-hint">Match the specified JSON fields. Use <code>{}</code> for all entries.</p>
+            </div>
+            <button id="browse" type="submit">Apply filter</button>
+          </form>
+        </details>
         <form id="take-form" class="sheet query-form" hidden>
           <div class="stack field">
             <label for="entry-id">Entry ID</label>

@@ -62,7 +62,16 @@ test("a replacement reviewer finishes an interrupted run and the editor approves
   await page.getByRole("button", { name: "Download revised draft" }).click();
   const download = await downloadEvent;
   expect(await readFile(await download.path(), "utf8")).toBe("The final draft is ready.");
-  await page.getByRole("button", { name: "Approve draft", exact: true }).click();
+  const approval = page.getByRole("button", { name: "Approve draft", exact: true });
+  const feedback = page.getByRole("heading", { name: "Review feedback", exact: true });
+  const assertDecisionFollowsFeedback = async () => {
+    const box = await feedback.boundingBox();
+    expect((await approval.boundingBox()).y).toBeGreaterThan(box.y + box.height);
+  };
+  await assertDecisionFollowsFeedback();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertDecisionFollowsFeedback();
+  await approval.click();
   await expect(page.getByRole("heading", { name: "Approved", exact: true })).toBeVisible();
   await page.reload();
   await expect(page).toHaveURL(permalink);

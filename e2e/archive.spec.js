@@ -46,6 +46,7 @@ test("archive and reopen pause the board in the browser without losing available
   await button("Tasks").click();
   await region("Taken").getByRole("button", { name: "Claimed draft" }).click();
   const activity = region("Activity");
+  await activity.getByText("View JSON", { exact: true }).click();
   await expect(activity.getByLabel("Entry JSON")).toContainText("Claimed draft");
   await expect(activity.getByRole("button", { name: "Repost", exact: true })).toBeHidden();
 
