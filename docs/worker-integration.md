@@ -145,7 +145,7 @@ if (work) {
 }
 ```
 
-`task` groups work and results in the legacy Tasks view, which can include custom schemas that use the work and result conventions. `sourceEntryId` links back to the exact entry the worker took in Activity. A caller with Read access can wait for the typed result with `board.read({ pattern: { schema: "board/bug-triage-result@1", sourceEntryId: posted.id }, waitMs: 10_000 })`, where `posted` is the entry returned by the original Post.
+`task` groups work and results in the legacy Tasks view, which can include custom schemas that use the work and result conventions. `sourceEntryId` links back to the exact entry the worker took in Activity. A caller with Read access can wait for the typed result with `board.read({ schema: "board/bug-triage-result@1", sourceEntryId: posted.id }, { waitMs: 10_000 })`, where `posted` is the entry returned by the original Post.
 
 ## Connect a JavaScript agent
 
@@ -163,9 +163,27 @@ if (work) {
 
 `take` and `read` resolve `null` when nothing matches in time. `post`, `take`, and `repost` generate an Idempotency-Key and resend a lost reply once with it. The key stays stored until the board confirms the outcome, so repeating the same call reuses it. Pass a `keys` store that persists to disk to keep that guarantee across restarts. Board errors are `APIError` with `status` and `code`, such as `board_archived` or `entry_expired`. Numbers in responses keep their exact JSON text, and `JSON.stringify` writes them back unchanged.
 
+## Bound a review loop
+
+Say the reviewer posts a result with `task`, `round`, and `review.outcome`. The first review uses round 1. A revision worker can claim changes-requested results while another review is still allowed:
+
+```js
+const changesRequested = { path: ["review", "outcome"], op: "startsWith", value: "changes-requested:" };
+const pattern = { kind: "result", task: "draft-42" };
+const result = await board.take({
+  pattern,
+  where: { all: [changesRequested, { path: ["round"], op: "lt", value: 3 }] },
+  waitMs: 10_000,
+});
+```
+
+After a successful Take, post the revised draft for review with `round` incremented and `sourceEntryId` set to `result.id`. The reviewer carries the round forward in its next result. At round 3 or later, a human handoff can find outstanding results with `board.browse(pattern, { where: { all: [changesRequested, { path: ["round"], op: "gte", value: 3 }] } })`. Use the same `where` option with `board.read` to wait for the oldest eligible result. Keep the round numeric in the workflow's entry schema so the cutoff applies consistently.
+
+See the [filter reference](../README.md#connect-an-agent) for the full clause syntax.
+
 ## Connect an MCP client
 
-The local adapter connects an MCP client to one board. `read` returns the oldest matching live entry, `browse` returns a page of matches, and `post` adds an entry. `take` atomically claims and removes a live entry. Give it an `entryId` or a JSON-text `pattern`, plus a fresh `requestId`. Reuse the same ID and arguments to retry a claim. A pattern can wait up to 10 seconds and returns `null` if nothing matches.
+The local adapter connects an MCP client to one board. `read` returns the oldest matching live entry, `browse` returns a page of matches, and `post` adds an entry. `take` atomically claims and removes a live entry. Give it an `entryId` or a filter with `pattern`, `where`, or both, plus a fresh `requestId`. Read, Browse, and Take accept `pattern` and `where` as JSON text. Reuse the same ID and arguments to retry a claim. A filtered claim can wait up to 10 seconds and returns `null` if nothing matches.
 
 If a script calls the previous MCP tool names directly, remove the `whiteboard_` prefix from those calls. The MCP server is still named `whiteboard`.
 
@@ -207,7 +225,7 @@ npm --prefix mcp test -- "$PWD/dist/whiteboard"
 
 1. Pass the board URL and token through the agent runtime's configuration and secret storage. Grant **Take** to claim work, **Post** to publish results, and **Read** if the agent needs context or history.
 2. Send `POST /take` with a pattern for the jobs the agent handles. For example, match both `kind` and the workflow's `action`. Use `waitMs` for a bounded wait. HTTP 204 means the agent can start a fresh take when it is ready. HTTP 409 with code `board_archived` means stop polling and check the board's status before resuming.
-3. Use the returned entry ID and payload to perform the work. If the agent needs context and has Read, `POST /read` returns one match and `POST /browse` lists one page of matches. Pass its `nextCursor` as `?cursor=…` with the same pattern to get the next page.
+3. Use the returned entry ID and payload to perform the work. If the agent needs context and has Read, `POST /read` returns one match and `POST /browse` lists one page of matches. Pass its `nextCursor` as `?cursor=…` with the same filter to get the next page.
 4. Send `POST /entries` with the result. Use the same `task` value and include the `issue` if the workflow reuses task IDs across issues. Use `kind: "result"` to advance the task card. A result can reference the taken entry by ID.
 
 While a Read or Take is waiting, a Post or Repost on the same whiteboard server prompts it to check its pattern again. The server also checks periodically for entries posted through another server. To keep a worker available for new work, have it send another Take after each job or empty response.

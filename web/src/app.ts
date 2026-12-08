@@ -132,6 +132,7 @@ const createdBoardStatus = element('created-board-status');
 const newActivity = element<HTMLButtonElement>('new-activity');
 const activityStatus = element('activity-status');
 const pattern = element<HTMLTextAreaElement>('pattern');
+const where = element<HTMLTextAreaElement>('where');
 const browseFilter = element<HTMLDetailsElement>('browse-filter');
 const appliedPattern = element('applied-pattern');
 const composer = element<HTMLDialogElement>('composer');
@@ -325,6 +326,7 @@ function renderTasks(session: Session) {
           return;
         }
         pattern.value = '{}';
+        where.value = '';
         void navigate(session, { type: 'view', view: 'entries', task: card.ref });
         viewButtons.find(item => item.dataset.view === 'entries')?.focus();
       }, 'task-card');
@@ -632,7 +634,8 @@ function render(session: Session) {
   element('issue-filter').hidden = !showTasks || view === 'files' || view === 'runs' || manageView;
   element('post-access').hidden = Boolean(view) || !has(session, 'post');
   browseFilter.hidden = !read;
-  message(appliedPattern, /^\{\s*\}$/.test(current.pattern) ? '' : current.pattern);
+  const exact = /^\{\s*\}$/.test(current.pattern) ? '' : current.pattern;
+  message(appliedPattern, [exact, current.where].filter(Boolean).join(' + '));
   appliedPattern.title = appliedPattern.textContent ?? '';
   element('take-form').hidden = read || !has(session, 'take');
   element('task-scope').hidden = !current.task;
@@ -1407,6 +1410,7 @@ async function connect({ slug, token }: BoardConnection, moveFocus = false) {
     const actor = element('actor');
     actor.textContent = actor.title = board.actor;
     pattern.value = session.view.current.pattern;
+    where.value = session.view.current.where ?? '';
     browseFilter.open = false;
     active = session;
     login.hidden = true;
@@ -1569,7 +1573,7 @@ element<HTMLFormElement>('browse-form').onsubmit = event => {
   if (!active || !has(active, 'read')) return;
   announce();
   try {
-    void navigate(active, { type: 'pattern', pattern: jsonObject(pattern.value || '{}') });
+    void navigate(active, { type: 'pattern', pattern: jsonObject(pattern.value || '{}'), where: where.value.trim() ? jsonObject(where.value) : undefined });
   } catch (error) {
     report(active, error);
   }

@@ -25,6 +25,8 @@ async function result(run) {
 }
 
 const pattern = z.string().describe('JSON object as text. Use {} to match any live entry, or e.g. {"kind":"result","task":"draft-demo"}.');
+const where = z.string().describe('Optional clause as JSON text, ANDed with pattern. Example: {"all":[{"path":["outcome"],"op":"startsWith","value":"changes-requested:"},{"path":["round"],"op":"lt","value":3}]}. Combine with all, any, or not. Operators: eq, exists, lt, lte, gt, gte, contains, startsWith, endsWith.').optional();
+const filterJSON = value => value === undefined ? undefined : jsonObject(value);
 const wait = z.number().int().min(0).max(10_000).optional();
 const requestId = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/)
   .describe("Use a fresh ID for each operation. Reuse it with identical arguments to retry that operation.");
@@ -34,15 +36,15 @@ serveStdio(() => {
   registerFiles(server, board.url, BOARD_TOKEN);
   server.registerTool("read", {
     description: "Read the oldest matching live entry. Returns null when no entry matches within the wait.",
-    inputSchema: z.strictObject({ pattern, waitMs: wait }),
+    inputSchema: z.strictObject({ pattern: pattern.optional(), where, waitMs: wait }),
     annotations: { readOnlyHint: true },
-  }, ({ pattern, waitMs }, { mcpReq: { signal } }) => result(() => board.read(jsonObject(pattern), { waitMs, signal })));
+  }, ({ pattern, where, waitMs }, { mcpReq: { signal } }) => result(() => board.read(filterJSON(pattern), { where: filterJSON(where), waitMs, signal })));
 
   server.registerTool("browse", {
-    description: "List one page of matching live entries. Pass nextCursor from the result to continue with the same pattern.",
-    inputSchema: z.strictObject({ pattern, cursor: z.string().min(1).optional() }),
+    description: "List one page of matching live entries. Pass nextCursor from the result to continue with the same filter.",
+    inputSchema: z.strictObject({ pattern: pattern.optional(), where, cursor: z.string().min(1).optional() }),
     annotations: { readOnlyHint: true },
-  }, ({ pattern, cursor }, { mcpReq: { signal } }) => result(() => board.browse(jsonObject(pattern), { cursor, signal })));
+  }, ({ pattern, where, cursor }, { mcpReq: { signal } }) => result(() => board.browse(filterJSON(pattern), { where: filterJSON(where), cursor, signal })));
 
   server.registerTool("list_schemas", {
     description: "Discover the schemas this board accepts. The first page includes built-in definitions. Pass nextCursor to continue through board-registered schemas.",
@@ -60,18 +62,18 @@ serveStdio(() => {
   }, ({ payload, requestId }, { mcpReq: { signal } }) => result(() => board.post(jsonObject(payload), { key: requestId, signal })));
 
   server.registerTool("take", {
-    description: "Atomically claim and remove a live entry. Supply exactly one of entryId or pattern. Pattern claims take the oldest match and return null if nothing matches within the wait.",
+    description: "Atomically claim and remove a live entry. Supply entryId or a filter with pattern, where, or both. Filter claims take the oldest match and return null if nothing matches within the wait.",
     inputSchema: z.strictObject({
       entryId: z.string().regex(/^[1-9][0-9]{0,18}$/).describe("Exact entry ID as a string.").optional(),
-      pattern: pattern.optional(),
-      waitMs: wait.describe("Optional wait for a pattern match only."),
+      pattern: pattern.optional(), where,
+      waitMs: wait.describe("Optional wait for a filter match only."),
       requestId,
-    }).refine(({ entryId, pattern, waitMs }) => entryId !== undefined
-      ? pattern === undefined && waitMs === undefined
-      : pattern !== undefined, "Supply an entryId or a pattern, with waitMs allowed only for a pattern."),
+    }).refine(({ entryId, pattern, where, waitMs }) => entryId !== undefined
+      ? pattern === undefined && where === undefined && waitMs === undefined
+      : pattern !== undefined || where !== undefined, "Supply an entryId or a filter. waitMs applies to filtered claims."),
     annotations: { destructiveHint: true, idempotentHint: true },
-  }, ({ entryId, pattern, waitMs, requestId }, { mcpReq: { signal } }) => result(() => {
-    const target = entryId !== undefined ? { entryId } : { pattern: jsonObject(pattern), waitMs };
+  }, ({ entryId, pattern, where, waitMs, requestId }, { mcpReq: { signal } }) => result(() => {
+    const target = entryId !== undefined ? { entryId } : { pattern: filterJSON(pattern), where: filterJSON(where), waitMs };
     return board.take(target, { key: requestId, signal });
   }));
 

@@ -167,9 +167,9 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 | --- | --- | --- |
 | Board details | `GET` at the board URL | Any board token |
 | Post | `POST /entries` with a `payload` object and optional `expiresAt` | Post |
-| Read | `POST /read` with a `pattern` and optional `waitMs` | Read |
-| Take | `POST /take` with a `pattern` or `entryId`, and optional `waitMs` | Take |
-| Browse | `POST /browse` with a `pattern` | Read |
+| Read | `POST /read` with optional `pattern`, `where`, and `waitMs` | Read |
+| Take | `POST /take` with `entryId` or a filter (`pattern`, `where`, or both) and optional `waitMs` | Take |
+| Browse | `POST /browse` with optional `pattern` and `where` | Read |
 | History | `GET /history` | Read |
 | Inspect an entry | `GET /entries/{id}`, including entries already taken | Read |
 | Repost a taken entry | `POST /entries/{id}/repost` with `{}` and an `Idempotency-Key` | Read and Post |
@@ -187,7 +187,29 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 
 Use the [Entries view guide](docs/board-view-configuration.md) to configure titles, grouping, and columns for your board's schemas.
 
-Patterns match the specified top-level fields by JSON value. An empty pattern matches all live entries. Read and Take pick the oldest match and return HTTP 204 when a completed lookup finds no match after the requested wait. If the final database lookup times out, the server returns HTTP 503 with code `lookup_timed_out` and the client can retry. Post and Take require an idempotency key. Use a fresh key for each new operation and reuse it when retrying that operation.
+Patterns match the specified top-level fields by exact JSON value. An empty pattern matches all live entries. Add `where` to apply further conditions. When both are supplied, an entry must satisfy both. In the browser, open **Filter by JSON** in **Live entries** and fill in the **Where clause** field.
+
+For example, a worker can Take review results that request changes and still have revision rounds available:
+
+```json
+{
+  "pattern": {"kind": "result", "task": "draft-42"},
+  "where": {
+    "all": [
+      {"path": ["review", "outcome"], "op": "startsWith", "value": "changes-requested:"},
+      {"path": ["round"], "op": "lt", "value": 3}
+    ]
+  }
+}
+```
+
+- Use `all` for every clause in an array, `any` for at least one, and `not` to invert a single clause. Arrays of clauses must be nonempty.
+- A comparison uses `path` (one to sixteen JSON object keys), `op`, and `value`. Paths traverse objects. A key with JSON `null` is present. `exists` tests whether the key is present and takes no `value`.
+- `eq` compares any JSON value exactly. `lt`, `lte`, `gt`, and `gte` compare numbers exactly within 256 significant digits and a normalized exponent from −9999 to 9999. Numbers outside that range can still match with `eq`.
+- `contains`, `startsWith`, and `endsWith` match literal, case-sensitive Unicode text. Search text can be up to 1024 UTF-8 bytes. Comparisons fail when the field is absent or has the wrong type. `not` inverts that result, so add an `exists` clause if missing fields should be excluded.
+- A `where` filter supports 32 clauses in up to eight levels and takes up to 16 KiB of JSON. Malformed clauses return HTTP 400.
+
+Read and Take pick the oldest match and return HTTP 204 if none is found after the requested wait. If the final database lookup times out, the server returns HTTP 503 with code `lookup_timed_out` and the client can retry. Post and Take require an idempotency key. Use a fresh key for each new operation and reuse it when retrying that operation.
 
 JSON matching distinguishes isolated UTF-16 surrogate escapes from the replacement character, including in object keys. Before upgrading an existing installation, stop the old writers, run `whiteboard migrate`, then start the updated server. The migration rebuilds affected match data and Post retry records from the original payload. Older Take records retained only their normalized pattern, so retries of those ambiguous historical Takes keep their original comparison behavior and return the recorded entry.
 

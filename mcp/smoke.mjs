@@ -94,9 +94,10 @@ try {
   await promisify(execFile)(process.execPath, [script("../examples/draft-review-worker.mjs"), "reviewer"], {
     cwd, env: { ...env, BOARD_URL, BOARD_TOKEN: worker }, timeout: 5_000,
   });
-  const review = JSON.parse(await call("read", { pattern }));
+  const where = '{"path":["title"],"op":"endsWith","value":"review"}';
+  const review = JSON.parse(await call("read", { where }));
   assert.equal(review.payload.sourceEntryId, JSON.parse(posted).id);
-  const page = JSON.parse(await call("browse", { pattern }));
+  const page = JSON.parse(await call("browse", { pattern, where }));
   assert.deepEqual(page.entries.map(entry => entry.id), [review.id]);
 
   const filename = "review notes #1.txt";
@@ -132,15 +133,15 @@ try {
     }));
     const ambiguous = await workerClient.callTool({ name: "take", arguments: { ...exactTake, pattern: "{}" } });
     assert.equal(ambiguous.isError, true);
-    assert.match(ambiguous.content[0].text, /Supply an entryId or a pattern/);
+    assert.match(ambiguous.content[0].text, /Supply an entryId or a filter/);
     for (let attempt = 0; attempt < 2; attempt++) {
       const claimed = await workerClient.callTool({ name: "take", arguments: exactTake });
       assert.ok(!claimed.isError, claimed.content[0].text);
       assert.equal(JSON.parse(claimed.content[0].text).id, exactTake.entryId);
     }
-    const patternTake = await workerClient.callTool({ name: "take", arguments: { pattern, requestId: "claim-review" } });
-    assert.ok(!patternTake.isError, patternTake.content[0].text);
-    assert.equal(JSON.parse(patternTake.content[0].text).id, review.id);
+    const filteredTake = await workerClient.callTool({ name: "take", arguments: { where, requestId: "claim-review" } });
+    assert.ok(!filteredTake.isError, filteredTake.content[0].text);
+    assert.equal(JSON.parse(filteredTake.content[0].text).id, review.id);
     assert.equal(await call("read", { pattern }), "null");
     const denied = await workerClient.callTool({ name: "list_files", arguments: {} });
     assert.equal(denied.isError, true);
@@ -149,7 +150,7 @@ try {
   } finally {
     await workerClient.close();
   }
-  console.log("MCP review handoff, Post replay, and file resource round trip passed.");
+  console.log("MCP review handoff, clause filters, Post replay, and file resource round trip passed.");
 } finally {
   await client.close();
   server?.kill();

@@ -17,7 +17,7 @@ func TestSQLiteContract(t *testing.T) {
 	}{
 		{"BoardTokens", TestBoardTokensAreScopedAndRevocable}, {"CreateBoard", TestBoardCreationRequiresTheServerCredentialAndReplaysSafely},
 		{"Unicode", TestUnpairedSurrogateIdentity}, {"Expiry", TestEntryDeadlinePreservesActivityAndIdempotency}, {"Archive", TestArchivePreservesReadsAndRecoveryWhilePausingMutations},
-		{"Matching", TestBrowseMatchesExactTopLevelValuesOldestFirst}, {"Exponents", TestBrowseMatchesEquivalentLongExponents},
+		{"Matching", TestBrowseMatchesExactTopLevelValuesOldestFirst}, {"Clauses", TestEntryFilterClauses}, {"Exponents", TestBrowseMatchesEquivalentLongExponents},
 		{"Read", TestReadReturnsOldestMatchWithoutTakingIt}, {"ConcurrentTake", TestConcurrentTakeClaimsOneEntryAndExactTakeKeepsItsTarget},
 		{"Retries", TestConcurrentRetriesShareOneMutation}, {"Restart", TestHistoryPreservesSuccessfulMutationsAndReplayAcrossRestart},
 		{"Recovery", TestPermissionsAndRecoveryAreBoardScoped}, {"Pagination", TestPagedListsKeepFullEntryAvailable}, {"Wait", TestWaitTimesOutOrCompletesAfterAMatchingPost},

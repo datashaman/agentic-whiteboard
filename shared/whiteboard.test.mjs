@@ -58,6 +58,20 @@ test('returns null when a pattern has no match', async () => {
   assert.equal(calls[0].init.body, '{"pattern":{"kind":"work"},"waitMs":50}');
 });
 
+test('passes exact filter text through Read, Browse and Take', async () => {
+  const { calls, fetch } = stub({ status: 204 }, { status: 200, body: '{"entries":[]}' }, { status: 204 });
+  const board = new Whiteboard(url, 'token', { fetch });
+  const where = '{"path":["round"],"op":"lt","value":9007199254740993}';
+  await board.read(undefined, { where, waitMs: 50 });
+  await board.browse({ kind: 'review' }, { where, cursor: '10' });
+  await board.take({ where }, { key: 'revision' });
+  assert.equal(calls[0].init.body, '{"where":' + where + ',"waitMs":50}');
+  assert.equal(calls[1].target, url + '/browse?cursor=10');
+  assert.equal(calls[1].init.body, '{"pattern":{"kind":"review"},"where":' + where + '}');
+  assert.equal(calls[2].init.body, '{"where":' + where + '}');
+  assert.equal(keyOf(calls[2]), 'revision');
+});
+
 test('lists and registers schemas with exact definitions and a pagination cursor', async () => {
   const id = 'board/bug-report@1';
   const definition = '{"type":"object","properties":{"issue":{"const":9007199254740993}}}';

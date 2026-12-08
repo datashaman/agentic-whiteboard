@@ -159,6 +159,9 @@ func sortedJSON(data json.RawMessage) (string, error) {
 
 // Parse canonical fields with the same JSON depth and string semantics as Post.
 func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("board_compare", 4, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		return compareLocal(args[0].(string), args[1].(string), args[2].(string), args[3].(string))
+	})
 	blank := regexp.MustCompile(blankTask)
 	sqlite.MustRegisterDeterministicScalarFunction("board_task", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		task, _ := args[0].(string)
@@ -199,16 +202,17 @@ func init() {
 
 const localMatch = " FROM entries e WHERE board=? AND live AND (expires_at IS NULL OR expires_at>?) AND board_matches(match_data,?)"
 
-func localFirst(ctx context.Context, q localQuery, board string, pattern json.RawMessage) (entry, error) {
-	p, err := sortedJSON(pattern)
+func localFirst(ctx context.Context, q localQuery, board string, filter entryFilter) (entry, error) {
+	p, err := sortedJSON(filter.pattern)
 	if err != nil {
 		return entry{}, err
 	}
-	return localEntry(q.QueryRowContext(ctx, "SELECT "+localFields+localMatch+" ORDER BY e.id LIMIT 1", board, time.Now().UnixMicro(), p))
+	condition, args := filter.condition([]any{board, time.Now().UnixMicro(), p}, true)
+	return localEntry(q.QueryRowContext(ctx, "SELECT "+localFields+localMatch+condition+" ORDER BY e.id LIMIT 1", args...))
 }
 
-func (s *localStore) first(ctx context.Context, board string, pattern json.RawMessage) (entry, error) {
-	return localFirst(ctx, s.db, board, pattern)
+func (s *localStore) first(ctx context.Context, board string, filter entryFilter) (entry, error) {
+	return localFirst(ctx, s.db, board, filter)
 }
 
 func (s *localStore) change(ctx context.Context, a boardAccess, key [32]byte, op string, inputs json.RawMessage, change func(*localTx) (entry, error)) (entry, error) {
@@ -277,7 +281,7 @@ func (t *localTx) repost(id int64) (entry, error) {
 	return e, err
 }
 
-func (t *localTx) take(target string, p json.RawMessage) (entry, error) {
+func (t *localTx) take(target string, filter entryFilter) (entry, error) {
 	if target != "" {
 		id, err := strconv.ParseInt(target, 10, 64)
 		var live bool
@@ -298,7 +302,7 @@ func (t *localTx) take(target string, p json.RawMessage) (entry, error) {
 	for {
 		id := target
 		if id == "" {
-			candidate, err := localFirst(t.ctx, t, t.board, p)
+			candidate, err := localFirst(t.ctx, t, t.board, filter)
 			if err != nil {
 				return entry{}, err
 			}
@@ -343,6 +347,6 @@ func (t *localTx) validatePost(payload json.RawMessage, repost bool) error {
 	}, t.board, payload, repost)
 }
 
-func (s *localStore) take(_ context.Context, ctx context.Context, a boardAccess, key [32]byte, inputs, _ json.RawMessage, id string, p json.RawMessage) (entry, error) {
-	return s.change(ctx, a, key, "take", inputs, func(t *localTx) (entry, error) { return t.take(id, p) })
+func (s *localStore) take(_ context.Context, ctx context.Context, a boardAccess, key [32]byte, inputs, _ json.RawMessage, id string, filter entryFilter) (entry, error) {
+	return s.change(ctx, a, key, "take", inputs, func(t *localTx) (entry, error) { return t.take(id, filter) })
 }
