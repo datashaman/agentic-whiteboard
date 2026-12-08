@@ -45,7 +45,11 @@ test("the draft writer can stop after Take and hand off a recovered draft to the
   await expect(taken.locator("time")).toHaveAttribute("datetime", /T/);
   await taken.click();
   const activity = region("Activity");
-  const originalTake = activity.locator("details[open]");
+  const originalTake = activity.locator(".record[open]");
+  await expect(originalTake.getByRole("button", { name: "Repost", exact: true })).toBeVisible();
+  await expect(originalTake.getByLabel("Entry JSON")).toBeHidden();
+  await originalTake.getByText("View JSON", { exact: true }).click();
+  await expect(originalTake.getByLabel("Entry JSON")).toBeVisible();
   await expect(originalTake.getByLabel("Entry JSON")).toContainText(draft.text);
   await originalTake.getByRole("button", { name: "Repost", exact: true }).click();
   await expect(button("View original take (entry " + original.id + ")")).toBeVisible();
@@ -81,7 +85,7 @@ test("the draft writer can stop after Take and hand off a recovered draft to the
 
   await button("Activity").click();
   await activity.getByText("Draft review", { exact: true }).click();
-  const permalink = await activity.locator("details[open]").getByRole("link", { name: "Link to this event" }).getAttribute("href");
+  const permalink = await activity.locator(".record[open]").getByRole("link", { name: "Link to this event" }).getAttribute("href");
   expect(permalink).toBe(board + "?entry=" + review.entry.id + "&event=post");
 
   const observer = await browser.newContext();
@@ -91,19 +95,22 @@ test("the draft writer can stop after Take and hand off a recovered draft to the
     await expect(shared.getByLabel("Access token")).toBeVisible();
     await shared.getByLabel("Access token").fill(process.env.WHITEBOARD_E2E_OBSERVER_TOKEN);
     await shared.getByRole("button", { name: "Connect" }).click();
-    const linked = shared.getByRole("region", { name: "Activity" }).locator("details[open]");
+    const linked = shared.getByRole("region", { name: "Activity" }).locator(".record[open]");
     const record = linked.getByLabel("Entry JSON");
-    await expect(linked.locator("summary")).toContainText(/Draft reviewer\s*posted\s*Draft review/);
+    await expect(linked.locator(":scope > summary")).toContainText(/Draft reviewer\s*posted\s*Draft review/);
+    await linked.getByText("View JSON", { exact: true }).click();
     await expect(record).toContainText(review.entry.payload.feedback[0]);
 
     await linked.getByRole("link", { name: "View source work (entry " + revision.entry.id + ")" }).click();
     await expect(shared).toHaveURL(new URL(board + "?entry=" + revision.entry.id, shared.url()).href);
-    await expect(linked.locator("summary")).toContainText(/Draft reviewer\s*took\s*Review the revised draft/);
+    await expect(linked.locator(":scope > summary")).toContainText(/Draft reviewer\s*took\s*Review the revised draft/);
+    await linked.getByText("View JSON", { exact: true }).click();
     await expect(record).toContainText(revision.entry.payload.text);
     await expect(linked.getByRole("button", { name: "Repost", exact: true })).toHaveCount(0);
 
     await linked.getByRole("link", { name: "View source work (entry " + replacement.entry.id + ")" }).click();
-    await expect(linked.locator("summary")).toContainText(/Draft writer\s*took\s*Revise the release note/);
+    await expect(linked.locator(":scope > summary")).toContainText(/Draft writer\s*took\s*Revise the release note/);
+    await linked.getByText("View JSON", { exact: true }).click();
     await expect(record).toContainText(draft.text);
     await linked.getByRole("button", { name: "View original take (entry " + original.id + ")" }).click();
     await expect(shared).toHaveURL(new URL(board + "?entry=" + original.id + "&event=take", shared.url()).href);

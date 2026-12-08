@@ -12,6 +12,7 @@ interface Session {
   view: BoardView;
   disclosure?: AbortController;
   activityCheck?: AbortController;
+  activityJSON?: string;
   mutating: boolean;
   runRefresh?: number;
 }
@@ -131,6 +132,8 @@ const createdBoardStatus = element('created-board-status');
 const newActivity = element<HTMLButtonElement>('new-activity');
 const activityStatus = element('activity-status');
 const pattern = element<HTMLTextAreaElement>('pattern');
+const browseFilter = element<HTMLDetailsElement>('browse-filter');
+const appliedPattern = element('applied-pattern');
 const composer = element<HTMLDialogElement>('composer');
 const postError = element('post-error');
 const payloadEditor = element<HTMLTextAreaElement>('payload');
@@ -429,15 +432,15 @@ function record(session: Session, entry: Entry, openId: string | undefined,
     raw.setAttribute('aria-label', 'Entry JSON');
     const links = node('ul', 'entry-links');
     renderPayload(raw, links, payload.payload);
+    links.prepend(recordLink(session, event ? 'Link to this event' : 'Link to this entry', {
+      entryId: entry.id, operation: event?.operation,
+    }));
     const source = payload.payload.sourceEntryId;
     if (isEntryId(source) && source !== entry.id) {
       links.prepend(recordLink(session, 'View source work (entry ' + source + ')', { entryId: source }));
     }
-    links.prepend(recordLink(session, event ? 'Link to this event' : 'Link to this entry', {
-      entryId: entry.id, operation: event?.operation,
-    }));
     links.hidden = false;
-    body.replaceChildren(raw, links);
+    body.replaceChildren(...(event ? [links] : [raw, links]));
     if (payload.expiresAt) {
       const deadline = node('p', 'hint', 'Available until ');
       deadline.append(timestamp(payload.expiresAt));
@@ -454,6 +457,17 @@ function record(session: Session, entry: Entry, openId: string | undefined,
         () => void focusActivity(session, { entryId, operation: 'post' })));
     }
     if (action && (event || !payload.expired)) body.append(action());
+    if (event) {
+      const json = node('details', 'record-json');
+      json.append(node('summary', 'compact-disclosure', 'View JSON'), raw);
+      json.open = session.activityJSON === event.id;
+      json.ontoggle = () => {
+        if (!json.isConnected) return;
+        if (json.open) session.activityJSON = event.id;
+        else if (session.activityJSON === event.id) session.activityJSON = undefined;
+      };
+      body.append(json);
+    }
   }
   function syncDisclosure() {
     if (!details.open) {
@@ -617,7 +631,9 @@ function render(session: Session) {
   }
   element('issue-filter').hidden = !showTasks || view === 'files' || view === 'runs' || manageView;
   element('post-access').hidden = Boolean(view) || !has(session, 'post');
-  element('browse-form').hidden = !read;
+  browseFilter.hidden = !read;
+  message(appliedPattern, /^\{\s*\}$/.test(current.pattern) ? '' : current.pattern);
+  appliedPattern.title = appliedPattern.textContent ?? '';
   element('take-form').hidden = read || !has(session, 'take');
   element('task-scope').hidden = !current.task;
   element('task-scope-id').textContent = current.task?.id ?? '';
@@ -846,14 +862,15 @@ function renderRun(session: Session, run: WorkflowRun) {
     queued: attempt ? 'An attempt expired. Waiting for another worker.' : 'Waiting for a worker.',
     running: 'In progress · ' + attempt?.actor,
     blocked: run.retryable ? 'Both attempts expired. Retry to put this step back in the queue.' : 'This run reached its attempt limit.',
-    approval: 'Review complete. A board manager can make the decision.',
+    approval: manage ? '' : 'A board manager can approve or request changes.',
     approved: 'Approved by ' + review?.decision?.actor,
   }[run.status];
   const summary = node('header', 'stack');
   const heading = node('h2', '', run.title);
   heading.tabIndex = -1;
   const outcome = node('div', 'sheet stack');
-  outcome.append(node('h3', '', stage), node('p', 'hint', statusText));
+  outcome.append(node('h3', '', stage));
+  if (statusText) outcome.append(node('p', 'hint', statusText));
   const controls = node('div', 'controls');
   if (manage && run.status === 'approval' && review) {
     controls.append(button('Approve draft', control => {
@@ -870,7 +887,7 @@ function renderRun(session: Session, run: WorkflowRun) {
       void runOperation(session, control, () => session.api.runAction(run.id, 'retry', { attempt: attempt.id }));
     }, 'primary'));
   }
-  if (controls.children.length) outcome.append(controls);
+  if (run.status !== 'approval' && controls.children.length) outcome.append(controls);
   summary.append(runLink('All runs', runsHref(session)), heading,
     node('p', 'hint', 'Started by ' + run.actor + ' · ' + clockFormat.format(run.created)), outcome);
   const artifact = node('section', 'sheet stack');
@@ -883,6 +900,7 @@ function renderRun(session: Session, run: WorkflowRun) {
     }));
   }
   if (review?.output) artifact.append(node('h3', '', 'Review feedback'), node('p', 'run-copy', review.output));
+  if (run.status === 'approval' && controls.children.length) artifact.append(controls);
   const history = node('section', 'sheet stack');
   history.append(node('h3', '', 'Attempts'));
   const timeline = node('ol', 'run-attempts');
@@ -1389,6 +1407,7 @@ async function connect({ slug, token }: BoardConnection, moveFocus = false) {
     const actor = element('actor');
     actor.textContent = actor.title = board.actor;
     pattern.value = session.view.current.pattern;
+    browseFilter.open = false;
     active = session;
     login.hidden = true;
     workspace.hidden = false;
@@ -1542,7 +1561,7 @@ element('clear-task').onclick = () => {
   if (active) {
     announce();
     void navigate(active, { type: 'view', view: 'entries' });
-    pattern.focus();
+    browseFilter.querySelector('summary')?.focus();
   }
 };
 element<HTMLFormElement>('browse-form').onsubmit = event => {

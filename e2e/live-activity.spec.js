@@ -39,7 +39,8 @@ test("Activity follows agent events without interrupting a permalink or older pa
   await expect(activity.locator("summary").filter({ hasText: /took.*Live handoff/ })).toBeVisible();
 
   await page.goto(`${path}?entry=${work.id}&event=post`);
-  const open = activity.locator("details[open]");
+  const open = activity.locator(".record[open]");
+  await open.getByText("View JSON", { exact: true }).click();
   const json = open.getByLabel("Entry JSON");
   await expect(json).toContainText("Keep the exact draft visible");
   const link = open.getByRole("link", { name: "Link to this event", exact: true });
@@ -57,8 +58,9 @@ test("Activity follows agent events without interrupting a permalink or older pa
   await catchUp.click();
   await expect(activity.getByText("While reading", { exact: true })).toBeVisible();
   await expect(catchUp).toBeHidden();
-  await expect(open.locator("summary")).toHaveText(/posted.*Live handoff/);
-  await expect(open.locator("summary")).toBeFocused();
+  await expect(open.locator(":scope > summary")).toHaveText(/posted.*Live handoff/);
+  await expect(open.locator(":scope > summary")).toBeFocused();
+  await expect(json).toBeVisible();
   await expect(page).toHaveURL(`${path}?entry=${work.id}&event=post`);
 
   for (let i = 1; i <= 50; i++) await post(`Page seed ${i}`);

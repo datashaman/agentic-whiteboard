@@ -108,6 +108,7 @@ test("a private file moves through work and Activity under separate permissions"
       await page.getByRole("button", { name: "Activity", exact: true }).click();
       const activity = page.getByRole("region", { name: "Activity", exact: true });
       await activity.getByText("Uppercase file result", { exact: true }).click();
+      await activity.getByText("View JSON", { exact: true }).click();
       const payload = JSON.parse(await activity.getByLabel("Entry JSON").innerText());
       expect(payload.schema).toBe("whiteboard/uppercase-file-result@1");
       expect(payload.sourceEntryId).toBe(original.id);
