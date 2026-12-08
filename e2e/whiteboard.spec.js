@@ -379,6 +379,7 @@ test("mobile puts board access and live work before secondary controls", async (
   });
   await expect(await target("Filter match", true)).toBeOK();
   await expect(await target("Filter other", false)).toBeOK();
+  await expect(await target("Matching pattern only", true)).toBeOK();
 
   await page.goto(board);
   const connect = page.getByRole("button", { name: "Connect", exact: true });
@@ -401,5 +402,13 @@ test("mobile puts board access and live work before secondary controls", async (
   await filter.click();
   await expect(pattern).toBeHidden();
   await expect(entries.getByText('{"auditFilter":true}', { exact: true })).toBeVisible();
+  await expect(entries.getByText("Filter match", { exact: true })).toBeVisible();
+  await expect(entries.getByText("Matching pattern only", { exact: true })).toBeVisible();
+
+  await filter.click();
+  await entries.getByLabel("Where clause (optional)", { exact: true }).fill('{"path":["title"],"op":"startsWith","value":"Filter"}');
+  await entries.getByRole("button", { name: "Apply filter", exact: true }).click();
+  await expect(entries.getByText("Matching pattern only", { exact: true })).toHaveCount(0);
+  await expect(entries.getByText("Filter other", { exact: true })).toHaveCount(0);
   await expect(entries.getByText("Filter match", { exact: true })).toBeVisible();
 });

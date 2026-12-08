@@ -10,18 +10,19 @@ import (
 )
 
 type entryStore interface {
-	first(context.Context, string, json.RawMessage) (entry, error)
+	first(context.Context, string, entryFilter) (entry, error)
 	byID(context.Context, string, int64) (entry, error)
 	post(ctx context.Context, access boardAccess, key [32]byte, inputs, payload, match json.RawMessage, expiry *time.Time) (entry, error)
 	repost(ctx context.Context, access boardAccess, key [32]byte, inputs json.RawMessage, id int64) (entry, error)
-	take(requestCtx, ctx context.Context, access boardAccess, key [32]byte, inputs, legacy json.RawMessage, id string, pattern json.RawMessage) (entry, error)
+	take(requestCtx, ctx context.Context, access boardAccess, key [32]byte, inputs, legacy json.RawMessage, id string, filter entryFilter) (entry, error)
 	checkArchive(context.Context, boardAccess) error
 }
 
 type postgresEntries struct{ db *pgxpool.Pool }
 
-func (s postgresEntries) first(ctx context.Context, board string, p json.RawMessage) (entry, error) {
-	return scanEntry(s.db.QueryRow(ctx, matchingEntries+"LIMIT 1", board, p))
+func (s postgresEntries) first(ctx context.Context, board string, filter entryFilter) (entry, error) {
+	condition, args := filter.condition([]any{board, filter.pattern}, false)
+	return scanEntry(s.db.QueryRow(ctx, "SELECT "+entryFields+filterEntries+condition+entryOrder+"LIMIT 1", args...))
 }
 
 func (s postgresEntries) byID(ctx context.Context, board string, id int64) (entry, error) {
@@ -32,12 +33,12 @@ func (s postgresEntries) checkArchive(ctx context.Context, a boardAccess) error 
 	return a.checkArchive(s.db.QueryRow(ctx, boardState, a.ID))
 }
 
-func (s postgresEntries) take(requestCtx, ctx context.Context, access boardAccess, key [32]byte, inputs, legacy json.RawMessage, id string, pattern json.RawMessage) (entry, error) {
+func (s postgresEntries) take(requestCtx, ctx context.Context, access boardAccess, key [32]byte, inputs, legacy json.RawMessage, id string, filter entryFilter) (entry, error) {
 	return s.mutate(requestCtx, ctx, access, key, "take", inputs, legacy, func(ctx context.Context, tx pgx.Tx) (entry, error) {
 		if id != "" {
 			return takeExact(ctx, tx, access.ID, id)
 		}
-		return takePattern(ctx, tx, access.ID, pattern)
+		return takePattern(ctx, tx, access.ID, filter)
 	})
 }
 

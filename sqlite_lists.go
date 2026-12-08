@@ -31,8 +31,8 @@ func localSummary(data []byte, tasks bool) (json.RawMessage, error) {
 	return decodeSummary(b)
 }
 
-func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, p json.RawMessage, cursor int64, view *entryViewConfig) {
-	pattern, err := sortedJSON(p)
+func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, filter entryFilter, cursor int64, view *entryViewConfig) {
+	pattern, err := sortedJSON(filter.pattern)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -47,7 +47,8 @@ func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, 
 		writeFailure(w, r, err)
 		return
 	}
-	rows, err := a.local.db.QueryContext(r.Context(), "SELECT "+fields+localMatch+" AND e.id>?"+scope+" ORDER BY e.id LIMIT ?", append(args, pageSize+1)...)
+	condition, args := filter.condition(args, true)
+	rows, err := a.local.db.QueryContext(r.Context(), "SELECT "+fields+localMatch+" AND e.id>?"+scope+condition+" ORDER BY e.id LIMIT ?", append(args, pageSize+1)...)
 	if err != nil {
 		writeFailure(w, r, err)
 		return

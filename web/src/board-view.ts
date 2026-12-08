@@ -11,7 +11,7 @@ export type ActivityFocus = { entryId: string; operation?: BoardEvent['operation
 export type ViewAction =
   | { type: 'view'; view: View; task?: TaskRef }
   | { type: 'issue'; issue: string }
-  | { type: 'pattern'; pattern: string }
+  | { type: 'pattern'; pattern: string; where?: string }
   | { type: 'filter'; filter: TaskFilter }
   | { type: 'page'; direction: 'previous' | 'next' }
   | { type: 'latest-activity' }
@@ -23,6 +23,7 @@ interface Selection {
   task?: TaskRef;
   filter: TaskFilter;
   pattern: string;
+  where?: string;
   pages: readonly string[];
   focus?: ActivityFocus;
 }
@@ -99,6 +100,7 @@ export class BoardView {
         this.selection = {
           ...current, view: action.view, task: action.task, pages: [], focus: undefined,
           pattern: action.task ? '{}' : current.pattern,
+          where: action.task ? undefined : current.where,
         };
         break;
       case 'issue': {
@@ -107,8 +109,8 @@ export class BoardView {
         break;
       }
       case 'pattern':
-        this.selection = { ...current, pattern: action.pattern, pages: [], focus: undefined };
-        if (action.pattern === current.pattern && !current.pages.length) return true;
+        this.selection = { ...current, pattern: action.pattern, where: action.where, pages: [], focus: undefined };
+        if (action.pattern === current.pattern && action.where === current.where && !current.pages.length) return true;
         break;
       case 'page': {
         const next = this.data?.nextCursor;
@@ -207,7 +209,7 @@ export class BoardView {
   }
 
   private async load(selection: Readonly<Selection>, signal: AbortSignal, firstPage?: HistoryPage): Promise<ViewData> {
-    const { view, pages, focus, issue, task, pattern } = selection;
+    const { view, pages, focus, issue, task, pattern, where } = selection;
     const cursor = pages.at(-1);
     const issueJSON = (key: string) => key.startsWith('s:') ? JSON.stringify(key.slice(2)) : key.slice(2);
     const issueFilter = task ? issueJSON(task.issue) || '""' : issue ? issueJSON(issue) : undefined;
@@ -215,7 +217,7 @@ export class BoardView {
     const scoped = Boolean(records.issue || records.task);
     const [overview, live, history, focused, tasks, head] = await Promise.all([
       defaultBoardView(this.board) === 'tasks' ? this.reader.overview({ issuesOnly: true, signal }) : undefined,
-      view === 'entries' ? this.reader.browse(pattern, { ...records, view: true }) : undefined,
+      view === 'entries' ? this.reader.browse(pattern, { ...records, view: true, where }) : undefined,
       view === 'activity' ? (!scoped && firstPage) || this.reader.history(records) : undefined,
       focus ? this.reader.history({ entryId: focus.entryId, summary: true, signal }) : undefined,
       view === 'tasks' ? this.reader.tasks({ cursor, issue: issue ? issueJSON(issue) : undefined, filter: selection.filter, signal }) : undefined,

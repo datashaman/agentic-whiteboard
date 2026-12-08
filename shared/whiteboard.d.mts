@@ -148,11 +148,11 @@ export class Whiteboard {
   details(options?: { signal?: AbortSignal }): Promise<Board>;
   post(payload: JSONObject, options?: MutationOptions & { expiresAt?: string }): Promise<Entry>;
   /** Resolves null when nothing matches within waitMs. */
-  take(target: { pattern: JSONObject; waitMs?: number } | { entryId: string }, options?: MutationOptions): Promise<Entry | null>;
+  take(target: { entryId: string } | (({ pattern: JSONObject; where?: JSONObject } | { pattern?: JSONObject; where: JSONObject }) & { waitMs?: number }), options?: MutationOptions): Promise<Entry | null>;
   repost(entryId: string, options?: MutationOptions): Promise<Entry>;
   /** Resolves null when nothing matches within waitMs. */
-  read(pattern: JSONObject, options?: { waitMs?: number; signal?: AbortSignal }): Promise<Entry | null>;
-  browse(pattern: JSONObject, options?: { cursor?: string; summary?: boolean; view?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EntryPage>;
+  read(pattern?: JSONObject, options?: { where?: JSONObject; waitMs?: number; signal?: AbortSignal }): Promise<Entry | null>;
+  browse(pattern?: JSONObject, options?: { where?: JSONObject; cursor?: string; summary?: boolean; view?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EntryPage>;
   history(options?: { cursor?: string; entryId?: string; summary?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EventPage>;
   /** Includes entries already taken. */
   entry(id: string, options?: { signal?: AbortSignal }): Promise<Entry>;

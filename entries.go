@@ -25,7 +25,6 @@ type entry struct {
 
 const expiryFields = "expires_at, (live AND expires_at IS NOT NULL AND expires_at <= statement_timestamp())"
 const entryFields = "id::text, payload, posted_at, " + expiryFields
-const matchingEntries = "SELECT " + entryFields + matchClause
 
 const filterEntries = `
 	FROM entries
@@ -37,7 +36,7 @@ const filterEntries = `
 	)
 `
 
-const matchClause = filterEntries + " ORDER BY entries.id "
+const entryOrder = " ORDER BY entries.id "
 
 func scanEntry(row pgx.Row) (entry, error) {
 	var result entry
@@ -54,14 +53,12 @@ func (e *entry) normalizeTimes() {
 }
 
 func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess) {
-	input, err := decodeRequest[struct {
-		Pattern json.RawMessage `json:"pattern"`
-	}](w, r)
+	input, err := decodeRequest[filterInput](w, r)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
-	pattern, err := canonicalPattern(input.Pattern)
+	filter, err := input.parse()
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -80,10 +77,10 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 		}
 	}
 	if a.local != nil {
-		a.browseLocal(w, r, access.ID, pattern, cursor, view)
+		a.browseLocal(w, r, access.ID, filter, cursor, view)
 		return
 	}
-	scope, args, err := a.recordScope(r, "entries", []any{access.ID, pattern, cursor, pageSize + 1})
+	scope, args, err := a.recordScope(r, "entries", []any{access.ID, filter.pattern, cursor, pageSize + 1})
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -92,8 +89,9 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 	if view != nil {
 		fields = "match_data"
 	}
+	condition, args := filter.condition(args, false)
 	rows, err := a.db.Query(r.Context(),
-		"SELECT id::text, "+fields+", posted_at, "+expiryFields+filterEntries+" AND id > $3"+scope+" ORDER BY entries.id LIMIT $4", args...)
+		"SELECT id::text, "+fields+", posted_at, "+expiryFields+filterEntries+" AND id > $3"+scope+condition+entryOrder+"LIMIT $4", args...)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -331,14 +329,14 @@ func (a postgresEntries) mutate(
 
 func (a *api) read(w http.ResponseWriter, r *http.Request, access boardAccess) {
 	input, err := decodeRequest[struct {
-		Pattern json.RawMessage `json:"pattern"`
-		WaitMs  json.RawMessage `json:"waitMs"`
+		filterInput
+		WaitMs json.RawMessage `json:"waitMs"`
 	}](w, r)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
-	pattern, err := canonicalPattern(input.Pattern)
+	filter, err := input.parse()
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -354,7 +352,7 @@ func (a *api) read(w http.ResponseWriter, r *http.Request, access boardAccess) {
 				return entry{}, err
 			}
 		}
-		return a.store.first(ctx, access.ID, pattern)
+		return a.store.first(ctx, access.ID, filter)
 	})
 	writeLookup(w, r, result, err)
 }
@@ -377,7 +375,7 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 		return
 	}
 	input, err := decodeRequest[struct {
-		Pattern json.RawMessage `json:"pattern"`
+		filterInput
 		EntryID json.RawMessage `json:"entryId"`
 		WaitMs  json.RawMessage `json:"waitMs"`
 	}](w, r)
@@ -385,8 +383,9 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 		writeFailure(w, r, err)
 		return
 	}
-	if (input.Pattern == nil) == (input.EntryID == nil) {
-		writeFailure(w, r, invalidRequest("provide exactly one of pattern and entryId"))
+	hasFilter := input.Pattern != nil || input.Where != nil
+	if hasFilter == (input.EntryID != nil) {
+		writeFailure(w, r, invalidRequest("provide entryId or a filter with pattern, where, or both"))
 		return
 	}
 
@@ -396,14 +395,14 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 		return
 	}
 	var entryID string
-	var pattern json.RawMessage
+	var filter entryFilter
 	if input.EntryID != nil {
 		if err := json.Unmarshal(input.EntryID, &entryID); err != nil || entryID == "" {
 			writeFailure(w, r, invalidRequest("entryId must be a nonempty string"))
 			return
 		}
 	} else {
-		pattern, err = canonicalObject(input.Pattern, "pattern")
+		filter, err = input.parse()
 		if err != nil {
 			writeFailure(w, r, err)
 			return
@@ -411,9 +410,10 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 	}
 	inputs := struct {
 		Pattern json.RawMessage `json:"pattern,omitempty"`
+		Where   *entryClause    `json:"where,omitempty"`
 		EntryID string          `json:"entryId,omitempty"`
 		WaitMs  int64           `json:"waitMs"`
-	}{Pattern: pattern, WaitMs: wait.Milliseconds()}
+	}{Pattern: filter.pattern, Where: filter.where, WaitMs: wait.Milliseconds()}
 	if entryID != "" {
 		inputs.EntryID = strconv.Quote(entryID)
 		wait = 0
@@ -435,7 +435,7 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 		}
 	}
 	result, err := a.waitForEntry(r.Context(), access.ID, wait, func(ctx context.Context) (entry, error) {
-		return a.store.take(r.Context(), ctx, access, key, replayInputs, legacyInputs, entryID, pattern)
+		return a.store.take(r.Context(), ctx, access, key, replayInputs, legacyInputs, entryID, filter)
 	})
 	if wait > 0 && errors.Is(err, pgx.ErrNoRows) {
 		if archiveErr := a.store.checkArchive(r.Context(), access); archiveErr != nil {
@@ -447,11 +447,12 @@ func (a *api) take(w http.ResponseWriter, r *http.Request, access boardAccess) {
 
 var entryExpired = &apiError{http.StatusConflict, "entry_expired", "This entry's availability deadline has passed."}
 
-func takePattern(ctx context.Context, tx pgx.Tx, board string, pattern json.RawMessage) (entry, error) {
+func takePattern(ctx context.Context, tx pgx.Tx, board string, filter entryFilter) (entry, error) {
+	condition, args := filter.condition([]any{board, filter.pattern}, false)
 	for {
 		// Waiting on the first candidate preserves order if a concurrent take rolls back.
 		var id int64
-		err := tx.QueryRow(ctx, "SELECT id "+matchClause+"LIMIT 1 FOR UPDATE", board, pattern).Scan(&id)
+		err := tx.QueryRow(ctx, "SELECT id "+filterEntries+condition+entryOrder+"LIMIT 1 FOR UPDATE", args...).Scan(&id)
 		if err != nil {
 			return entry{}, err
 		}

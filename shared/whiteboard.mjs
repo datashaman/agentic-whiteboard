@@ -49,6 +49,14 @@ function checkedURL(url) {
 
 const jsonText = value => typeof value === 'string' ? value : JSON.stringify(value);
 
+function filterBody(pattern, where, waitMs) {
+  const fields = [];
+  if (pattern !== undefined) fields.push('"pattern":' + jsonText(pattern));
+  if (where !== undefined) fields.push('"where":' + jsonText(where));
+  if (waitMs) fields.push('"waitMs":' + waitMs);
+  return '{' + fields.join(',') + '}';
+}
+
 function query(params) {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
@@ -177,7 +185,7 @@ export class Whiteboard {
   take(target, options) {
     if ('entryId' in target) return mutate(this.#config, this.url + '/take', JSON.stringify({ entryId: target.entryId }), options);
     const waitMs = target.waitMs ?? 0;
-    const body = '{"pattern":' + jsonText(target.pattern) + (waitMs ? ',"waitMs":' + waitMs : '') + '}';
+    const body = filterBody(target.pattern, target.where, waitMs);
     return mutate(this.#config, this.url + '/take', body, options, waitMs);
   }
 
@@ -186,13 +194,13 @@ export class Whiteboard {
     return mutate(this.#config, url, '{}', { action: 'recover:' + entryId, ...options });
   }
 
-  read(pattern, { waitMs = 0, signal } = {}) {
-    const body = '{"pattern":' + jsonText(pattern) + (waitMs ? ',"waitMs":' + waitMs : '') + '}';
+  read(pattern, { where, waitMs = 0, signal } = {}) {
+    const body = filterBody(pattern, where, waitMs);
     return request(this.#config, this.url + '/read', { body, signal, waitMs });
   }
 
-  browse(pattern, { cursor, summary, view, issue, task, signal } = {}) {
-    return request(this.#config, this.url + '/browse' + query({ summary, view, cursor, issue, task }), { body: '{"pattern":' + jsonText(pattern) + '}', signal });
+  browse(pattern, { where, cursor, summary, view, issue, task, signal } = {}) {
+    return request(this.#config, this.url + '/browse' + query({ summary, view, cursor, issue, task }), { body: filterBody(pattern, where), signal });
   }
 
   history({ cursor, entryId, summary, issue, task, signal } = {}) {
