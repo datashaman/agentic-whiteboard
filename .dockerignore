@@ -4,6 +4,7 @@
 !go.sum
 !schema.sql
 !workflow.sql
+!subscriptions.sql
 !workflows/
 !workflows/**
 !schemas/

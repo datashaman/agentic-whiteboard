@@ -78,6 +78,7 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	mux.HandleFunc("POST /api/boards/{slug}/task-view", a.withPermission("manage", a.changeTaskView))
 	mux.HandleFunc("GET /api/boards/{slug}/overview", a.withPermission("read", a.overview))
 	a.workflowRoutes(mux)
+	a.subscriptionRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
 	})
@@ -137,7 +138,7 @@ func (a *api) board(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, r, err)
 		return
 	}
-	if err := a.workflowQueries(r.Context()).row(boardWorkflow, access.ID).Scan(&access.Workflow); err != nil {
+	if err := a.queries(r.Context()).row(boardWorkflow, access.ID).Scan(&access.Workflow); err != nil {
 		writeFailure(w, r, err)
 		return
 	}

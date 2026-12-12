@@ -42,7 +42,7 @@ func (a *api) operator(ctx context.Context, output io.Writer, args []string) err
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(782620435, 1)"); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, schemaSQL+workflowSQL); err != nil {
+			if _, err := tx.Exec(ctx, schemaSQL+workflowSQL+subscriptionsSQL); err != nil {
 				return err
 			}
 			return migrateUnicode(ctx, tx)

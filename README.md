@@ -133,6 +133,8 @@ go run . board reopen demo
 
 With Compose, use `docker compose exec whiteboard whiteboard board archive demo` and `docker compose exec whiteboard whiteboard board reopen demo`. An archived board pauses work mutations and token issuance through the browser or API. Managers can still revoke credentials. Entries, history, recovery links, and read access remain available. Reopening makes available entries claimable again. Taken entries can still be reposted explicitly.
 
+[Outbound subscriptions](docs/outbound-subscriptions.md) send signed webhooks for matching new entries.
+
 ## Connect an agent
 
 Open **Access** with a board token that has Manage permission. The list shows all board tokens, including those issued by the CLI, with their IDs, permissions, and latest Post or Take. Use **Issue token** to choose Read, Post, Take, or Manage. Copy `BOARD_TOKEN` when it is issued and copy the shared `BOARD_URL` from the Access page. Revoked tokens are hidden by default and their past Activity stays available. Manage allows issuing and revoking credentials. To revoke your current browser credential, sign in with another Manage token first. Boards created in the browser grant Manage to their initial token.

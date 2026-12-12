@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -68,4 +70,88 @@ func (s postgresEntries) repost(ctx context.Context, access boardAccess, key [32
 		}
 		return result, err
 	})
+}
+
+type databaseQueries struct {
+	row  func(string, ...any) pgx.Row
+	exec func(string, ...any) error
+}
+
+func (a *api) queries(ctx context.Context) databaseQueries {
+	if a.local != nil {
+		return databaseQueries{func(q string, args ...any) pgx.Row { return a.local.db.QueryRowContext(ctx, q, args...) }, func(q string, args ...any) error {
+			_, err := a.local.db.ExecContext(ctx, q, args...)
+			return err
+		}}
+	}
+	return databaseQueries{func(q string, args ...any) pgx.Row { return a.db.QueryRow(ctx, q, args...) }, func(q string, args ...any) error {
+		_, err := a.db.Exec(ctx, q, args...)
+		return err
+	}}
+}
+
+func (a *api) changeBoard(ctx context.Context, access boardAccess, activeOnly bool, change func(databaseQueries) error) error {
+	if a.local != nil {
+		tx, err := a.local.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		q := databaseQueries{func(query string, args ...any) pgx.Row { return tx.QueryRowContext(ctx, query, args...) }, func(query string, args ...any) error {
+			_, err := tx.ExecContext(ctx, query, args...)
+			return err
+		}}
+		var valid bool
+		if err := q.row("SELECT EXISTS (SELECT 1 FROM tokens WHERE board=$1 AND id=$2 AND NOT revoked)", access.ID, access.tokenID).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return unauthorized
+		}
+		if activeOnly {
+			if err := access.checkArchive(q.row(boardState, access.ID)); err != nil {
+				return err
+			}
+		}
+		if err := change(q); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	return pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
+		q := databaseQueries{func(query string, args ...any) pgx.Row { return tx.QueryRow(ctx, query, args...) }, func(query string, args ...any) error {
+			_, err := tx.Exec(ctx, query, args...)
+			return err
+		}}
+		var valid int64
+		err := q.row("SELECT id FROM tokens WHERE board=$1 AND id=$2 AND revoked_at IS NULL FOR SHARE", access.ID, access.tokenID).Scan(&valid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return unauthorized
+		}
+		if err != nil {
+			return err
+		}
+		// Serialize management edits and coordinate them with entry mutations.
+		if activeOnly {
+			if err := access.checkArchive(q.row(boardState+" FOR NO KEY UPDATE", access.ID)); err != nil {
+				return err
+			}
+		} else if err := q.row("SELECT slug FROM boards WHERE slug=$1 FOR NO KEY UPDATE", access.ID).Scan(new(string)); err != nil {
+			return err
+		}
+		return change(q)
+	})
+}
+
+func noQueryRows(err error) bool {
+	return errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows)
+}
+
+func (a *api) databaseTime(q databaseQueries) (time.Time, error) {
+	if a.local != nil {
+		return time.Now(), nil
+	}
+	var micros int64
+	err := q.row("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint").Scan(&micros)
+	return time.UnixMicro(micros), err
 }

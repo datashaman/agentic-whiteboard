@@ -39,7 +39,7 @@ func TestManagedDraftRunRecovery(t *testing.T) {
 	}
 	expire := func(id string) {
 		t.Helper()
-		q := (&api{local: f.local, db: f.db}).workflowQueries(ctx)
+		q := (&api{local: f.local, db: f.db}).queries(ctx)
 		run, err := getRun(q, "demo", id)
 		if err != nil {
 			t.Fatal(err)
