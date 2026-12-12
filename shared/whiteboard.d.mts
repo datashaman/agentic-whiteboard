@@ -94,7 +94,6 @@ export interface BoardEvent {
 
 export interface Overview {
   issues: unknown[];
-  events: BoardEvent[];
 }
 
 export interface EntryViewHeader { name: string; columns: string[] }
@@ -156,7 +155,7 @@ export class Whiteboard {
   history(options?: { cursor?: string; entryId?: string; summary?: boolean; issue?: string; task?: string; signal?: AbortSignal }): Promise<EventPage>;
   /** Includes entries already taken. */
   entry(id: string, options?: { signal?: AbortSignal }): Promise<Entry>;
-  overview(options?: { tasks?: boolean; issuesOnly?: boolean; signal?: AbortSignal }): Promise<Overview>;
+  overview(options?: { signal?: AbortSignal }): Promise<Overview>;
   tasks(options?: { cursor?: string; filter?: 'open' | 'result'; issue?: string; signal?: AbortSignal }): Promise<{
     cards: { entry: Entry; lane: 'available' | 'taken' | 'result'; actor: string; takenAt?: string }[];
     nextCursor?: string;

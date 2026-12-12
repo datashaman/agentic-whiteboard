@@ -963,3 +963,36 @@ func TestUnpairedSurrogateIdentity(t *testing.T) {
 		t.Fatal("repost lost migrated identity")
 	}
 }
+
+func TestOverviewListsDistinctIssues(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := f.token(t, "demo", "Worker", "post,read,take")
+	f.post(t, token, "a", `{"kind":"work","issue":"beta"}`)
+	f.post(t, token, "b", `{"kind":"work","issue":"beta"}`)
+	f.post(t, token, "c", `{"kind":"work","issue":42}`)
+	f.post(t, token, "d", `{"kind":"work","issue":true}`)
+	f.post(t, token, "e", `{"kind":"note"}`)
+	f.post(t, token, "f", `{"kind":"taken","issue":"alpha"}`)
+	f.call(t, "POST", "demo/take", token, "take", `{"pattern":{"kind":"taken"}}`, 200, nil)
+
+	for _, url := range []string{"demo/overview", "demo/overview?tasks=1", "demo/overview?issuesOnly=1"} {
+		var response map[string]json.RawMessage
+		f.call(t, "GET", url, token, "", "", 200, &response)
+		if _, ok := response["events"]; ok || len(response) != 1 {
+			t.Fatalf("%s: want only issues, got %v", url, response)
+		}
+		var issues []json.RawMessage
+		if err := json.Unmarshal(response["issues"], &issues); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, len(issues))
+		for i, issue := range issues {
+			got[i] = string(issue)
+		}
+		slices.Sort(got)
+		// Numbers keep their stored normalized form; clients normalize issue numbers themselves.
+		if want := []string{`"alpha"`, `"beta"`, `42e0`}; !slices.Equal(got, want) {
+			t.Fatalf("%s: issues %v, want %v", url, got, want)
+		}
+	}
+}

@@ -216,7 +216,7 @@ export class BoardView {
     const records = { cursor, summary: true, issue: issueFilter, task: task && JSON.stringify(task.id), signal };
     const scoped = Boolean(records.issue || records.task);
     const [overview, live, history, focused, tasks, head] = await Promise.all([
-      defaultBoardView(this.board) === 'tasks' ? this.reader.overview({ issuesOnly: true, signal }) : undefined,
+      defaultBoardView(this.board) === 'tasks' ? this.reader.overview({ signal }) : undefined,
       view === 'entries' ? this.reader.browse(pattern, { ...records, view: true, where }) : undefined,
       view === 'activity' ? (!scoped && firstPage) || this.reader.history(records) : undefined,
       focus ? this.reader.history({ entryId: focus.entryId, summary: true, signal }) : undefined,

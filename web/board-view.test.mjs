@@ -18,10 +18,7 @@ function deferred() {
 function viewWith(reader) {
   return new BoardView({
     details: async () => board,
-    overview: async options => {
-      assert.equal(options.issuesOnly, true);
-      return { issues: ['alpha', 'beta'], events: [] };
-    },
+    overview: async () => ({ issues: ['alpha', 'beta'] }),
     tasks: async () => ({ cards: [] }),
     history: async () => ({ events: [] }),
     browse: async () => ({ entries: [] }),
@@ -113,7 +110,7 @@ test('Activity checks stay quiet until History changes and defer if reading star
   const pending = view.checkActivity(signal, canApply);
   await overviewStarted.promise;
   idle = false;
-  overview.resolve({ issues: ['alpha'], events: [] });
+  overview.resolve({ issues: ['alpha'] });
   assert.equal(await pending, false);
   assert.equal(view.hasNewActivity, true);
   assert.deepEqual(view.activity, [recent]);

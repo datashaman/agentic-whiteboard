@@ -255,7 +255,7 @@ func (a *api) tasks(w http.ResponseWriter, r *http.Request, access boardAccess) 
 				var expires, taken *int64
 				err = rows.Scan(&e.ID, &payload, &posted, &expires, &card.Lane, &card.Actor, &taken)
 				if err == nil {
-					e.Payload, err = localSummary(payload, true)
+					e.Payload, err = localSummary(payload)
 					e.PostedAt = time.UnixMicro(posted).UTC()
 					if expires != nil {
 						value := time.UnixMicro(*expires).UTC()
