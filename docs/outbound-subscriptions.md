@@ -4,10 +4,10 @@ An outbound subscription sends new Posts and Reposts that match a board pattern 
 
 ## Register a subscription
 
-Send these requests to `/api/boards/{slug}/subscriptions` with a bearer token that has **Manage** permission for that board.
+Set `BOARD_URL` to the board API URL, such as `https://whiteboard.example.com/api/boards/demo`. Send these requests with a bearer token that has **Manage** permission for that board.
 
 ```sh
-curl -sS "$BOARD_URL/api/boards/$BOARD/subscriptions" \
+curl -sS "$BOARD_URL/subscriptions" \
   -H "Authorization: Bearer $MANAGE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"pattern":{"to":"alice"},"url":"https://relay.example.com/inbox"}'
