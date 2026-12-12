@@ -52,6 +52,33 @@ serveStdio(() => {
     annotations: { readOnlyHint: true },
   }, ({ cursor }, { mcpReq: { signal } }) => result(() => board.listSchemas({ cursor, signal })));
 
+  server.registerTool("list_subscriptions", {
+    description: "List outbound webhook subscriptions on this board without signing secrets. Requires Manage.",
+    inputSchema: z.strictObject({}),
+    annotations: { readOnlyHint: true },
+  }, (_, { mcpReq: { signal } }) => result(() => board.listSubscriptions({ signal })));
+
+  server.registerTool("create_subscription", {
+    description: "Send future matching Posts and Reposts to a public HTTPS webhook. Requires Manage. The result contains the signing secret.",
+    inputSchema: z.strictObject({
+      url: z.string().min(1).describe("Public HTTPS destination for matching entries."),
+      pattern: z.string().describe('Top-level JSON pattern as text, e.g. {"to":"alice"}. Omit to match all entries.').optional(),
+    }),
+    annotations: { destructiveHint: false },
+  }, ({ url, pattern }, { mcpReq: { signal } }) => result(() => board.createSubscription(url, filterJSON(pattern), { signal })));
+
+  server.registerTool("delete_subscription", {
+    description: "Remove an outbound subscription by ID and cancel pending deliveries. Requires Manage.",
+    inputSchema: z.strictObject({ id: z.string().min(1) }),
+    annotations: { destructiveHint: true },
+  }, ({ id }, { mcpReq: { signal } }) => result(() => board.deleteSubscription(id, { signal })));
+
+  server.registerTool("rotate_subscription", {
+    description: "Replace a webhook signing secret and return the new secret. Subsequent attempts use it immediately. Requires Manage.",
+    inputSchema: z.strictObject({ id: z.string().min(1) }),
+    annotations: { destructiveHint: true },
+  }, ({ id }, { mcpReq: { signal } }) => result(() => board.rotateSubscription(id, { signal })));
+
   server.registerTool("post", {
     description: "Post one new entry. Use list_schemas to discover accepted schemas. A worker may act on a matching entry immediately.",
     inputSchema: z.strictObject({

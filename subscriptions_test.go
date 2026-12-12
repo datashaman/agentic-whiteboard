@@ -49,6 +49,27 @@ func TestOutboundSubscriptionManagement(t *testing.T) {
 	}
 	f.call(t, "DELETE", path+"/"+created.ID, manager, "", "", http.StatusNoContent, nil)
 	f.call(t, "POST", path+"/"+created.ID+"/rotate", manager, "", "", http.StatusNotFound, nil)
+
+	const pattern = `{"priority":9007199254740993,"to":"alice"}`
+	raw := f.operator(t, "subscriptions", "create", "demo", "https://example.com/inbox", pattern)
+	var cliCreated outboundSubscription
+	if err := json.Unmarshal([]byte(raw), &cliCreated); err != nil ||
+		cliCreated.ID == "" || cliCreated.Secret == "" || string(cliCreated.Pattern) != pattern {
+		t.Fatalf("unexpected CLI subscription: %v", err)
+	}
+	var records []outboundSubscription
+	f.call(t, "GET", path, manager, "", "", http.StatusOK, &records)
+	if len(records) != 1 || records[0].ID != cliCreated.ID || records[0].Secret != "" || string(records[0].Pattern) != pattern {
+		t.Fatal("API did not list the subscription created through the CLI")
+	}
+	raw = f.operator(t, "subscriptions", "rotate", "demo", cliCreated.ID)
+	if err := json.Unmarshal([]byte(raw), &rotated); err != nil || rotated.Secret == "" || rotated.Secret == cliCreated.Secret {
+		t.Fatalf("CLI did not rotate the signing secret: %v", err)
+	}
+	f.operator(t, "subscriptions", "delete", "demo", cliCreated.ID)
+	if got := strings.TrimSpace(f.operator(t, "subscriptions", "list", "demo")); got != "[]" {
+		t.Fatal("CLI listed a deleted subscription")
+	}
 }
 
 type webhookReceiver func(*http.Request) (*http.Response, error)

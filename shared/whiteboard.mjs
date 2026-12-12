@@ -85,13 +85,13 @@ function client(token, options) {
   };
 }
 
-async function request(config, url, { body, signal, waitMs = 0, key, exact = true } = {}) {
+async function request(config, url, { body, signal, waitMs = 0, key, exact = true, method = body === undefined ? 'GET' : 'POST' } = {}) {
   const headers = new Headers({ Authorization: 'Bearer ' + config.token });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
   if (key) headers.set('Idempotency-Key', key);
   const timeout = AbortSignal.timeout(config.timeoutMs + waitMs);
   const response = await config.fetch(url, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers,
     body,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -246,6 +246,24 @@ export class Whiteboard {
 
   setTaskView(mode, { signal } = {}) {
     return request(this.#config, this.url + '/task-view', { body: JSON.stringify({ mode }), signal });
+  }
+
+  listSubscriptions({ signal } = {}) {
+    return request(this.#config, this.url + '/subscriptions', { signal });
+  }
+
+  createSubscription(url, pattern, { signal } = {}) {
+    const body = '{"url":' + JSON.stringify(url) +
+      (pattern === undefined ? '' : ',"pattern":' + jsonText(pattern)) + '}';
+    return request(this.#config, this.url + '/subscriptions', { body, signal });
+  }
+
+  deleteSubscription(id, { signal } = {}) {
+    return request(this.#config, this.url + '/subscriptions/' + encodeURIComponent(id), { method: 'DELETE', signal });
+  }
+
+  rotateSubscription(id, { signal } = {}) {
+    return request(this.#config, this.url + '/subscriptions/' + encodeURIComponent(id) + '/rotate', { method: 'POST', signal });
   }
 
   listSchemas({ cursor, signal } = {}) {

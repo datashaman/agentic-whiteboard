@@ -90,7 +90,7 @@ func (a *api) queries(ctx context.Context) databaseQueries {
 	}}
 }
 
-func (a *api) changeBoard(ctx context.Context, access boardAccess, activeOnly bool, change func(databaseQueries) error) error {
+func (a *api) changeBoard(ctx context.Context, board string, access *boardAccess, activeOnly bool, change func(databaseQueries) error) error {
 	if a.local != nil {
 		tx, err := a.local.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -101,16 +101,22 @@ func (a *api) changeBoard(ctx context.Context, access boardAccess, activeOnly bo
 			_, err := tx.ExecContext(ctx, query, args...)
 			return err
 		}}
-		var valid bool
-		if err := q.row("SELECT EXISTS (SELECT 1 FROM tokens WHERE board=$1 AND id=$2 AND NOT revoked)", access.ID, access.tokenID).Scan(&valid); err != nil {
-			return err
-		}
-		if !valid {
-			return unauthorized
-		}
-		if activeOnly {
-			if err := access.checkArchive(q.row(boardState, access.ID)); err != nil {
+		if access == nil {
+			if err := q.row("SELECT slug FROM boards WHERE slug=$1", board).Scan(new(string)); err != nil {
 				return err
+			}
+		} else {
+			var valid bool
+			if err := q.row("SELECT EXISTS (SELECT 1 FROM tokens WHERE board=$1 AND id=$2 AND NOT revoked)", board, access.tokenID).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return unauthorized
+			}
+			if activeOnly {
+				if err := access.checkArchive(q.row(boardState, board)); err != nil {
+					return err
+				}
 			}
 		}
 		if err := change(q); err != nil {
@@ -123,20 +129,22 @@ func (a *api) changeBoard(ctx context.Context, access boardAccess, activeOnly bo
 			_, err := tx.Exec(ctx, query, args...)
 			return err
 		}}
-		var valid int64
-		err := q.row("SELECT id FROM tokens WHERE board=$1 AND id=$2 AND revoked_at IS NULL FOR SHARE", access.ID, access.tokenID).Scan(&valid)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return unauthorized
-		}
-		if err != nil {
-			return err
-		}
-		// Serialize management edits and coordinate them with entry mutations.
-		if activeOnly {
-			if err := access.checkArchive(q.row(boardState+" FOR NO KEY UPDATE", access.ID)); err != nil {
+		if access != nil {
+			err := q.row("SELECT id FROM tokens WHERE board=$1 AND id=$2 AND revoked_at IS NULL FOR SHARE",
+				board, access.tokenID).Scan(new(int64))
+			if noQueryRows(err) {
+				return unauthorized
+			}
+			if err != nil {
 				return err
 			}
-		} else if err := q.row("SELECT slug FROM boards WHERE slug=$1 FOR NO KEY UPDATE", access.ID).Scan(new(string)); err != nil {
+		}
+		// Serialize management edits and coordinate them with entry mutations.
+		if activeOnly && access != nil {
+			if err := access.checkArchive(q.row(boardState+" FOR NO KEY UPDATE", board)); err != nil {
+				return err
+			}
+		} else if err := q.row("SELECT slug FROM boards WHERE slug=$1 FOR NO KEY UPDATE", board).Scan(new(string)); err != nil {
 			return err
 		}
 		return change(q)

@@ -34,7 +34,13 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = db.ExecContext(ctx, `
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS boards(slug TEXT PRIMARY KEY,name TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0,archive_generation INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS board_task_views(board TEXT PRIMARY KEY REFERENCES boards(slug),mode TEXT NOT NULL CHECK(mode IN ('off','typed','legacy')));
  CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY,board TEXT NOT NULL REFERENCES boards, actor TEXT NOT NULL, digest BLOB UNIQUE NOT NULL,permissions TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
@@ -50,7 +56,18 @@ func openLocal(ctx context.Context, path string) (*localStore, error) {
  CREATE INDEX IF NOT EXISTS board_history ON events(board,at DESC,id DESC);
  CREATE INDEX IF NOT EXISTS events_entry_operation ON events(board,entry_id,operation);
  CREATE INDEX IF NOT EXISTS events_token_activity ON events(board,token_id,at DESC);`+workflowSQL+subscriptionsSQL)
+	if err == nil {
+		var hasPatternJSON bool
+		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pragma_table_info('outbound_subscriptions') WHERE name='pattern_json')").Scan(&hasPatternJSON)
+		if err == nil && !hasPatternJSON {
+			_, err = tx.ExecContext(ctx, "ALTER TABLE outbound_subscriptions ADD COLUMN pattern_json text")
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
+		tx.Rollback()
 		db.Close()
 		return nil, err
 	}

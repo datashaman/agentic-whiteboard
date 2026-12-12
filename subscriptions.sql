@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS outbound_subscriptions (
     board text NOT NULL REFERENCES boards(slug),
     url text NOT NULL,
     pattern text NOT NULL,
+    pattern_json text,
     secret text NOT NULL
 );
 

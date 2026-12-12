@@ -159,7 +159,7 @@ func (a *api) installWorkflow(ctx context.Context, board, definition string) err
 const boardWorkflow = "SELECT coalesce((SELECT definition FROM board_workflows WHERE board=$1), '')"
 
 func (a *api) changeRun(ctx context.Context, access boardAccess, change func(databaseQueries, int64) error) error {
-	return a.changeBoard(ctx, access, true, func(q databaseQueries) error {
+	return a.changeBoard(ctx, access.ID, &access, true, func(q databaseQueries) error {
 		now, err := a.databaseTime(q)
 		if err != nil {
 			return err

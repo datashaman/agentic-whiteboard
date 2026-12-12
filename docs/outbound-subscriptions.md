@@ -21,6 +21,30 @@ The response includes the subscription's `id` and its signing `secret`. Save the
 
 Use a public HTTPS URL without user information or a fragment. The server checks resolved addresses before making each connection and refuses local, private, and other non-public addresses. It does not follow redirects.
 
+## Manage subscriptions from the CLI or MCP
+
+The operator CLI uses the same server database as `whiteboard serve`. Use the same `--config` or `DATABASE_URL` as the server. Run these commands with operator access on that installation.
+
+```sh
+whiteboard subscriptions create demo https://relay.example.com/inbox '{"to":"alice"}'
+whiteboard subscriptions list demo
+whiteboard subscriptions rotate demo SUBSCRIPTION_ID
+whiteboard subscriptions delete demo SUBSCRIPTION_ID
+```
+
+Pass the pattern as JSON text, or omit it to match every entry. Creation and rotation print the secret in the JSON result. Listing omits secrets. A successful delete prints nothing.
+
+The [MCP adapter](worker-integration.md) uses a board token with **Manage** permission for these tools.
+
+| Operation | Tool | Arguments |
+| --- | --- | --- |
+| Create | `create_subscription` | `url` and optional `pattern` as JSON text |
+| List | `list_subscriptions` | None |
+| Rotate the secret | `rotate_subscription` | `id` |
+| Delete | `delete_subscription` | `id` |
+
+Save the signing secret returned by creation or rotation for the receiver. Treat those MCP tool results as sensitive.
+
 ## Receive deliveries
 
 The server sends JSON with `board`, `deliveryId`, and `entry`. The `entry` contains the same ID, payload, and timestamps as a Post response. `X-Whiteboard-Signature` is `sha256=` followed by the lowercase hex HMAC-SHA256 of the raw request body, using the returned secret as UTF-8 text.

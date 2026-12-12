@@ -6,6 +6,12 @@ export type Payload = Record<string, unknown>;
 /** JSON object text, or a value to serialize. Pass text to keep numbers exactly as typed. */
 export type JSONObject = string | Payload;
 
+export interface OutboundSubscription {
+  id: string;
+  url: string;
+  pattern: Payload;
+}
+
 export interface Board {
   id: string;
   name: string;
@@ -160,6 +166,10 @@ export class Whiteboard {
     cards: { entry: Entry; lane: 'available' | 'taken' | 'result'; actor: string; takenAt?: string }[];
     nextCursor?: string;
   }>;
+  listSubscriptions(options?: { signal?: AbortSignal }): Promise<OutboundSubscription[]>;
+  createSubscription(url: string, pattern?: JSONObject, options?: { signal?: AbortSignal }): Promise<OutboundSubscription & { secret: string }>;
+  deleteSubscription(id: string, options?: { signal?: AbortSignal }): Promise<null>;
+  rotateSubscription(id: string, options?: { signal?: AbortSignal }): Promise<{ secret: string }>;
   listSchemas(options?: { cursor?: string; signal?: AbortSignal }): Promise<SchemaPage>;
   setStrict(strict: boolean, options?: { signal?: AbortSignal }): Promise<null>;
   entryView(options?: { signal?: AbortSignal }): Promise<Payload | null>;
