@@ -23,7 +23,7 @@ type boardAccess struct {
 	Permissions       []string `json:"permissions"`
 	Archived          bool     `json:"archived"`
 	LocalFiles        bool     `json:"localFiles,omitempty"`
-	TaskView          string   `json:"taskView"`
+	TaskView          string   `json:"taskView,omitempty"`
 	Strict            bool     `json:"strict"`
 	Workflow          string   `json:"workflow,omitempty"`
 	tokenID           int64
@@ -74,8 +74,10 @@ func (a *api) handler(webDir string, creation *boardCreation) http.Handler {
 	mux.HandleFunc("POST /api/boards/{slug}/schema-policy", a.withPermission("manage", a.changeSchemaPolicy))
 	mux.HandleFunc("GET /api/boards/{slug}/entry-view", a.withPermission("read", a.getEntryView, "manage"))
 	mux.HandleFunc("POST /api/boards/{slug}/entry-view", a.withPermission("manage", a.setEntryView))
-	mux.HandleFunc("GET /api/boards/{slug}/tasks", a.withPermission("read", a.tasks))
-	mux.HandleFunc("POST /api/boards/{slug}/task-view", a.withPermission("manage", a.changeTaskView))
+	if applicationPresets {
+		mux.HandleFunc("GET /api/boards/{slug}/tasks", a.withPermission("read", a.tasks))
+		mux.HandleFunc("POST /api/boards/{slug}/task-view", a.withPermission("manage", a.changeTaskView))
+	}
 	mux.HandleFunc("GET /api/boards/{slug}/overview", a.withPermission("read", a.overview))
 	a.workflowRoutes(mux)
 	a.subscriptionRoutes(mux)
@@ -138,7 +140,11 @@ func (a *api) board(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, r, err)
 		return
 	}
-	if err := a.queries(r.Context()).row(boardWorkflow, access.ID).Scan(&access.Workflow); err != nil {
+	if !applicationPresets {
+		access.TaskView = ""
+	}
+	access.Workflow, err = a.workflowDefinitionID(r.Context(), access.ID)
+	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}

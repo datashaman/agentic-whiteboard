@@ -1,3 +1,5 @@
+//go:build !linda
+
 package main
 
 import (
@@ -9,6 +11,11 @@ import (
 	"testing"
 	"time"
 )
+
+func TestManagedDraftRunRecoverySQLite(t *testing.T) {
+	t.Setenv("WHITEBOARD_TEST_BACKEND", "sqlite")
+	TestManagedDraftRunRecovery(t)
+}
 
 func TestManagedDraftRunRecovery(t *testing.T) {
 	f := newAPIFixture(t)

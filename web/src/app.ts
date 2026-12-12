@@ -613,6 +613,7 @@ function render(session: Session) {
   element('open-token-dialog').hidden = board.archived;
   element('open-schema-dialog').hidden = board.archived;
   registerSchema.disabled = board.archived || session.mutating;
+  element('task-view-settings').hidden = board.taskView === undefined;
   const savedMode = board.taskView ?? 'off';
   if (taskViewMode.dataset.saved !== JSON.stringify([board.id, savedMode])) {
     taskViewMode.value = savedMode;

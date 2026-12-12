@@ -1,3 +1,5 @@
+//go:build !linda
+
 package main
 
 import (
@@ -166,6 +168,12 @@ func (a *api) installWorkflow(ctx context.Context, board, definition string) err
 
 const boardWorkflow = "SELECT coalesce((SELECT definition FROM board_workflows WHERE board=$1), '')"
 
+func (a *api) workflowDefinitionID(ctx context.Context, board string) (string, error) {
+	var definition string
+	err := a.queries(ctx).row(boardWorkflow, board).Scan(&definition)
+	return definition, err
+}
+
 func (a *api) changeRun(ctx context.Context, access boardAccess, change func(databaseQueries, int64) error) error {
 	return a.changeBoard(ctx, access.ID, &access, true, func(q databaseQueries) error {
 		now, err := a.databaseTime(q)
@@ -234,8 +242,8 @@ func (a *api) workflowRoutes(mux *http.ServeMux) {
 }
 
 func (a *api) getWorkflow(w http.ResponseWriter, r *http.Request, access boardAccess) {
-	var definition string
-	if err := a.queries(r.Context()).row(boardWorkflow, access.ID).Scan(&definition); err != nil {
+	definition, err := a.workflowDefinitionID(r.Context(), access.ID)
+	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}

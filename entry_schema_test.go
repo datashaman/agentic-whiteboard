@@ -41,9 +41,11 @@ func TestStrictBoardSchemaPolicy(t *testing.T) {
 	legacyRepost := "demo/entries/" + legacy.ID + "/repost"
 	f.call(t, "POST", legacyRepost, worker, "legacy-repost", `{}`, 400, nil)
 
-	builtIn := f.post(t, worker, "fresh", `{"schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"t","text":"Ok"}`)
-	f.call(t, "POST", "demo/take", worker, "take-typed", fmt.Sprintf(`{"entryId":%q}`, builtIn.ID), 200, nil)
-	f.call(t, "POST", "demo/entries/"+builtIn.ID+"/repost", worker, "typed-repost", `{}`, 201, nil)
+	if applicationPresets {
+		builtIn := f.post(t, worker, "fresh", `{"schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"t","text":"Ok"}`)
+		f.call(t, "POST", "demo/take", worker, "take-typed", fmt.Sprintf(`{"entryId":%q}`, builtIn.ID), 200, nil)
+		f.call(t, "POST", "demo/entries/"+builtIn.ID+"/repost", worker, "typed-repost", `{}`, 201, nil)
+	}
 	f.call(t, "POST", "demo/schemas", manager, "", `{"id":"board/test@1","definition":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}}`, 201, nil)
 	f.call(t, "POST", "demo/entries", worker, "custom", `{"payload":{"schema":"board/test@1","text":7}}`, 400, nil)
 	f.post(t, worker, "custom", `{"schema":"board/test@1","text":"Ok"}`)
@@ -82,6 +84,9 @@ func TestTypedBugTriageRoundTrip(t *testing.T) {
 }
 
 func TestDraftReviewEntrySchema(t *testing.T) {
+	if !applicationPresets {
+		t.Skip("requires the built-in schema catalog")
+	}
 	f := newAPIFixture(t)
 	_, token := f.token(t, "demo", "Reviewer", "post,read,take")
 	const typed = `{"schema":"whiteboard/draft-review-work@1","kind":"work","action":"review-draft","task":"release","text":"Ready.","issue":9007199254740993}`
@@ -120,6 +125,9 @@ func TestDraftReviewEntrySchema(t *testing.T) {
 }
 
 func TestArtifactAcceptanceSchema(t *testing.T) {
+	if !applicationPresets {
+		t.Skip("requires the built-in schema catalog")
+	}
 	f := newAPIFixture(t)
 	_, token := f.token(t, "demo", "Reviewer", "post,read")
 	const payload = `{"schema":"whiteboard/artifact-acceptance@1","kind":"acceptance","task":"draft","sourceEntryId":"1","report":{"uri":"http://127.0.0.1:8080/files/demo/report.txt"}}`
@@ -156,7 +164,7 @@ func TestBoardSchemaRegistration(t *testing.T) {
 	if len(listed.Schemas) != 2 || listed.Schemas[0].ID != "board/bug-report@1" || listed.Schemas[1].ID != "board/bug-report@2" || !strings.Contains(string(listed.Schemas[0].Definition), "9007199254740993") {
 		t.Fatalf("unexpected persisted schemas: %+v", listed)
 	}
-	if len(listed.BuiltInSchemas) == 0 || listed.BuiltInSchemas[0].ID != "whiteboard/artifact-acceptance@1" || !strings.Contains(string(listed.BuiltInSchemas[0].Definition), "sourceEntryId") {
+	if applicationPresets && (len(listed.BuiltInSchemas) == 0 || listed.BuiltInSchemas[0].ID != "whiteboard/artifact-acceptance@1" || !strings.Contains(string(listed.BuiltInSchemas[0].Definition), "sourceEntryId")) {
 		t.Fatalf("unexpected built-in schema catalog: %+v", listed.BuiltInSchemas)
 	}
 	listed = schemaPage{}

@@ -8,6 +8,8 @@ A shared, Linda-style whiteboard for people and agents. Participants post JSON o
 
 Extract the `whiteboard` executable from a **Standalone binaries** workflow artifact for your operating system and architecture. From source, `make standalone` builds the equivalent executable at `dist/whiteboard`. The binary includes SQLite and the browser UI.
 
+To build the Linda profile from source, run `npm --prefix web ci`, `npm --prefix web run build`, and `go build -tags bundled,linda -o whiteboard .`. The Linda profile omits managed Runs, the Tasks preset, and the built-in job schemas. Post, Read, Take, Activity, and board-registered schemas work as usual. On boards that do not require a schema, `whiteboard/…` values are ordinary strings in this profile. Use the standard build to run the bundled examples that require these features.
+
 Run these commands in your project directory with `DATABASE_URL` unset. Save the token printed by the second command.
 
 ```sh
