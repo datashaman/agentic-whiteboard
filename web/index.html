@@ -168,6 +168,15 @@
         </div>
         <p id="token-status" class="hint" role="status" hidden></p>
         <ul id="token-list" class="list file-list" aria-label="Board tokens"></ul>
+        <section id="subscriptions-panel" class="stack" aria-labelledby="subscriptions-heading">
+          <div class="controls subscription-toolbar">
+            <h2 id="subscriptions-heading">Outbound webhooks</h2>
+            <button id="open-subscription-dialog" type="button" class="primary" aria-haspopup="dialog">Add webhook</button>
+          </div>
+          <p id="subscriptions-status" class="hint" role="status" hidden></p>
+          <p id="subscriptions-error" class="notice error" role="alert" hidden></p>
+          <ul id="subscriptions-list" class="list file-list" aria-label="Webhook subscriptions"></ul>
+        </section>
       </section>
       <section id="schemas" class="record-view stack" aria-label="Schemas" hidden>
         <div class="controls" id="task-view-settings">
@@ -302,6 +311,40 @@
           <span id="token-copy-status" class="hint" role="status" hidden></span>
           <button id="copy-issued-token-value" type="button">Copy BOARD_TOKEN</button>
           <button id="clear-issued-token-value" type="button" class="primary">Done</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="subscription-dialog" class="sheet" aria-labelledby="subscription-dialog-title">
+    <div class="stack">
+      <h2 id="subscription-dialog-title">Add webhook</h2>
+      <p id="subscription-error" class="notice error" role="alert" hidden></p>
+      <form id="subscription-form" class="stack">
+        <div class="stack field">
+          <label for="subscription-url">Destination URL</label>
+          <input id="subscription-url" type="url" maxlength="2048" placeholder="https://relay.example.com/inbox" autocomplete="off" spellcheck="false" required autofocus>
+        </div>
+        <div class="stack field">
+          <label for="subscription-pattern">Entry pattern (optional)</label>
+          <textarea id="subscription-pattern" rows="3" spellcheck="false" placeholder='{"to":"alice"}' aria-describedby="subscription-pattern-hint"></textarea>
+          <p id="subscription-pattern-hint" class="hint">Use a JSON object with top-level values. Leave it empty to send all new Posts and Reposts.</p>
+        </div>
+        <div class="controls dialog-actions">
+          <button id="cancel-subscription" type="button">Cancel</button>
+          <button id="create-subscription" type="submit" class="primary">Add webhook</button>
+        </div>
+      </form>
+      <div id="subscription-secret-result" class="stack" hidden>
+        <p>Save this secret in the webhook receiver. It is shown once.</p>
+        <div class="stack field">
+          <label for="subscription-secret">Signing secret</label>
+          <input id="subscription-secret" readonly autocomplete="off">
+        </div>
+        <div class="controls dialog-actions">
+          <span id="subscription-copy-status" class="hint" role="status" hidden></span>
+          <button id="copy-subscription-secret" type="button">Copy signing secret</button>
+          <button id="done-subscription" type="button" class="primary">Done</button>
         </div>
       </div>
     </div>

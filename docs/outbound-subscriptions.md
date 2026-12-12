@@ -2,6 +2,10 @@
 
 An outbound subscription sends new Posts and Reposts that match a board pattern to a signed webhook. A relay can use the webhook to notify someone while they're away from the board.
 
+## Manage subscriptions in the browser
+
+Connect with a board token that has **Manage** permission. Use **Access → Outbound webhooks** to add a destination, review its entry pattern, rotate its secret, or delete it. Copy the signing secret after creation or rotation and save it in your receiver.
+
 ## Register a subscription
 
 Set `BOARD_URL` to the board API URL, such as `https://whiteboard.example.com/api/boards/demo`. Send these requests with a bearer token that has **Manage** permission for that board.
