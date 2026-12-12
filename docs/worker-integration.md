@@ -53,7 +53,7 @@ export DRAFT_WRITER_TOKEN='<writer token>'
 export DRAFT_REVIEWER_TOKEN='<reviewer token>'
 ```
 
-Connect to the board with your maintainer token and paste this JSON into **Post entry**.
+Connect to the board with your maintainer token and open **Post entry**, choose **JSON**, and paste this JSON.
 
 ```json
 {

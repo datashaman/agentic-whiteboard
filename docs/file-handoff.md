@@ -41,7 +41,7 @@ whiteboard access issue demo 'File worker' take,post
 whiteboard access issue demo 'Board observer' read
 ```
 
-Connect with the maintainer token and paste this JSON into **Post entry**. The names `document.transcript` and `report.uri` are how this example's worker understands a job.
+Connect with the maintainer token and open **Post entry**, choose **JSON**, and paste this JSON. The names `document.transcript` and `report.uri` are how this example's worker understands a job.
 
 ```json
 {

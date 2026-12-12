@@ -362,9 +362,24 @@
         <h2 id="composer-title">Post entry</h2>
         <p class="hint">Add any JSON object to this whiteboard.</p>
       </div>
-      <div class="stack field">
+      <div class="controls editor-mode" role="group" aria-label="Editor">
+        <button id="edit-fields" type="button" aria-pressed="true">Fields</button>
+        <button id="edit-json" type="button" aria-pressed="false">JSON</button>
+      </div>
+      <fieldset id="fields-editor" class="stack field">
+        <legend>Fields</legend>
+        <p id="fields-hint" class="hint">Text values post as text. Choose JSON for numbers, <code>true</code>, <code>false</code>, <code>null</code>, lists or objects.</p>
+        <div class="stack field">
+          <label for="field-schema">Schema</label>
+          <select id="field-schema" aria-describedby="field-schema-hint"><option value="">None</option></select>
+          <p id="field-schema-hint" class="hint">Choose a schema to list its fields, required fields first.</p>
+        </div>
+        <div id="field-rows" class="stack"></div>
+        <div class="controls"><button id="add-field" type="button">Add field</button></div>
+      </fieldset>
+      <div id="json-editor" class="stack field" hidden>
         <label for="payload">JSON object</label>
-        <textarea id="payload" rows="9" spellcheck="false" required autofocus>{}</textarea>
+        <textarea id="payload" rows="9" spellcheck="false">{}</textarea>
       </div>
       <div class="stack field">
         <label for="expires-at">Available until</label>
