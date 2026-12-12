@@ -101,6 +101,20 @@ For human acceptance, open the result's report with the reviewer login and check
 {"schema":"whiteboard/artifact-acceptance@1","kind":"acceptance","task":"draft-review-demo","title":"Accepted reviewed draft","sourceEntryId":"11","report":{"uri":"https://127.0.0.1:8443/report-example.txt"}}
 ```
 
+### Ask an external participant to confirm the report
+
+Use the [file acceptance coordinator](../examples/linda-file-acceptance.mjs) to record approval through the Linda API. Give the process a board token with Read and Post access, and set separate `LINDA_OPERATOR_TOKEN` and `LINDA_APPROVER_TOKEN` credentials as in the [coordinator instructions](worker-integration.md#follow-the-coordinators-actions).
+
+```sh
+export BOARD_URL='http://127.0.0.1:8080/api/boards/demo'
+export BOARD_TOKEN='<file acceptance board token>'
+node examples/linda-file-acceptance.mjs acceptance.db '<file result entry ID>'
+```
+
+Inspect `http://127.0.0.1:8082/run` with the approver credential. Follow **Delegate**, describe what the participant should inspect, and follow the [one-shot duty instructions](worker-integration.md#delegate-one-duty). Share the report through the filestore or another channel the participant can access. The token grants the **Confirm** action for this file result.
+
+After confirmation, find **Accepted report** in Activity. Its source link returns to the exact file result. If the board couldn’t record the acceptance, the confirmation stays in the coordinator’s database. Use the operator credential to follow **Retry** once the board is available.
+
 ## Restore the board and filestore together
 
 Use a disposable source stack containing an acceptance and an unlinked upload from the interruption drill above. Record the acceptance ID, the board token, the reviewer login and the trusted filestore certificate. Save the accepted file's SHA-256 and the names and hashes of the unlinked uploads. Keep the credentials and backup directory private. The archive includes the filestore's TLS private key.
