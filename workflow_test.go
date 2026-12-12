@@ -86,42 +86,55 @@ func TestManagedDraftRunRecovery(t *testing.T) {
 	call(first, "complete", map[string]string{"attempt": stalled, "output": "Late original"}, 409, nil)
 	expire(id)
 	f.call(t, "GET", "demo/runs/next?step=review", replacement, "", "", 204, nil)
-	var blocked struct {
-		Status    string
-		Retryable bool
-	}
-	f.call(t, "GET", runPath, manager, "", "", 200, &blocked)
-	if blocked.Status != "blocked" || !blocked.Retryable {
-		t.Fatalf("expected retryable blocked run: %+v", blocked)
-	}
-	call(reader, "retry", map[string]string{"attempt": second}, 403, nil)
-	call(manager, "retry", map[string]string{"attempt": second}, 204, nil)
-	call(manager, "retry", map[string]string{"attempt": second}, 204, nil)
-	call(replacement, "claim", map[string]string{"attempt": final, "step": "review"}, 200, nil)
-	call(replacement, "complete", map[string]string{"attempt": final, "output": "Replacement result"}, 204, nil)
-	checkDecisions := func(token string, want []runDecisionAction) {
+	checkRetry := func(token, status string, retryable bool, want *runActionOffer) {
 		t.Helper()
 		var response struct {
-			Actions []runDecisionAction `json:"decisionActions"`
+			Status      string
+			Retryable   bool
+			RetryAction *runActionOffer
+		}
+		f.call(t, "GET", runPath, token, "", "", 200, &response)
+		if response.Status != status || response.Retryable != retryable || !reflect.DeepEqual(response.RetryAction, want) {
+			t.Fatalf("status = %q, retryable = %v, retry action = %+v; want %q, %v, %+v",
+				response.Status, response.Retryable, response.RetryAction, status, retryable, want)
+		}
+	}
+	retry := &runActionOffer{"retry", second, []runDecisionInput{}}
+	checkRetry(manager, "blocked", true, retry)
+	checkRetry(reader, "blocked", true, nil)
+	f.operator(t, "board", "archive", "demo")
+	checkRetry(manager, "blocked", true, nil)
+	f.operator(t, "board", "reopen", "demo")
+	call(manager, "retry", map[string]string{"attempt": stalled}, 409, nil)
+	call(reader, "retry", map[string]string{"attempt": second}, 403, nil)
+	call(manager, retry.Action, map[string]string{"attempt": retry.Attempt}, 204, nil)
+	call(manager, retry.Action, map[string]string{"attempt": retry.Attempt}, 204, nil)
+	checkRetry(manager, "queued", false, nil)
+	call(replacement, "claim", map[string]string{"attempt": final, "step": "review"}, 200, nil)
+	call(replacement, "complete", map[string]string{"attempt": final, "output": "Replacement result"}, 204, nil)
+	checkDecisions := func(token string, want []runActionOffer) {
+		t.Helper()
+		var response struct {
+			Actions []runActionOffer `json:"decisionActions"`
 		}
 		f.call(t, "GET", runPath, token, "", "", 200, &response)
 		if !reflect.DeepEqual(response.Actions, want) {
 			t.Fatalf("decision actions = %+v, want %+v", response.Actions, want)
 		}
 	}
-	checkDecisions(manager, []runDecisionAction{
+	checkDecisions(manager, []runActionOffer{
 		{"approve", final, []runDecisionInput{}},
 		{"request-changes", final, []runDecisionInput{{"reason", true}, {"text", false}}},
 	})
-	checkDecisions(reader, []runDecisionAction{})
+	checkDecisions(reader, []runActionOffer{})
 	f.operator(t, "board", "archive", "demo")
-	checkDecisions(manager, []runDecisionAction{})
+	checkDecisions(manager, []runActionOffer{})
 	f.operator(t, "board", "reopen", "demo")
 	call(manager, "decision", map[string]string{"attempt": stalled, "action": "approve"}, 409, nil)
 	call(reader, "decision", map[string]string{"attempt": final, "action": "approve"}, 403, nil)
 	call(manager, "decision", map[string]string{"attempt": final, "action": "approve"}, 204, nil)
 	call(manager, "decision", map[string]string{"attempt": final, "action": "approve"}, 204, nil)
-	checkDecisions(manager, []runDecisionAction{})
+	checkDecisions(manager, []runActionOffer{})
 	call(manager, "decision", map[string]string{"attempt": final, "action": "request-changes", "reason": "Stale decision"}, 409, nil)
 	var done workflowRun
 	f.call(t, "GET", runPath, manager, "", "", 200, &done)

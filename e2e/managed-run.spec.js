@@ -8,8 +8,8 @@ import { Whiteboard } from "../shared/whiteboard.mjs";
 const exec = promisify(execFile);
 const script = fileURLToPath(new URL("../examples/managed-draft-worker.mjs", import.meta.url));
 
-test("a replacement reviewer finishes an interrupted run and the editor approves the exact artifact", async ({ page }) => {
-  test.setTimeout(45_000);
+test("the editor retries an interrupted review and approves the exact artifact", async ({ page }) => {
+  test.setTimeout(60_000);
   const env = process.env;
   const path = "/boards/" + env.WHITEBOARD_E2E_WORKFLOW_BOARD;
   const url = env.WHITEBOARD_E2E_URL + "/api" + path;
@@ -40,6 +40,13 @@ test("a replacement reviewer finishes an interrupted run and the editor approves
   const stalled = (await manager.run(id)).active;
   await expect(replacement.nextRun("review")).resolves.toBeNull();
   await expect.poll(() => replacement.nextRun("review"), { timeout: 20_000, intervals: [500] }).toEqual({ id });
+  await expect(worker("review", env.WHITEBOARD_E2E_WORKFLOW_REPLACEMENT, "--stop-after-claim")).rejects.toMatchObject({
+    code: 1, stderr: expect.stringContaining("Stopped after claiming work"),
+  });
+  const retry = page.getByRole("button", { name: "Retry step", exact: true });
+  await expect(retry).toBeVisible({ timeout: 20_000 });
+  await retry.click();
+  await expect(retry).toBeHidden();
   await worker("review", env.WHITEBOARD_E2E_WORKFLOW_REPLACEMENT);
   await expect(original.runAction(id, "complete", { attempt: stalled, output: "stale output" })).rejects.toMatchObject({
     status: 409, code: "claim_expired",

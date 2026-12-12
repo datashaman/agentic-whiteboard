@@ -845,7 +845,7 @@ async function loadRuns(session: Session, signal: AbortSignal) {
   if (signal.aborted) return;
   message(runStatus);
   const state = JSON.stringify([run.id, run.status, run.stage, session.view.board.archived,
-    run.attempts.map(item => [item.id, item.ended, item.retry?.at, item.decision?.at]), run.decisionActions]);
+    run.attempts.map(item => [item.id, item.ended, item.retry?.at, item.decision?.at]), run.decisionActions, run.retryAction]);
   if (state !== runDetail.dataset.state) {
     runDetail.dataset.state = state;
     runDetail.dataset.id = run.id;
@@ -869,10 +869,11 @@ function renderRun(session: Session, run: WorkflowRun) {
   const review = run.attempts.find(item => item.id === run.review);
   const stage = runStage[run.stage];
   const decisions = run.decisionActions ?? [];
+  const retry = run.retryAction;
   const statusText = {
     queued: attempt ? 'An attempt expired. Waiting for another worker.' : 'Waiting for a worker.',
     running: 'In progress · ' + attempt?.actor,
-    blocked: run.retryable ? 'Both attempts expired. Retry to put this step back in the queue.' : 'This run reached its attempt limit.',
+    blocked: run.retryable ? 'Both attempts expired.' : 'This run reached its attempt limit.',
     approval: manage || decisions.length ? '' : 'A board manager can make the decision.',
     approved: 'Approved by ' + review?.decision?.actor,
   }[run.status];
@@ -904,9 +905,9 @@ function renderRun(session: Session, run: WorkflowRun) {
       }));
     }
   }
-  if (manage && run.retryable && attempt) {
+  if (retry) {
     controls.append(button('Retry step', control => {
-      void runOperation(session, control, () => session.api.runAction(run.id, 'retry', { attempt: attempt.id }));
+      void runOperation(session, control, () => session.api.runAction(run.id, retry.action, { attempt: retry.attempt }));
     }, 'primary'));
   }
   if (run.status !== 'approval' && controls.children.length) outcome.append(controls);

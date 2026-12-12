@@ -31,6 +31,8 @@ export interface WorkflowDefinition {
   id: string;
   name: string;
   steps: { id: WorkflowStep; label: string; output: string; next: RunStage }[];
+  decisions: { action: RunDecisionAction['action']; from: RunStage; to: RunStage; inputs: RunDecisionAction['inputs'] }[];
+  terminalStates: RunStage[];
   schema: Payload;
   outputSchema: Payload;
 }
@@ -66,6 +68,7 @@ export interface RunDecisionAction {
 }
 export interface WorkflowRun extends RunSummary {
   decisionActions: RunDecisionAction[];
+  retryAction?: { action: 'retry'; attempt: string; inputs: [] };
   retryable: boolean;
   asOf: number;
   actor: string;

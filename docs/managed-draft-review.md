@@ -1,6 +1,6 @@
 # Run a managed draft review
 
-This workflow gives a draft one run URL from submission through approval. A writer revises it, a reviewer posts feedback, and a board manager approves the exact revised text or sends the run back to the writer. The [versioned definition](../workflows/draft-review-v1.json) supplies the input and output schemas and the step order. Install it per board to enable the Runs view.
+This workflow gives a draft one run URL from submission through approval. A writer revises it, a reviewer posts feedback, and a board manager approves the exact revised text or sends the run back to the writer. The [versioned definition](../workflows/draft-review-v1.json) declares the input and output schemas, step order, approval branches, and terminal state. Install it per board to enable the Runs view.
 
 ## Set up a board and two workers
 
@@ -57,7 +57,9 @@ Use the usual board API URL and bearer token. Under that URL:
 | Retry a blocked step | `POST /runs/{id}/retry` with the last expired `attempt` | Manage |
 | Download a draft | `GET /runs/{id}/artifacts/{attempt}` with a completed writer attempt ID | Read or Manage |
 
-The run detail includes `decisionActions` for the caller. Each action includes the decision name, the current review attempt ID, and an `inputs` list marking required fields. Approval has no inputs. Requesting changes needs a reason and accepts an optional replacement draft. Send the advertised `action` and `attempt` to the decision endpoint along with any input values. The server rechecks availability when it receives the decision.
+The run detail includes `decisionActions` for the caller. Each action includes the decision name, the current review attempt ID, and an `inputs` list marking required fields. Approval has no inputs. Requesting changes needs a reason and accepts an optional replacement draft. Send the advertised `action` and `attempt` to the decision endpoint along with any input values.
+
+When the caller can retry a blocked run, the detail includes `retryAction` with the action name, the expired attempt ID, and an empty `inputs` list. Send its `attempt` to the retry endpoint. The `retryable` flag describes the run's state and does not account for the caller's permissions or board archiving. The server rechecks availability when it receives either action.
 
 Discovery returns HTTP 204 if no work is ready. Multiple workers can discover the same run and only one can claim it. A claim returns the draft text, any change notes, the lease deadline, and a suggested renewal interval. Time values are Unix milliseconds. Reuse the same run and attempt UUIDs and request bodies after a lost response. A successful completion with the same attempt and output can be replayed after the step advances. The worker token must match the claim.
 

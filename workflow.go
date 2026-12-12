@@ -45,10 +45,18 @@ type workflowStep struct {
 	Next string `json:"next"`
 }
 
+type workflowDecision struct {
+	Action string             `json:"action"`
+	From   string             `json:"from"`
+	To     string             `json:"to"`
+	Inputs []runDecisionInput `json:"inputs"`
+}
 type workflowDefinition struct {
-	Steps        []workflowStep  `json:"steps"`
-	Schema       json.RawMessage `json:"schema"`
-	OutputSchema json.RawMessage `json:"outputSchema"`
+	Steps          []workflowStep     `json:"steps"`
+	Decisions      []workflowDecision `json:"decisions"`
+	TerminalStates []string           `json:"terminalStates"`
+	Schema         json.RawMessage    `json:"schema"`
+	OutputSchema   json.RawMessage    `json:"outputSchema"`
 }
 
 var draftWorkflow = sync.OnceValue(func() workflowDefinition {
@@ -124,7 +132,7 @@ func (r *workflowRun) leaseUntil() *int64 {
 
 func workflowRunStatus(stage string, leaseUntil, readyAt *int64, now int64) string {
 	switch {
-	case stage == "approval" || stage == "approved":
+	case stage == "approval" || slices.Contains(draftWorkflow().TerminalStates, stage):
 		return stage
 	case leaseUntil != nil && *leaseUntil > now:
 		return "running"
@@ -391,6 +399,12 @@ func (a *api) showRun(w http.ResponseWriter, r *http.Request, access boardAccess
 	}
 	status := run.status(now)
 	actions := run.availableDecisions(access)
+	active := run.attempt(run.Active)
+	retryable := run.canRetry(active, now)
+	var retryAction *runActionOffer
+	if retryable && !access.Archived && slices.Contains(access.Permissions, "manage") {
+		retryAction = &runActionOffer{"retry", active.ID, []runDecisionInput{}}
+	}
 	run.Creator = 0
 	for i := range run.Attempts {
 		attempt := &run.Attempts[i]
@@ -404,11 +418,12 @@ func (a *api) showRun(w http.ResponseWriter, r *http.Request, access boardAccess
 	}
 	writeJSON(w, 200, struct {
 		*workflowRun
-		Status          string              `json:"status"`
-		AsOf            int64               `json:"asOf"`
-		Retryable       bool                `json:"retryable"`
-		DecisionActions []runDecisionAction `json:"decisionActions"`
-	}{run, status, now, status == "blocked" && run.Active != "" && len(run.Attempts) < workflowHistoryLimit, actions})
+		Status          string           `json:"status"`
+		AsOf            int64            `json:"asOf"`
+		Retryable       bool             `json:"retryable"`
+		DecisionActions []runActionOffer `json:"decisionActions"`
+		RetryAction     *runActionOffer  `json:"retryAction,omitempty"`
+	}{run, status, now, retryable, actions, retryAction})
 }
 
 type runDecisionInput struct {
@@ -416,30 +431,33 @@ type runDecisionInput struct {
 	Required bool   `json:"required"`
 }
 
-type runDecisionAction struct {
+type runActionOffer struct {
 	Action  string             `json:"action"`
 	Attempt string             `json:"attempt"`
 	Inputs  []runDecisionInput `json:"inputs"`
 }
 
-func (r *workflowRun) availableDecisions(access boardAccess) []runDecisionAction {
-	actions := []runDecisionAction{}
+func (r *workflowRun) availableDecisions(access boardAccess) []runActionOffer {
+	actions := []runActionOffer{}
 	if access.Archived || !slices.Contains(access.Permissions, "manage") {
 		return actions
 	}
 	review := r.attempt(r.Review)
-	if r.canDecide(review, "approve") {
-		actions = append(actions, runDecisionAction{"approve", review.ID, []runDecisionInput{}})
-	}
-	if r.canDecide(review, "request-changes") {
-		actions = append(actions, runDecisionAction{"request-changes", review.ID, []runDecisionInput{{"reason", true}, {"text", false}}})
+	for _, decision := range draftWorkflow().Decisions {
+		if r.canDecide(review, decision) {
+			actions = append(actions, runActionOffer{decision.Action, review.ID, decision.Inputs})
+		}
 	}
 	return actions
 }
 
-func (r *workflowRun) canDecide(attempt *runAttempt, action string) bool {
-	return r.Stage == "approval" && attempt != nil && attempt.ID == r.Review && attempt.Decision == nil &&
-		(action != "request-changes" || len(r.Attempts) < workflowHistoryLimit)
+func (r *workflowRun) canDecide(attempt *runAttempt, decision workflowDecision) bool {
+	return r.Stage == decision.From && attempt != nil && attempt.ID == r.Review && attempt.Decision == nil &&
+		(decision.Action != "request-changes" || len(r.Attempts) < workflowHistoryLimit)
+}
+
+func (r *workflowRun) canRetry(attempt *runAttempt, now int64) bool {
+	return attempt != nil && attempt.ID == r.Active && len(r.Attempts) < workflowHistoryLimit && r.status(now) == "blocked"
 }
 
 func (a *api) runArtifact(w http.ResponseWriter, r *http.Request, access boardAccess) {
@@ -600,20 +618,21 @@ func (r *workflowRun) apply(operation string, input runAction, access boardAcces
 			}
 			return nil, runRequestConflict
 		}
-		if !r.canDecide(attempt, input.Action) {
+		decisions := draftWorkflow().Decisions
+		index := slices.IndexFunc(decisions, func(decision workflowDecision) bool { return decision.Action == input.Action })
+		if index < 0 || !r.canDecide(attempt, decisions[index]) {
 			return nil, runUnavailable
 		}
-		if input.Action == "approve" {
-			r.Stage = "approved"
-		} else {
-			r.Stage, r.Changes = "draft", input.Reason
+		r.Stage = decisions[index].To
+		if input.Action == "request-changes" {
+			r.Changes = input.Reason
 		}
 		attempt.Decision = record()
 	case "retry":
 		if attempt != nil && attempt.Retry != nil && attempt.Retry.Token == access.tokenID {
 			return nil, nil
 		}
-		if r.status(now) != "blocked" || r.Active != input.Attempt || attempt == nil || len(r.Attempts) >= workflowHistoryLimit {
+		if !r.canRetry(attempt, now) {
 			return nil, runUnavailable
 		}
 		attempt.Retry = &runDecision{Action: "retry", Actor: access.Actor, Token: access.tokenID, At: now}
