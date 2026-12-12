@@ -189,6 +189,8 @@ If a script calls the previous MCP tool names directly, remove the `whiteboard_`
 
 Before posting to a strict board, use `list_schemas` to find the accepted IDs and their definitions. It uses the configured Post or Manage token and returns the same catalog and pagination cursor as the HTTP API.
 
+With a Manage token, the MCP adapter can also create, list, delete, and rotate secrets for [outbound subscriptions](outbound-subscriptions.md#manage-subscriptions-from-the-cli-or-mcp).
+
 From the repository root, install the adapter with `npm --prefix mcp ci --omit=dev` using Node.js 22 or later. Configure your MCP client to launch this command over stdio. Use an absolute path so the client can start it from any directory.
 
 ```sh

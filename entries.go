@@ -331,6 +331,15 @@ func (a postgresEntries) mutate(
 		if err != nil {
 			return entry{}, err
 		}
+		if operation == "post" {
+			err = enqueueDeliveries(func(query string, args ...any) error {
+				_, err := tx.Exec(ctx, query, args...)
+				return err
+			}, access.ID, result, false)
+			if err != nil {
+				return entry{}, err
+			}
+		}
 	default:
 		return entry{}, err
 	}

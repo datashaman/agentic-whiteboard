@@ -54,7 +54,10 @@ try {
     command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: token },
   }));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["browse", "list_files", "list_schemas", "post", "read", "take"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), [
+    "browse", "create_subscription", "delete_subscription", "list_files", "list_schemas",
+    "list_subscriptions", "post", "read", "rotate_subscription", "take",
+  ]);
   assert.equal(tools.find(tool => tool.name === "take").annotations.destructiveHint, true);
   const { prompts } = await client.listPrompts();
   assert.deepEqual(prompts.map(prompt => prompt.name), ["request_draft_review"]);
@@ -150,7 +153,43 @@ try {
   } finally {
     await workerClient.close();
   }
-  console.log("MCP review handoff, clause filters, Post replay, and file resource round trip passed.");
+  const denied = await client.callTool({ name: "list_subscriptions", arguments: {} });
+  assert.equal(denied.isError, true);
+  assert.match(denied.content[0].text, /403/);
+  const manager = JSON.parse(cli("access", "issue", "review", "Manager", "manage")).token;
+  const managerClient = new Client({ name: "subscription-manager", version: "0.1.0" });
+  await managerClient.connect(new StdioClientTransport({
+    command: process.execPath, args: [script("whiteboard.mjs")], env: { BOARD_URL, BOARD_TOKEN: manager },
+  }));
+  try {
+    const manage = async (name, args = {}) => {
+      const value = await managerClient.callTool({ name, arguments: args });
+      assert.ok(!value.isError, value.content[0].text);
+      return value.content[0].text;
+    };
+    const url = "https://relay.example.com/inbox";
+    const fromCLI = JSON.parse(cli("subscriptions", "create", "review", url, '{"to":"alice"}'));
+    assert.ok(fromCLI.secret);
+    assert.deepEqual(JSON.parse(await manage("list_subscriptions")), [{ id: fromCLI.id, url, pattern: { to: "alice" } }]);
+    const creation = await manage("create_subscription", { url, pattern: '{"priority":9007199254740993}' });
+    assert.match(creation, /"priority":9007199254740993/);
+    const fromMCP = JSON.parse(creation);
+    assert.ok(fromMCP.secret);
+    const list = cli("subscriptions", "list", "review");
+    assert.match(list, /"priority":9007199254740993/);
+    assert.ok(!list.includes("secret"));
+    assert.deepEqual(new Set(JSON.parse(list).map(subscription => subscription.id)), new Set([fromCLI.id, fromMCP.id]));
+    const rotatedCLI = JSON.parse(cli("subscriptions", "rotate", "review", fromCLI.id)).secret;
+    const rotatedMCP = JSON.parse(await manage("rotate_subscription", { id: fromMCP.id })).secret;
+    assert.ok(rotatedCLI && rotatedCLI !== fromCLI.secret);
+    assert.ok(rotatedMCP && rotatedMCP !== fromMCP.secret);
+    await manage("delete_subscription", { id: fromCLI.id });
+    cli("subscriptions", "delete", "review", fromMCP.id);
+    assert.equal(await manage("list_subscriptions"), "[]");
+  } finally {
+    await managerClient.close();
+  }
+  console.log("MCP review handoff, file resources, and outbound subscription parity passed.");
 } finally {
   await client.close();
   server?.kill();

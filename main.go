@@ -123,6 +123,16 @@ func serve(ctx context.Context, a *api, files string) error {
 		IdleTimeout:       60 * time.Second,
 		BaseContext:       func(_ net.Listener) context.Context { return ctx },
 	}
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		a.dispatchDeliveries(workerCtx)
+	}()
+	defer func() {
+		stopWorker()
+		<-workerDone
+	}()
 	done := make(chan error, 1)
 	go func() {
 		if cert != "" {

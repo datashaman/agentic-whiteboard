@@ -22,7 +22,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | board task-view SLUG off|typed|legacy | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID | schemas list SLUG [CURSOR] | schemas register SLUG FILE | schemas strict SLUG on|off | workflow install SLUG draft-review@1"
+const usage = "usage: whiteboard [--config PATH] serve | migrate | board create SLUG NAME | board archive SLUG | board reopen SLUG | board task-view SLUG off|typed|legacy | access list SLUG | access issue SLUG ACTOR post,read,take,manage | access revoke SLUG ID | schemas list SLUG [CURSOR] | schemas register SLUG FILE | schemas strict SLUG on|off | workflow install SLUG draft-review@1 | subscriptions list SLUG | subscriptions create SLUG URL [PATTERN] | subscriptions delete SLUG ID | subscriptions rotate SLUG ID"
 
 var slugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
@@ -42,11 +42,38 @@ func (a *api) operator(ctx context.Context, output io.Writer, args []string) err
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(782620435, 1)"); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, schemaSQL+workflowSQL); err != nil {
+			if _, err := tx.Exec(ctx, schemaSQL+workflowSQL+subscriptionsSQL); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "ALTER TABLE outbound_subscriptions ADD COLUMN IF NOT EXISTS pattern_json text"); err != nil {
 				return err
 			}
 			return migrateUnicode(ctx, tx)
 		})
+	case len(args) == 3 && args[0] == "subscriptions" && args[1] == "list":
+		records, err := a.boardSubscriptions(ctx, args[2])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(records)
+	case (len(args) == 4 || len(args) == 5) && args[0] == "subscriptions" && args[1] == "create":
+		var pattern json.RawMessage
+		if len(args) == 5 {
+			pattern = json.RawMessage(strings.TrimSpace(args[4]))
+		}
+		record, err := a.addSubscription(ctx, args[2], nil, args[3], pattern)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(record)
+	case len(args) == 4 && args[0] == "subscriptions" && args[1] == "delete":
+		return a.removeSubscription(ctx, args[2], nil, args[3])
+	case len(args) == 4 && args[0] == "subscriptions" && args[1] == "rotate":
+		secret, err := a.rotateSubscriptionSecret(ctx, args[2], nil, args[3])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(map[string]string{"secret": secret})
 	case len(args) == 4 && args[0] == "workflow" && args[1] == "install":
 		return a.installWorkflow(ctx, args[2], args[3])
 	case len(args) == 4 && args[0] == "board" && args[1] == "create":

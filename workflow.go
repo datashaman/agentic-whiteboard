@@ -149,85 +149,26 @@ func (r *workflowRun) readyAt(now int64) *int64 {
 	return &now
 }
 
-type workflowQueries struct {
-	row  func(string, ...any) pgx.Row
-	exec func(string, ...any) error
-}
-
-func (a *api) workflowQueries(ctx context.Context) workflowQueries {
-	if a.local != nil {
-		return workflowQueries{func(q string, args ...any) pgx.Row { return a.local.db.QueryRowContext(ctx, q, args...) }, func(q string, args ...any) error {
-			_, err := a.local.db.ExecContext(ctx, q, args...)
-			return err
-		}}
-	}
-	return workflowQueries{func(q string, args ...any) pgx.Row { return a.db.QueryRow(ctx, q, args...) }, func(q string, args ...any) error {
-		_, err := a.db.Exec(ctx, q, args...)
-		return err
-	}}
-}
-
 func (a *api) installWorkflow(ctx context.Context, board, definition string) error {
 	if definition != draftWorkflowID {
 		return fmt.Errorf("unknown workflow %q", definition)
 	}
-	return a.workflowQueries(ctx).exec("INSERT INTO board_workflows(board,definition) VALUES($1,$2) ON CONFLICT(board) DO NOTHING", board, definition)
+	return a.queries(ctx).exec("INSERT INTO board_workflows(board,definition) VALUES($1,$2) ON CONFLICT(board) DO NOTHING", board, definition)
 }
 
 const boardWorkflow = "SELECT coalesce((SELECT definition FROM board_workflows WHERE board=$1), '')"
 
-func (a *api) changeRun(ctx context.Context, access boardAccess, change func(workflowQueries, int64) error) error {
-	if a.local != nil {
-		tx, err := a.local.db.BeginTx(ctx, nil)
+func (a *api) changeRun(ctx context.Context, access boardAccess, change func(databaseQueries, int64) error) error {
+	return a.changeBoard(ctx, access.ID, &access, true, func(q databaseQueries) error {
+		now, err := a.databaseTime(q)
 		if err != nil {
 			return err
 		}
-		defer tx.Rollback()
-		q := workflowQueries{func(query string, args ...any) pgx.Row { return tx.QueryRowContext(ctx, query, args...) }, func(query string, args ...any) error {
-			_, err := tx.ExecContext(ctx, query, args...)
-			return err
-		}}
-		var valid bool
-		if err := q.row("SELECT EXISTS (SELECT 1 FROM tokens WHERE board=$1 AND id=$2 AND NOT revoked)", access.ID, access.tokenID).Scan(&valid); err != nil {
-			return err
-		}
-		if !valid {
-			return unauthorized
-		}
-		if err := access.checkArchive(q.row(boardState, access.ID)); err != nil {
-			return err
-		}
-		if err := change(q, time.Now().UnixMilli()); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-	return pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
-		q := workflowQueries{func(query string, args ...any) pgx.Row { return tx.QueryRow(ctx, query, args...) }, func(query string, args ...any) error {
-			_, err := tx.Exec(ctx, query, args...)
-			return err
-		}}
-		var valid int64
-		err := q.row("SELECT id FROM tokens WHERE board=$1 AND id=$2 AND revoked_at IS NULL FOR SHARE", access.ID, access.tokenID).Scan(&valid)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return unauthorized
-		}
-		if err != nil {
-			return err
-		}
-		// Serialize run edits on each board and pause them across archive changes.
-		if err := access.checkArchive(q.row(boardState+" FOR NO KEY UPDATE", access.ID)); err != nil {
-			return err
-		}
-		var now int64
-		if err := q.row("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint").Scan(&now); err != nil {
-			return err
-		}
-		return change(q, now)
+		return change(q, now.UnixMilli())
 	})
 }
 
-func getRun(q workflowQueries, board, id string) (*workflowRun, error) {
+func getRun(q databaseQueries, board, id string) (*workflowRun, error) {
 	var state string
 	err := q.row("SELECT state FROM workflow_runs WHERE board=$1 AND id=$2", board, id).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
@@ -240,7 +181,7 @@ func getRun(q workflowQueries, board, id string) (*workflowRun, error) {
 	return &run, json.Unmarshal([]byte(state), &run)
 }
 
-func saveRun(q workflowQueries, board string, run *workflowRun, now int64) error {
+func saveRun(q databaseQueries, board string, run *workflowRun, now int64) error {
 	state, err := json.Marshal(run)
 	if err != nil {
 		return err
@@ -286,7 +227,7 @@ func (a *api) workflowRoutes(mux *http.ServeMux) {
 
 func (a *api) getWorkflow(w http.ResponseWriter, r *http.Request, access boardAccess) {
 	var definition string
-	if err := a.workflowQueries(r.Context()).row(boardWorkflow, access.ID).Scan(&definition); err != nil {
+	if err := a.queries(r.Context()).row(boardWorkflow, access.ID).Scan(&definition); err != nil {
 		writeFailure(w, r, err)
 		return
 	}
@@ -311,7 +252,7 @@ func (a *api) startRun(w http.ResponseWriter, r *http.Request, access boardAcces
 		writeFailure(w, r, err)
 		return
 	}
-	err = a.changeRun(r.Context(), access, func(q workflowQueries, now int64) error {
+	err = a.changeRun(r.Context(), access, func(q databaseQueries, now int64) error {
 		var definition string
 		if err := q.row(boardWorkflow, access.ID).Scan(&definition); err != nil {
 			return err
@@ -407,7 +348,7 @@ func (a *api) nextRun(w http.ResponseWriter, r *http.Request, access boardAccess
 		writeFailure(w, r, boardArchived)
 		return
 	}
-	q := a.workflowQueries(r.Context())
+	q := a.queries(r.Context())
 	clock := "floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint"
 	args := []any{access.ID, step}
 	if a.local != nil {
@@ -437,7 +378,7 @@ func (a *api) workflowReadClock(ctx context.Context) (int64, error) {
 }
 
 func (a *api) showRun(w http.ResponseWriter, r *http.Request, access boardAccess) {
-	q := a.workflowQueries(r.Context())
+	q := a.queries(r.Context())
 	run, err := getRun(q, access.ID, r.PathValue("run"))
 	if err != nil {
 		writeFailure(w, r, err)
@@ -469,7 +410,7 @@ func (a *api) showRun(w http.ResponseWriter, r *http.Request, access boardAccess
 }
 
 func (a *api) runArtifact(w http.ResponseWriter, r *http.Request, access boardAccess) {
-	run, err := getRun(a.workflowQueries(r.Context()), access.ID, r.PathValue("run"))
+	run, err := getRun(a.queries(r.Context()), access.ID, r.PathValue("run"))
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -538,7 +479,7 @@ func (a *api) mutateRun(operation string) func(http.ResponseWriter, *http.Reques
 			return
 		}
 		var claim *runClaim
-		err = a.changeRun(r.Context(), access, func(q workflowQueries, now int64) error {
+		err = a.changeRun(r.Context(), access, func(q databaseQueries, now int64) error {
 			run, err := getRun(q, access.ID, r.PathValue("run"))
 			if err != nil {
 				return err
