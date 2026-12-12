@@ -454,6 +454,10 @@ try {
     await new Promise((resolveClose, reject) => linear.close(error => error ? reject(error) : resolveClose()));
   }
   console.log("Linear signed delivery and file-drop retries passed on a strict standalone board.");
+  if (profile === "--linda") {
+    const { testHumanDuty } = await import("./human-duty.mjs");
+    await testHumanDuty({ cli, origin, scratch, env });
+  }
 } finally {
   await stop();
   await rm(scratch, { recursive: true, force: true });

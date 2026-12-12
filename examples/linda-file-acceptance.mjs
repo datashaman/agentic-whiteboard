@@ -6,6 +6,10 @@ import { Whiteboard } from "../shared/whiteboard.mjs";
 import { serveLindaActions } from "./linda-action-server.mjs";
 
 const definitions = {
+  "request-review": {
+    role: "requester", keyed: true,
+    inputs: [{ name: "instruction", type: "string", required: true }],
+  },
   retry: { role: "operator", inputs: [] },
   confirm: {
     role: "approver", keyed: true, publish: true,
@@ -14,12 +18,16 @@ const definitions = {
 };
 
 async function serveAcceptance(db, board, boardToken, sourceId, port) {
+  const requester = process.env.LINDA_REQUESTER_TOKEN;
   db.exec(`
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS file_acceptance (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), id TEXT NOT NULL, board TEXT NOT NULL,
       owner TEXT NOT NULL, source_id TEXT NOT NULL, task TEXT NOT NULL, report TEXT NOT NULL,
       confirmation TEXT, acceptance_id TEXT
+    );
+    CREATE TABLE IF NOT EXISTS file_review_request (
+      id TEXT PRIMARY KEY, instruction TEXT NOT NULL
     );
   `);
   const readRun = db.prepare("SELECT * FROM file_acceptance WHERE singleton = 1");
@@ -40,17 +48,38 @@ async function serveAcceptance(db, board, boardToken, sourceId, port) {
   if (run.board !== board.url || run.owner !== owner || run.source_id !== sourceId) {
     throw new Error("Resume with the original board URL, token, and result entry ID.");
   }
+  const boardURL = new URL(board.url);
+  const reportURL = new URL(run.report);
+  const [, files, slug, filename, ...extra] = reportURL.pathname.split("/");
+  const boardFile = reportURL.origin === boardURL.origin && !reportURL.search && !reportURL.hash &&
+    files === "files" && slug === boardURL.pathname.split("/").at(-1) &&
+    filename && !extra.length && !/%2f|%5c/i.test(filename);
+  const report = boardFile ? {
+    href: "/duty/report", filename: "report" + (/\.[a-z0-9]{1,8}$/i.exec(filename)?.[0] ?? ""),
+    download: () => fetch(reportURL, {
+      headers: { Authorization: "Bearer " + boardToken },
+      redirect: "error", signal: AbortSignal.timeout(10_000),
+    }),
+  } : { href: run.report };
+  const reviewRequest = db.prepare("SELECT instruction FROM file_review_request WHERE id = ?");
 
   function current() {
     const row = readRun.get();
+    const request = reviewRequest.get(row.id);
     return {
-      roundId: row.id, sourceEntryId: row.source_id, acceptanceEntryId: row.acceptance_id,
+      roundId: row.id, boardUrl: row.board, sourceEntryId: row.source_id, acceptanceEntryId: row.acceptance_id,
+      reviewRequest: request?.instruction,
       status: row.acceptance_id ? "accepted" : row.confirmation ? "needs-retry" : "awaiting-confirmation",
-      available: row.acceptance_id ? [] : row.confirmation ? ["retry"] : ["confirm"],
+      available: row.acceptance_id ? [] : row.confirmation ? ["retry"] :
+        requester && !request ? ["confirm", "request-review"] : ["confirm"],
     };
   }
 
-  function apply(_action, input, actor) {
+  function apply(action, input, actor) {
+    if (action === "request-review") {
+      db.prepare("INSERT INTO file_review_request VALUES (?, ?)").run(run.id, input.instruction);
+      return { sourceEntryId: run.source_id };
+    }
     const payload = {
       schema: "whiteboard/artifact-acceptance@1", kind: "acceptance", title: "Accepted report",
       task: run.task, sourceEntryId: run.source_id, report: { uri: run.report },
@@ -67,7 +96,7 @@ async function serveAcceptance(db, board, boardToken, sourceId, port) {
     db.prepare("UPDATE file_acceptance SET acceptance_id = ? WHERE singleton = 1").run(entry.id);
   }
 
-  await serveLindaActions(db, { boardToken, port, definitions, delegatedAction: "confirm", current, apply, publish });
+  await serveLindaActions(db, { boardToken, requester, port, definitions, delegatedAction: "confirm", current, apply, publish, report });
 }
 
 try {

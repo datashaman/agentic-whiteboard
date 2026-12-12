@@ -115,6 +115,34 @@ Inspect `http://127.0.0.1:8082/run` with the approver credential. Follow **Deleg
 
 After confirmation, find **Accepted report** in Activity. Its source link returns to the exact file result. If the board couldn’t record the acceptance, the confirmation stays in the coordinator’s database. Use the operator credential to follow **Retry** once the board is available.
 
+### Run an agent-to-human handoff
+
+Start with a file result on a Linda board. Add a separate requester credential to the coordinator environment before you start it. Use the result entry ID as above. The requester credential can ask for a review of that report. It cannot issue an invitation or confirm the report.
+
+```sh
+export LINDA_REQUESTER_TOKEN="$(openssl rand -hex 32)"
+node examples/linda-file-acceptance.mjs acceptance.db '<file result entry ID>'
+```
+
+In the agent terminal, set `LINDA_REQUESTER_TOKEN` to that value and point the agent at the coordinator. The agent records the request and exits.
+
+```sh
+export LINDA_ACTION_URL='http://127.0.0.1:8082'
+node examples/linda-report-agent.mjs request 'Check that the report matches the draft.'
+```
+
+In the approver terminal, read `/run` with the approver credential. Copy the `reviewRequest` instruction and follow the `delegate` offer with that instruction. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. The complete link grants access to that duty for one hour.
+
+The participant opens the page, inspects the report, and selects **Confirm review**. For a report stored in the same board’s built-in file directory, the page can download just that report. For a report stored elsewhere, give the participant access through that filestore. The page displays a confirmation receipt.
+
+Back in the agent terminal, give the agent its own board token with Read and Post access. Run the agent again. It reads the coordinator’s acceptance and posts **Report cleared for handoff**, linked to the acceptance in Activity. Running it again with the same board token returns the same entry.
+
+```sh
+export BOARD_URL='http://127.0.0.1:8080/api/boards/demo'
+export BOARD_TOKEN='<agent’s board token>'
+node examples/linda-report-agent.mjs resume
+```
+
 ## Restore the board and filestore together
 
 Use a disposable source stack containing an acceptance and an unlinked upload from the interruption drill above. Record the acceptance ID, the board token, the reviewer login and the trusted filestore certificate. Save the accepted file's SHA-256 and the names and hashes of the unlinked uploads. Keep the credentials and backup directory private. The archive includes the filestore's TLS private key.
