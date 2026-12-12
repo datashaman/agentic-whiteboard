@@ -16,7 +16,8 @@
     textarea { box-sizing: border-box; width: 100%; margin: .4rem 0 1rem; padding: .65rem; border: 1px solid #8e98aa; border-radius: .35rem }
     button, textarea { font: inherit }
     button { cursor: pointer; padding: .55rem .9rem; border-radius: .4rem; border: 1px solid #5b42b6; color: #392479; background: #fff; font-weight: 650 }
-    button[type=submit] { margin-top: .5rem; color: #fff; background: #5136a8 }
+    #actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem }
+    #actions button.primary { color: #fff; background: #5136a8 }
     button:disabled { opacity: .65; cursor: default }
     a { color: #392479; text-underline-offset: .2em }
     :focus-visible { outline: 3px solid #876bed; outline-offset: 3px }
@@ -35,10 +36,11 @@
       <a id="open-report" target="_blank" rel="noopener noreferrer" hidden>Open report</a>
       <form id="confirmation">
         <div id="note-field" hidden>
-          <label for="note">Note <span class="hint">(optional)</span></label>
-          <textarea id="note" rows="3" maxlength="4000"></textarea>
+          <label for="note">Note or reason</label>
+          <textarea id="note" rows="3" maxlength="4000" aria-describedby="note-hint"></textarea>
+          <p id="note-hint" class="hint"></p>
         </div>
-        <button type="submit" id="confirm">Confirm review</button>
+        <div id="actions"></div>
       </form>
     </div>
     <p id="status" role="status">Opening your review request…</p>

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -31,15 +31,16 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
   });
   const requester = secret();
   const approver = secret();
+  const operator = secret();
   const statePath = join(scratch, "human-duty.db");
   const coordinatorEnv = {
-    ...env, BOARD_URL: boardURL, BOARD_TOKEN: boardToken, LINDA_OPERATOR_TOKEN: secret(),
+    ...env, BOARD_URL: boardURL, BOARD_TOKEN: boardToken, LINDA_OPERATOR_TOKEN: operator,
     LINDA_APPROVER_TOKEN: approver, LINDA_REQUESTER_TOKEN: requester,
   };
 
   let address;
-  async function withCoordinator(port, work) {
-    const child = spawn(process.execPath, [example("linda-file-acceptance"), statePath, report.id, port], {
+  async function withCoordinator(port, work, sourceId = report.id, file = statePath, nodeArgs = []) {
+    const child = spawn(process.execPath, [...nodeArgs, example("linda-file-acceptance"), file, sourceId, port], {
       cwd: scratch, env: coordinatorEnv, stdio: ["ignore", "pipe", "inherit"],
     });
     const lines = createInterface({ input: child.stdout });
@@ -60,7 +61,7 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
   async function call(path, token, status, { method = "GET", body } = {}) {
     const response = await fetch(new URL(path, address), {
       method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(5_000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "Idempotency-Key": "browser-demo" },
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
     });
     const data = await response.json();
     assert.equal(response.status, status, JSON.stringify(data));
@@ -68,10 +69,14 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
   }
   const runAgent = (...args) => execFileSync(process.execPath, [example("linda-report-agent"), ...args], {
     cwd: scratch, encoding: "utf8", timeout: 15_000,
-    env: { ...env, BOARD_URL: boardURL, BOARD_TOKEN: agentToken, LINDA_ACTION_URL: address.origin, LINDA_REQUESTER_TOKEN: requester },
+    env: { ...env, LINDA_ACTION_URL: address.origin, LINDA_REQUESTER_TOKEN: requester },
   });
+  const offer = (state, name) => state.actions.find(action => action.action === name);
+  const get = token => call("/run", token, 200);
+  const act = (action, token, body, status = 200) => call(action.href, token, status, { method: action.method, body });
 
   const instruction = "Check that the report matches the quarterly draft.";
+  const invite = async () => act(offer(await get(approver), "delegate"), approver, { instruction }, 201);
   const invitation = await withCoordinator("0", async () => {
     const before = await call("/run", requester, 200);
     assert.deepEqual(before.actions.map(action => action.action), ["request-review"]);
@@ -79,7 +84,7 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
     assert.match(runAgent("resume"), /Waiting for a person/);
     const review = await call("/run", approver, 200);
     assert.equal(review.reviewRequest, instruction);
-    const [confirm, delegate] = review.actions;
+    const [confirm, delegate] = [offer(review, "confirm"), offer(review, "delegate")];
     await call(confirm.href, requester, 403, { method: "POST" });
     await call(delegate.href, requester, 403, { method: "POST", body: { instruction } });
     return call(delegate.href, approver, 201, { method: "POST", body: { instruction } });
@@ -90,9 +95,59 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
     await call("/duty/report?path=secret.txt", invitation.token, 404);
     const browser = await chromium.launch();
     try {
-      const page = await browser.newPage({ acceptDownloads: true });
-      const pageURL = new URL(invitation.pageHref, address).href;
-      await page.goto(pageURL);
+      const openDuty = async link => {
+        const page = await browser.newPage({ acceptDownloads: true });
+        await page.goto(new URL(link.pageHref, address).href);
+        return page;
+      };
+      const original = await openDuty(invitation);
+      await expect(original.getByText(instruction)).toBeVisible();
+      await original.getByLabel("Note or reason").fill("Private opt-out reason");
+      await original.getByRole("button", { name: "Decline invitation" }).click();
+      await expect(original.getByRole("heading", { name: "Invitation declined" })).toBeVisible();
+      assert.equal((await get(operator)).disposition, "declined");
+      const decline = (await board.history()).events.find(event => event.entry.payload.action === "decline");
+      assert.equal(decline.entry.payload.reason, undefined);
+
+      const concerned = await openDuty(await invite());
+      await concerned.getByRole("button", { name: "Raise a concern" }).click();
+      await expect(concerned.getByRole("status")).toContainText("Add a reason");
+      const concern = "The source totals need checking.";
+      await concerned.getByLabel("Note or reason").fill(concern);
+      const current = await get(requester);
+      await Promise.all([
+        concerned.getByRole("button", { name: "Raise a concern" }).click(),
+        call("/run/" + current.roundId + "/continue", requester, 409, { method: "POST" }),
+      ]);
+      await expect(concerned.getByRole("heading", { name: "Run paused" })).toBeVisible();
+      const held = await get(operator);
+      assert.equal(held.holdReason, concern);
+      assert.equal(held.handoff, "not-started");
+      assert.match(runAgent("resume"), /Run paused/);
+      await act(offer(held, "resume"), requester, { reason: "Unauthorized" }, 403);
+      await act(offer(held, "resume"), operator, { reason: "The operator checked the source totals." });
+
+      const olderApproval = offer(await get(approver), "confirm");
+      const changes = await openDuty(await invite());
+      await changes.getByLabel("Note or reason").fill("Update the closing paragraph.");
+      await changes.getByRole("button", { name: "Request changes" }).click();
+      await expect(changes.getByRole("heading", { name: "Changes requested" })).toBeVisible();
+      assert.match(runAgent("resume"), /Update the closing paragraph/);
+      await act(olderApproval, approver, {}, 409);
+      const replacementURL = origin + "/files/handoff/revised.txt";
+      const replacementText = "Revised quarterly report with corrected totals.\n";
+      const uploaded = await fetch(replacementURL, {
+        method: "PUT", body: replacementText, headers: { Authorization: "Bearer " + agentToken },
+        signal: AbortSignal.timeout(5_000),
+      });
+      assert.equal(uploaded.status, 201);
+      const replacement = await board.post({ ...report.payload, report: { uri: replacementURL } });
+      assert.match(runAgent("replace", replacement.id), /waiting for review/);
+      assert.notEqual((await get(approver)).roundId, current.roundId);
+      await act(olderApproval, approver, {}, 409);
+
+      const finalInvite = await invite();
+      const page = await openDuty(finalInvite);
       await expect(page.getByRole("heading", { name: "Review requested" })).toBeVisible();
       await expect(page.getByText(instruction)).toBeVisible();
       await expect(page).toHaveURL(new URL("/duty-page", address).href);
@@ -102,18 +157,24 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
       await page.getByRole("button", { name: "Download report" }).click();
       const file = await download;
       assert.equal(file.suggestedFilename(), "report.txt");
-      assert.equal(await readFile(await file.path(), "utf8"), reportText);
+      assert.equal(await readFile(await file.path(), "utf8"), replacementText);
       await page.getByLabel("Note").fill("The report matches.");
       await page.getByRole("button", { name: "Confirm review" }).click();
       await expect(page.getByRole("heading", { name: "Confirmation recorded" })).toBeVisible();
       await expect(page.getByText(/^Receipt /)).toBeVisible();
       const repeat = await browser.newPage();
-      await repeat.goto(pageURL);
+      await repeat.goto(new URL(finalInvite.pageHref, address).href);
       await expect(repeat.getByRole("status")).toContainText("already used");
 
-      const [acceptance] = (await board.browse({ kind: "acceptance", sourceEntryId: report.id })).entries;
+      const [acceptance] = (await board.browse({ kind: "acceptance", sourceEntryId: replacement.id })).entries;
       assert.equal(acceptance.payload.note, "The report matches.");
-      assert.equal(acceptance.payload.report.uri, reportURL);
+      assert.equal(acceptance.payload.report.uri, replacementURL);
+      const offeredContinue = offer(await get(requester), "continue");
+      const paused = await act(offer(await get(operator), "pause"), operator, { reason: "Wait for the release window." });
+      await act(offeredContinue, requester, {}, 409);
+      assert.match(runAgent("resume"), /Run paused/);
+      assert.equal((await board.browse({ kind: "handoff-ready" })).entries.length, 0);
+      await act(offer(paused, "resume"), operator, { reason: "The release window is open." });
       assert.match(runAgent("resume"), /Report cleared for handoff/);
       assert.match(runAgent("resume"), /Report cleared for handoff/);
       const history = (await board.history()).events;
@@ -122,9 +183,59 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
       assert.equal(accepts.length, 1);
       assert.equal(continued.length, 1);
       assert.equal(continued[0].entry.payload.sourceEntryId, acceptance.id);
+      assert.ok(history.some(event => event.entry.payload.action === "raise-concern" && event.entry.payload.reason === concern));
     } finally {
       await browser.close();
     }
   });
-  console.log("An agent requested review and stopped. A fresh browser confirmed the report, and the agent resumed exactly once.");
+  await withCoordinator("0", async () => {
+    const issued = await invite();
+    const [confirmation] = (await call("/duty", issued.token, 200)).actions;
+    const stopped = await act(offer(await get(operator), "stop"), operator, { reason: "The report is no longer needed." });
+    assert.equal(stopped.status, "stopped");
+    assert.deepEqual(stopped.actions, []);
+    await act(confirmation, issued.token, {}, 409);
+    assert.match(runAgent("resume"), /Run stopped/);
+    assert.equal((await board.browse({ kind: "acceptance", sourceEntryId: report.id })).entries.length, 0);
+  }, report.id, join(scratch, "stopped-duty.db"));
+
+  const raceReport = await board.post({ ...report.payload, task: "stop-race" });
+  const gate = join(scratch, "release-handoff-reply");
+  const delayReply = `
+    import { access } from "node:fs/promises";
+    import { setTimeout as delay } from "node:timers/promises";
+    const original = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      const response = await original(url, options);
+      if (response.ok && options?.body && JSON.parse(options.body).payload?.kind === "handoff-ready") {
+        for (;;) {
+          try { await access(${JSON.stringify(gate)}); break; } catch { await delay(20); }
+        }
+      }
+      return response;
+    };
+  `;
+  await withCoordinator("0", async () => {
+    const accepted = await act(offer(await get(approver), "confirm"), approver, {});
+    const continueOffer = offer(await get(requester), "continue");
+    const continuing = act(continueOffer, requester, {});
+    try {
+      await expect.poll(async () => (await board.browse({
+        kind: "handoff-ready", sourceEntryId: accepted.acceptanceEntryId,
+      })).entries.length).toBe(1);
+      const stopping = await get(operator);
+      assert.equal(stopping.handoff, "outcome-unknown");
+      const stopped = await act(offer(stopping, "stop"), operator, { reason: "Hold all further work." });
+      assert.equal(stopped.status, "stopped");
+      assert.equal(stopped.handoff, "outcome-unknown");
+    } finally {
+      await writeFile(gate, "");
+      await continuing;
+    }
+    const stopped = await get(operator);
+    assert.equal(stopped.status, "stopped");
+    assert.equal(stopped.handoff, "published");
+    await act(continueOffer, requester, {}, 409);
+  }, raceReport.id, join(scratch, "in-flight-duty.db"), ["--import", "data:text/javascript," + encodeURIComponent(delayReply)]);
+  console.log("Human duty responses and operator holds fenced stale offers. Stop preserved the known outcome of a handoff already in flight.");
 }

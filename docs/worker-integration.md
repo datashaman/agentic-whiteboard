@@ -139,7 +139,7 @@ If the reply is lost, repeat the same request with the same key and body. The re
 
 Use the approver credential to follow the `delegate` offer. Send an `instruction` string describing what the participant should check. The response contains a token, a duty `href`, and an expiration time one hour from issuance. Issuing a replacement cancels the previous unused token for the same action.
 
-Share the duty URL and token with the participant through a private channel, and provide any material they need to inspect separately. They send the token as `Authorization: Bearer …` when reading the duty and when following its single advertised action. The duty token cannot read the run or perform other actions. Once the participant confirms, a repeat with the same idempotency key can still return their receipt before the token expires. A new key cannot confirm twice.
+Share the duty URL and token with the participant through a private channel, and provide any material they need to inspect separately. They send the token as `Authorization: Bearer …` when reading the duty and when choosing one of its advertised responses. The token grants access only to that duty. After a response, a repeat with the same idempotency key can still return the original receipt before the token expires.
 
 The example listens on loopback. If the participant connects from another machine, put the coordinator behind an HTTPS endpoint. Keep the token in the Authorization header.
 
