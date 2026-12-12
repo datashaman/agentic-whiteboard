@@ -10,3 +10,23 @@ export function reviewDraft(text) {
   if (!feedback.length) feedback.push("The draft starts with a capital letter and ends with punctuation.");
   return feedback;
 }
+
+export function draftHandoff(work, writing) {
+  const { task, issue, text } = work.payload;
+  if (typeof task !== "string" || !task.trim() || typeof text !== "string" || !text.trim()) {
+    throw new Error("Entry " + work.id + " needs a task ID and nonempty text.");
+  }
+
+  const source = { task, issue, sourceEntryId: work.id };
+  if (writing) {
+    return {
+      ...source, kind: "work", action: "review-draft", title: "Review the revised draft",
+      schema: "whiteboard/draft-review-work@1",
+      text: reviseDraft(text),
+    };
+  }
+  return {
+    ...source, schema: "whiteboard/draft-review-result@1", kind: "result", title: "Draft review",
+    feedback: reviewDraft(text),
+  };
+}

@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ingestDrops } from "../adapters/file-drop.mjs";
 import { linearWebhook } from "../adapters/linear-webhook.mjs";
+import { numberText } from "../shared/exact-json.mjs";
 import { Whiteboard } from "../shared/whiteboard.mjs";
 
 const [executable, profile, ...extra] = process.argv.slice(2);
@@ -88,6 +89,55 @@ async function recoverDraft(origin) {
   console.log("Linda draft review recovered through Post, Read, Take, Repost, and Activity.");
 }
 
+async function recoverCoordinator(origin) {
+  const board = origin + "/api/boards/coordinated";
+  cli("board", "create", "coordinated", "Coordinator recovery");
+  const { token } = JSON.parse(cli("access", "issue", "coordinated", "Coordinator", "read,post,take"));
+  const client = new Whiteboard(board, token);
+  const script = fileURLToPath(new URL("../examples/linda-draft-coordinator.mjs", import.meta.url));
+  const state = join(scratch, "draft-run.db");
+  const run = (...args) => execFileSync(process.execPath, [...args, script, state], {
+    ...options, env: { ...env, BOARD_URL: board, BOARD_TOKEN: token }, stdio: "pipe",
+  });
+  function dropReply(path, kind) {
+    const preload = `
+      const request = globalThis.fetch;
+      globalThis.fetch = async (url, options) => {
+        const response = await request(url, options);
+        if (response.ok && new URL(url).pathname.endsWith(${JSON.stringify(path)}) &&
+            (${!kind} || JSON.parse(options.body).payload.kind === ${JSON.stringify(kind)})) {
+          process.exit(75);
+        }
+        return response;
+      };
+    `;
+    assert.throws(() => run("--import", "data:text/javascript," + encodeURIComponent(preload)),
+      error => error.status === 75, "The test must stop the coordinator after the board commits");
+  }
+
+  const issue = "9007199254740993";
+  const draft = await client.post({
+    kind: "work", action: "revise-draft", task: "recovery", text: "  the coordinator recovered it  ",
+    issue: JSON.rawJSON(issue),
+  });
+  dropReply("/take");
+  assert.equal(await client.read({ action: "revise-draft" }), null);
+  dropReply("/entries", "result");
+  const { entries } = await client.browse({ kind: "result" });
+  assert.equal(entries.length, 1);
+  const [result] = entries;
+  assert.equal(numberText(result.payload.issue), issue);
+  const revision = await client.entry(result.payload.sourceEntryId);
+  assert.equal(revision.payload.sourceEntryId, draft.id);
+  assert.equal(revision.payload.text, "The coordinator recovered it.");
+  assert.equal(run().trim(), "Draft review complete. Result entry " + result.id + ".");
+  const { events } = await client.history();
+  assert.deepEqual(events.map(event => [event.operation, event.entry.id]), [
+    ["post", result.id], ["take", revision.id], ["post", revision.id], ["take", draft.id], ["post", draft.id],
+  ]);
+  console.log("Linda coordinator recovered a committed Take and result Post across process exits.");
+}
+
 try {
   await mkdir(project);
   await writeFile(config, '[files]\ndirectory = "../artifacts"\n');
@@ -133,7 +183,10 @@ try {
 
   await start();
   assert.match(await request(origin + "/assets/app.js"), /Connect/);
-  if (profile === "--linda") await recoverDraft(origin);
+  if (profile === "--linda") {
+    await recoverDraft(origin);
+    await recoverCoordinator(origin);
+  }
   await request(transcript, { status: 201, method: "PUT", body: "local file handoff" });
   const post = () => request(board + "/entries", {
     status: 201, method: "POST",

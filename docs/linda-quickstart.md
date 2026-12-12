@@ -58,3 +58,5 @@ BOARD_TOKEN='<Reviewer token>' node examples/draft-review-worker.mjs reviewer
 Select **Refresh** in **Activity** and open **Draft review**. Select **View JSON** and look for “The draft starts with a capital letter and ends with punctuation.” Follow **View source work** to see the revised sentence and trace it back to the recovered draft.
 
 Stop the server with Ctrl+C when you’re done.
+
+To try the same handoff with recovery on restart, see the [Linda coordinator example](worker-integration.md#resume-a-draft-with-the-linda-coordinator).
