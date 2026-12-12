@@ -30,10 +30,8 @@ const filterEntries = `
 	FROM entries
 	WHERE board = $1 AND live
 	AND (expires_at IS NULL OR expires_at > statement_timestamp())
-	AND NOT EXISTS (
-		SELECT FROM jsonb_each($2::jsonb) AS pattern
-		WHERE entries.match_data -> pattern.key IS DISTINCT FROM pattern.value
-	)
+	-- Patterns hold only top-level scalars, where containment is exact equality.
+	AND entries.match_data @> $2::jsonb
 `
 
 const entryOrder = " ORDER BY entries.id "
@@ -166,7 +164,21 @@ func canonicalPattern(pattern json.RawMessage) (json.RawMessage, error) {
 	if pattern == nil {
 		return json.RawMessage("{}"), nil
 	}
-	return canonicalObject(pattern, "pattern")
+	canonical, err := canonicalObject(pattern, "pattern")
+	if err != nil {
+		return nil, err
+	}
+	// Scalars only, so entries_match answers patterns exactly. Nested values belong in where.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(canonical, &fields); err != nil {
+		return nil, err
+	}
+	for _, value := range fields {
+		if value[0] == '{' || value[0] == '[' {
+			return nil, invalidRequest("pattern values must be strings, numbers, booleans or null; use where for nested fields")
+		}
+	}
+	return canonical, nil
 }
 
 func (a *api) post(w http.ResponseWriter, r *http.Request, access boardAccess) {

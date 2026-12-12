@@ -187,7 +187,7 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 
 Use the [Entries view guide](docs/board-view-configuration.md) to configure titles, grouping, and columns for your board's schemas.
 
-Patterns match the specified top-level fields by exact JSON value. An empty pattern matches all live entries. Add `where` to apply further conditions. When both are supplied, an entry must satisfy both. In the browser, open **Filter by JSON** in **Live entries** and fill in the **Where clause** field.
+Patterns match the specified top-level fields by exact JSON value. Pattern values must be strings, numbers, booleans or null; use `where` for nested fields. An empty pattern matches all live entries. Add `where` to apply further conditions. When both are supplied, an entry must satisfy both. In the browser, open **Filter by JSON** in **Live entries** and fill in the **Where clause** field.
 
 For example, a worker can Take review results that request changes and still have revision rounds available:
 
