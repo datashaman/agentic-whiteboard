@@ -1,9 +1,16 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const tokenFormat = /^[A-Za-z0-9_-]{32,256}$/;
+const dutyAssets = new Map([
+  ["/duty-page", ["text/html; charset=utf-8", readFileSync(new URL("./linda-duty.html", import.meta.url))]],
+  ["/duty-page.js", ["text/javascript; charset=utf-8", readFileSync(new URL("./linda-duty-page.mjs", import.meta.url))]],
+]);
 
 async function readInputs(request, fields) {
   const chunks = [];
@@ -28,13 +35,15 @@ async function readInputs(request, fields) {
   return { body };
 }
 
-export async function serveLindaActions(db, { boardToken, port, definitions, delegatedAction, current, apply, publish }) {
+export async function serveLindaActions(db, { boardToken, requester, port, definitions, delegatedAction, current, apply, publish, report }) {
   const operator = process.env.LINDA_OPERATOR_TOKEN ?? "";
   const approver = process.env.LINDA_APPROVER_TOKEN ?? "";
-  if (![operator, approver].every(token => tokenFormat.test(token)) || new Set([boardToken, operator, approver]).size !== 3) {
-    throw new Error("Set distinct LINDA_OPERATOR_TOKEN and LINDA_APPROVER_TOKEN credentials (32–256 URL-safe characters), separate from BOARD_TOKEN.");
+  const credentials = [operator, approver, ...(requester === undefined ? [] : [requester])];
+  if (!credentials.every(token => tokenFormat.test(token)) || new Set([boardToken, ...credentials]).size !== credentials.length + 1) {
+    throw new Error("Set distinct workflow credentials (32–256 URL-safe characters), separate from BOARD_TOKEN.");
   }
   const roles = [["operator", digest(operator)], ["approver", digest(approver)]];
+  if (requester !== undefined) roles.push(["requester", digest(requester)]);
   const actions = {
     ...definitions,
     delegate: { role: "approver", inputs: [{ name: "instruction", type: "string", required: true }] },
@@ -97,7 +106,7 @@ export async function serveLindaActions(db, { boardToken, port, definitions, del
     db.prepare("DELETE FROM linda_duties WHERE href = ? AND used = 0").run(href);
     db.prepare("INSERT INTO linda_duties (digest, id, href, instruction, expires) VALUES (?, ?, ?, ?, ?)")
       .run(digest(secret), randomUUID(), href, instruction, expires);
-    return { token: secret, href: "/duty", expiresAt: new Date(expires).toISOString() };
+    return { token: secret, href: "/duty", pageHref: "/duty-page#" + secret, expiresAt: new Date(expires).toISOString() };
   }
 
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 5_000 }, async (request, response) => {
@@ -110,16 +119,41 @@ export async function serveLindaActions(db, { boardToken, port, definitions, del
     const presented = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(request.headers.authorization ?? "")?.[1];
     const identity = presented && digest(presented);
     try {
+      const asset = request.method === "GET" && dutyAssets.get(request.url);
+      if (asset) {
+        response.writeHead(200, {
+          "Content-Type": asset[0], "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        });
+        return response.end(asset[1]);
+      }
       const actor = actorFor(identity);
       if (!actor) return json(401, unauthorized);
       if (request.method === "GET" && request.url === "/run") {
         return actor.duty ? json(403, { error: "Use the duty URL for this token." }) : json(200, view(actor));
       }
-      if (request.method === "GET" && request.url === "/duty" && actor.duty) {
+      if (request.method === "GET" && (request.url === "/duty" || request.url === "/duty/report")) {
+        if (!actor.duty) return json(403, { error: "A duty credential is required." });
         const available = offers(current(), actor);
         if (actor.duty.used) return json(401, unauthorized);
         if (!available.length) return json(409, { error: "This duty is no longer available." });
-        return json(200, { instruction: actor.duty.instruction, expiresAt: new Date(actor.duty.expires).toISOString(), actions: available });
+        if (request.url === "/duty/report") {
+          if (!report?.download) return json(404, { error: "No report download is available." });
+          const file = await report.download();
+          if (file.status !== 200 || !file.body) {
+            await file.body?.cancel();
+            return json(502, { error: "The report is unavailable. Ask the person who sent this duty." });
+          }
+          response.writeHead(200, {
+            "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="' + report.filename + '"',
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+          });
+          return await pipeline(Readable.fromWeb(file.body), response);
+        }
+        const artifact = report && { href: report.href, filename: report.filename };
+        return json(200, { instruction: actor.duty.instruction, expiresAt: new Date(actor.duty.expires).toISOString(),
+          actions: available, artifact });
       }
       const name = request.method === "POST" && /^\/run\/[\da-f-]+\/([a-z-]+)$/.exec(request.url)?.[1];
       if (!name || !Object.hasOwn(actions, name)) return json(404, { error: "Action not found." });
@@ -171,12 +205,13 @@ export async function serveLindaActions(db, { boardToken, port, definitions, del
           busy = false;
         }
       }
-      const report = actor.duty ? {} : view(actor);
-      if (outcome.receipt) report.receipt = outcome.receipt;
-      if (failure && !actor.duty) report.error = "The coordinator could not finish. Check the available actions.";
-      return json(failure ? (actor.duty ? 202 : 502) : 200, report);
+      const result = actor.duty ? {} : view(actor);
+      if (outcome.receipt) result.receipt = outcome.receipt;
+      if (failure && !actor.duty) result.error = "The coordinator could not finish. Check the available actions.";
+      return json(failure ? (actor.duty ? 202 : 502) : 200, result);
     } catch (error) {
       console.error(error.message);
+      if (response.headersSent) return response.destroy();
       return json(500, { error: "The coordinator could not complete the request." });
     }
   }).listen(port, "127.0.0.1");

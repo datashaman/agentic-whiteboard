@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review requested</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #1e2837; background: #eef0f4 }
+    body { margin: 0; padding: clamp(1rem, 7vw, 5rem) 1rem }
+    main { box-sizing: border-box; max-width: 38rem; margin: auto; padding: clamp(1.25rem, 5vw, 2.75rem); background: #fff; border: 1px solid #cdd3df; border-radius: 1rem }
+    h1 { margin: 0 0 .75rem; font-size: clamp(1.85rem, 5vw, 2.6rem); line-height: 1.12; letter-spacing: -.03em }
+    p { margin: 0 0 1rem }
+    small, .hint { color: #4c586d }
+    #instruction { font-size: 1.125rem; white-space: pre-wrap; overflow-wrap: anywhere }
+    label { display: block; font-weight: 600; margin-top: 1.5rem }
+    textarea { box-sizing: border-box; width: 100%; margin: .4rem 0 1rem; padding: .65rem; border: 1px solid #8e98aa; border-radius: .35rem }
+    button, textarea { font: inherit }
+    button { cursor: pointer; padding: .55rem .9rem; border-radius: .4rem; border: 1px solid #5b42b6; color: #392479; background: #fff; font-weight: 650 }
+    button[type=submit] { margin-top: .5rem; color: #fff; background: #5136a8 }
+    button:disabled { opacity: .65; cursor: default }
+    a { color: #392479; text-underline-offset: .2em }
+    :focus-visible { outline: 3px solid #876bed; outline-offset: 3px }
+    #status { margin: 1rem 0 0 }
+    #receipt { overflow-wrap: anywhere }
+  </style>
+  <script type="module" src="/duty-page.js"></script>
+</head>
+<body>
+  <main>
+    <h1 id="title">Review requested</h1>
+    <div id="details" hidden>
+      <p id="instruction"></p>
+      <p><small id="expires"></small></p>
+      <button type="button" id="download" hidden>Download report</button>
+      <a id="open-report" target="_blank" rel="noopener noreferrer" hidden>Open report</a>
+      <form id="confirmation">
+        <div id="note-field" hidden>
+          <label for="note">Note <span class="hint">(optional)</span></label>
+          <textarea id="note" rows="3" maxlength="4000"></textarea>
+        </div>
+        <button type="submit" id="confirm">Confirm review</button>
+      </form>
+    </div>
+    <p id="status" role="status">Opening your review request…</p>
+    <p id="receipt" class="hint" hidden></p>
+  </main>
+</body>
+</html>
