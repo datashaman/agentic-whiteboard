@@ -85,12 +85,7 @@ func (a *api) overview(w http.ResponseWriter, r *http.Request, access boardAcces
 		a.local.overview(w, r, access.ID)
 		return
 	}
-	ctx := r.Context()
-	rows, err := a.db.Query(ctx, `
-		SELECT DISTINCT match_data ->> '"issue"'
-		FROM entries
-		WHERE board = $1 AND jsonb_typeof(match_data -> '"issue"') = 'string'
-	`, access.ID)
+	rows, err := a.db.Query(r.Context(), overviewIssues, access.ID)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -113,38 +108,22 @@ func (a *api) overview(w http.ResponseWriter, r *http.Request, access boardAcces
 			issues = append(issues, json.Number(value))
 		}
 	}
-	// The Tasks view needs older work and results to derive status accurately.
-	// Other views need only the work identities used for issue attribution.
-	if r.URL.Query().Get("issuesOnly") == "1" {
-		writeJSON(w, http.StatusOK, map[string]any{"events": []event{}, "issues": issues})
-		return
-	}
-	tasks := r.URL.Query().Get("tasks") == "1"
-	fields := summaryFields
-	if !tasks {
-		fields = `jsonb_strip_nulls(jsonb_build_object(
-			'kind', match_data -> '"kind"', 'task', match_data -> '"task"',
-			'issue', CASE WHEN jsonb_typeof(match_data -> '"issue"') = 'string' THEN match_data -> '"issue"' END))`
-	}
-	rows, err = a.db.Query(ctx, eventQuery(fields, false)+`
-		WHERE ev.board = $1 AND left(match_data ->> '"task"', 1) = '"'
-			AND (
-				match_data ->> '"kind"' = '"work"' AND ($2 OR ev.operation = 'post')
-				OR $2 AND match_data ->> '"kind"' = '"result"' AND ev.operation = 'post'
-			)
-		ORDER BY ev.at DESC, ev.id DESC
-	`, access.ID, tasks)
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	events, err := collectEvents(rows, true)
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Issues []any   `json:"issues"`
-		Events []event `json:"events"`
-	}{Issues: issues, Events: events})
+	writeJSON(w, http.StatusOK, map[string]any{"issues": issues})
 }
+
+// Walk entries_issue one distinct value at a time, so cost follows the number
+// of issues rather than the number of entries.
+const overviewIssues = `
+	WITH RECURSIVE issues(value) AS (
+		(SELECT match_data ->> '"issue"' FROM entries
+		WHERE board = $1 AND jsonb_typeof(match_data -> '"issue"') = 'string'
+		ORDER BY 1 LIMIT 1)
+		UNION ALL
+		SELECT (SELECT match_data ->> '"issue"' FROM entries
+			WHERE board = $1 AND jsonb_typeof(match_data -> '"issue"') = 'string'
+			AND match_data ->> '"issue"' > issues.value
+			ORDER BY 1 LIMIT 1)
+		FROM issues WHERE issues.value IS NOT NULL
+	)
+	SELECT value FROM issues WHERE value IS NOT NULL
+`

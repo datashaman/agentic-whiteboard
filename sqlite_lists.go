@@ -9,16 +9,13 @@ import (
 	"time"
 )
 
-func localSummary(data []byte, tasks bool) (json.RawMessage, error) {
+func localSummary(data []byte) (json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, err
 	}
 	fields := map[string]string{}
 	for _, k := range []string{"kind", "task", "issue", "title", "sourceEntryId"} {
-		if !tasks && (k == "title" || k == "sourceEntryId") {
-			continue
-		}
 		var v string
 		if raw := m[strconv.Quote(k)]; len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &v) == nil {
 			fields[k] = v
@@ -83,7 +80,7 @@ func localEventFields(summary bool) string {
 	return "SELECT ev.id,ev.operation,t.actor,ev.at,e.id," + payload + ",e.posted_at,e.expires_at,e.live"
 }
 
-func localEvents(rows *sql.Rows, summary, tasks bool) ([]event, error) {
+func localEvents(rows *sql.Rows, summary bool) ([]event, error) {
 	defer rows.Close()
 	events := []event{}
 	for rows.Next() {
@@ -105,7 +102,7 @@ func localEvents(rows *sql.Rows, summary, tasks bool) ([]event, error) {
 		}
 		ev.Entry.Payload = payload
 		if summary {
-			ev.Entry.Payload, err = localSummary(payload, tasks)
+			ev.Entry.Payload, err = localSummary(payload)
 			if err != nil {
 				return nil, err
 			}
@@ -127,7 +124,7 @@ func (a *api) historyLocal(w http.ResponseWriter, r *http.Request, board string,
 		writeFailure(w, r, err)
 		return
 	}
-	events, err := localEvents(rows, summary, true)
+	events, err := localEvents(rows, summary)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -168,21 +165,5 @@ func (s *localStore) overview(w http.ResponseWriter, r *http.Request, board stri
 		writeFailure(w, r, err)
 		return
 	}
-	if r.URL.Query().Get("issuesOnly") == "1" {
-		writeJSON(w, http.StatusOK, map[string]any{"events": []event{}, "issues": issues})
-		return
-	}
-	tasks := r.URL.Query().Get("tasks") == "1"
-	rows, err = s.db.QueryContext(r.Context(), localEventFields(true)+",NULL,NULL"+localEventFrom+` AND substr(board_field(match_data,'task'),1,1)='"'
- AND ((board_field(match_data,'kind')='"work"' AND (? OR ev.operation='post')) OR (board_field(match_data,'kind')='"result"' AND ? AND ev.operation='post')) ORDER BY ev.at DESC,ev.id DESC`, board, tasks, tasks)
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	events, err := localEvents(rows, true, tasks)
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	writeJSON(w, 200, map[string]any{"events": events, "issues": issues})
+	writeJSON(w, http.StatusOK, map[string]any{"issues": issues})
 }

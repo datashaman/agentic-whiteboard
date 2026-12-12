@@ -236,7 +236,7 @@ test("paged records load JSON on demand and a lost post reply survives reload", 
   await expect(page.getByRole("region", { name: "Available", exact: true }).getByRole("button", { name: "Note 51" })).toBeVisible();
   await button("Next page").click();
   await expect(page.getByRole("region", { name: "Taken", exact: true }).getByRole("button", { name: "Older task" })).toBeVisible();
-  expect(requests).toContain(api + "/overview?issuesOnly=1");
+  expect(requests).toContain(api + "/overview");
   expect(requests).toContain(api + "/tasks?filter=open");
   expect(requests.some(url => url.startsWith(api + "/history"))).toBe(false);
   expect(requests.some(url => url.startsWith(api + "/browse"))).toBe(false);

@@ -177,7 +177,7 @@ The service uses HTTPS when `WHITEBOARD_TLS_CERT` and `WHITEBOARD_TLS_KEY` point
 | Set Tasks view | `POST /task-view` with `{"mode":"off"}`, `{"mode":"typed"}`, or `{"mode":"legacy"}` | Manage |
 | Read Entries view | `GET /entry-view` | Read or Manage |
 | Set Entries view | `POST /entry-view` with a `view` object or `{"view":null}` | Manage |
-| Overview | `GET /overview`, with `issuesOnly=1` for the issue picker | Read |
+| Overview | `GET /overview` lists the board's issues for the issue picker | Read |
 | List credentials | `GET /tokens`, including revoked credentials | Manage |
 | Issue a credential | `POST /tokens` with `name` and a `permissions` array containing any of `read`, `post`, `take`, and `manage` | Manage |
 | Revoke a credential | `DELETE /tokens/{id}` for another credential on the board | Manage |
@@ -219,7 +219,7 @@ Omitting `expiresAt` leaves the entry available until taken. A past deadline pos
 
 Browse, History, and Tasks return up to 50 items per page. If the response has a `nextCursor`, pass it as the `cursor` query parameter with the same filters. For Browse and History, pass `summary=1` to fetch the fields used for titles and task navigation. Open a record to fetch its full JSON.
 
-Browse, History, and Tasks accept an optional `issue` query parameter containing a JSON string or number. For example, `issue=42` selects the numeric issue and `issue=%2242%22` selects the text issue. Use `issue=%22%22` to select items with no issue. Browse and History also accept a JSON string in the `task` parameter. The original `GET /overview` and `tasks=1` responses remain available to existing clients.
+Browse, History, and Tasks accept an optional `issue` query parameter containing a JSON string or number. For example, `issue=42` selects the numeric issue and `issue=%2242%22` selects the text issue. Use `issue=%22%22` to select items with no issue. Browse and History also accept a JSON string in the `task` parameter.
 
 Repost copies the stored JSON exactly and returns the new entry with HTTP 201. History reports `repostedFrom` on the replacement's Post and Take, and `latestRepost` on the original Take. Both fields are entry IDs.
 

@@ -114,7 +114,7 @@ func prepareBrowseEntry(e *entry, view *entryViewConfig, summary, local bool) er
 		e.Presentation = view.project(e.Payload)
 	}
 	if view != nil || (summary && local) {
-		e.Payload, err = localSummary(e.Payload, true)
+		e.Payload, err = localSummary(e.Payload)
 	} else if summary {
 		e.Payload, err = decodeSummary(e.Payload)
 	}

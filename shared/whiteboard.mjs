@@ -211,8 +211,8 @@ export class Whiteboard {
     return request(this.#config, this.url + '/entries/' + encodeURIComponent(id), { signal });
   }
 
-  overview({ tasks, issuesOnly, signal } = {}) {
-    return request(this.#config, this.url + '/overview' + query({ tasks, issuesOnly }), { signal });
+  overview({ signal } = {}) {
+    return request(this.#config, this.url + '/overview', { signal });
   }
 
   tasks({ cursor, filter, issue, signal } = {}) {
