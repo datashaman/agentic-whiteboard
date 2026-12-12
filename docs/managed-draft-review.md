@@ -57,6 +57,8 @@ Use the usual board API URL and bearer token. Under that URL:
 | Retry a blocked step | `POST /runs/{id}/retry` with the last expired `attempt` | Manage |
 | Download a draft | `GET /runs/{id}/artifacts/{attempt}` with a completed writer attempt ID | Read or Manage |
 
+The run detail includes `decisionActions` for the caller. Each action includes the decision name, the current review attempt ID, and an `inputs` list marking required fields. Approval has no inputs. Requesting changes needs a reason and accepts an optional replacement draft. Send the advertised `action` and `attempt` to the decision endpoint along with any input values. The server rechecks availability when it receives the decision.
+
 Discovery returns HTTP 204 if no work is ready. Multiple workers can discover the same run and only one can claim it. A claim returns the draft text, any change notes, the lease deadline, and a suggested renewal interval. Time values are Unix milliseconds. Reuse the same run and attempt UUIDs and request bodies after a lost response. A successful completion with the same attempt and output can be replayed after the step advances. The worker token must match the claim.
 
 The JavaScript SDK exposes `workflow()`, `startRun()`, `listRuns()`, `run()`, `nextRun()`, and `runAction()`. See the [example worker](../examples/managed-draft-worker.mjs) for claim, heartbeat, and completion calls. Ordinary Post, Read, Take, and Repost remain available for open-ended coordination on the same board.

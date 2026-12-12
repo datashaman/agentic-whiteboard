@@ -390,6 +390,7 @@ func (a *api) showRun(w http.ResponseWriter, r *http.Request, access boardAccess
 		return
 	}
 	status := run.status(now)
+	actions := run.availableDecisions(access)
 	run.Creator = 0
 	for i := range run.Attempts {
 		attempt := &run.Attempts[i]
@@ -403,10 +404,42 @@ func (a *api) showRun(w http.ResponseWriter, r *http.Request, access boardAccess
 	}
 	writeJSON(w, 200, struct {
 		*workflowRun
-		Status    string `json:"status"`
-		AsOf      int64  `json:"asOf"`
-		Retryable bool   `json:"retryable"`
-	}{run, status, now, status == "blocked" && run.Active != "" && len(run.Attempts) < workflowHistoryLimit})
+		Status          string              `json:"status"`
+		AsOf            int64               `json:"asOf"`
+		Retryable       bool                `json:"retryable"`
+		DecisionActions []runDecisionAction `json:"decisionActions"`
+	}{run, status, now, status == "blocked" && run.Active != "" && len(run.Attempts) < workflowHistoryLimit, actions})
+}
+
+type runDecisionInput struct {
+	Name     string `json:"name"`
+	Required bool   `json:"required"`
+}
+
+type runDecisionAction struct {
+	Action  string             `json:"action"`
+	Attempt string             `json:"attempt"`
+	Inputs  []runDecisionInput `json:"inputs"`
+}
+
+func (r *workflowRun) availableDecisions(access boardAccess) []runDecisionAction {
+	actions := []runDecisionAction{}
+	if access.Archived || !slices.Contains(access.Permissions, "manage") {
+		return actions
+	}
+	review := r.attempt(r.Review)
+	if r.canDecide(review, "approve") {
+		actions = append(actions, runDecisionAction{"approve", review.ID, []runDecisionInput{}})
+	}
+	if r.canDecide(review, "request-changes") {
+		actions = append(actions, runDecisionAction{"request-changes", review.ID, []runDecisionInput{{"reason", true}, {"text", false}}})
+	}
+	return actions
+}
+
+func (r *workflowRun) canDecide(attempt *runAttempt, action string) bool {
+	return r.Stage == "approval" && attempt != nil && attempt.ID == r.Review && attempt.Decision == nil &&
+		(action != "request-changes" || len(r.Attempts) < workflowHistoryLimit)
 }
 
 func (a *api) runArtifact(w http.ResponseWriter, r *http.Request, access boardAccess) {
@@ -567,15 +600,12 @@ func (r *workflowRun) apply(operation string, input runAction, access boardAcces
 			}
 			return nil, runRequestConflict
 		}
-		if r.Stage != "approval" || input.Attempt != r.Review || attempt == nil {
+		if !r.canDecide(attempt, input.Action) {
 			return nil, runUnavailable
 		}
 		if input.Action == "approve" {
 			r.Stage = "approved"
 		} else {
-			if len(r.Attempts) >= workflowHistoryLimit {
-				return nil, runUnavailable
-			}
 			r.Stage, r.Changes = "draft", input.Reason
 		}
 		attempt.Decision = record()

@@ -59,7 +59,13 @@ export interface RunAttempt {
   decision?: RunDecision;
   retry?: RunDecision;
 }
+export interface RunDecisionAction {
+  action: 'approve' | 'request-changes';
+  attempt: string;
+  inputs: { name: 'reason' | 'text'; required: boolean }[];
+}
 export interface WorkflowRun extends RunSummary {
+  decisionActions: RunDecisionAction[];
   retryable: boolean;
   asOf: number;
   actor: string;

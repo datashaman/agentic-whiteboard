@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -98,10 +99,30 @@ func TestManagedDraftRunRecovery(t *testing.T) {
 	call(manager, "retry", map[string]string{"attempt": second}, 204, nil)
 	call(replacement, "claim", map[string]string{"attempt": final, "step": "review"}, 200, nil)
 	call(replacement, "complete", map[string]string{"attempt": final, "output": "Replacement result"}, 204, nil)
+	checkDecisions := func(token string, want []runDecisionAction) {
+		t.Helper()
+		var response struct {
+			Actions []runDecisionAction `json:"decisionActions"`
+		}
+		f.call(t, "GET", runPath, token, "", "", 200, &response)
+		if !reflect.DeepEqual(response.Actions, want) {
+			t.Fatalf("decision actions = %+v, want %+v", response.Actions, want)
+		}
+	}
+	checkDecisions(manager, []runDecisionAction{
+		{"approve", final, []runDecisionInput{}},
+		{"request-changes", final, []runDecisionInput{{"reason", true}, {"text", false}}},
+	})
+	checkDecisions(reader, []runDecisionAction{})
+	f.operator(t, "board", "archive", "demo")
+	checkDecisions(manager, []runDecisionAction{})
+	f.operator(t, "board", "reopen", "demo")
 	call(manager, "decision", map[string]string{"attempt": stalled, "action": "approve"}, 409, nil)
 	call(reader, "decision", map[string]string{"attempt": final, "action": "approve"}, 403, nil)
 	call(manager, "decision", map[string]string{"attempt": final, "action": "approve"}, 204, nil)
 	call(manager, "decision", map[string]string{"attempt": final, "action": "approve"}, 204, nil)
+	checkDecisions(manager, []runDecisionAction{})
+	call(manager, "decision", map[string]string{"attempt": final, "action": "request-changes", "reason": "Stale decision"}, 409, nil)
 	var done workflowRun
 	f.call(t, "GET", runPath, manager, "", "", 200, &done)
 	if done.Stage != "approved" || done.Review != final || len(done.Attempts) != 4 ||
