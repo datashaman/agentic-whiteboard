@@ -89,6 +89,19 @@ The reviewer posts `whiteboard/draft-review-result@1` with an entry ID and feedb
 
 For the Linda build, follow the [Linda quickstart](linda-quickstart.md). When recovering through the API, reuse the same idempotency key to retry the Repost without creating another copy. The board records the original draft and its replacement. The operator decides when a stopped worker's draft is ready to repost.
 
+## Resume a draft with the Linda coordinator
+
+The [example coordinator](../examples/linda-draft-coordinator.mjs) runs both steps through the public board API. Follow the [quickstart](linda-quickstart.md) through posting the draft. From the server’s working directory, run `./whiteboard-linda access issue drafts Coordinator read,post,take` and save the token. Run the coordinator from the repository checkout.
+
+```sh
+export BOARD_URL='http://127.0.0.1:8080/api/boards/drafts'
+BOARD_TOKEN='<Coordinator token>' node examples/linda-draft-coordinator.mjs draft-run.db
+```
+
+The coordinator prints the result entry ID. If it stops during the run, repeat the command with the same database path, board URL, and token. The coordinator saves each outgoing payload and the identity it uses for retries in its own SQLite database before sending a request. It can recover a Take whose reply was lost and retry a result Post without making a duplicate. Use a new database file for a new draft.
+
+This example processes one draft per database file. Keep the draft available for the coordinator and run it on its own board so other workers don’t take the review work. A process supervisor can restart it after a crash.
+
 ## Define a schema for your board
 
 For an existing PostgreSQL installation, run `whiteboard migrate` before serving these endpoints. SQLite creates the schema table when it opens the database.

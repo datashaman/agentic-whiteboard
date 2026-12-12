@@ -1,5 +1,5 @@
 import { connectBoard } from "./board-client.mjs";
-import { reviseDraft, reviewDraft } from "./draft-review-text.mjs";
+import { draftHandoff } from "./draft-review-text.mjs";
 
 async function run() {
   const [role, option, ...extra] = process.argv.slice(2);
@@ -19,22 +19,7 @@ async function run() {
     throw new Error("Stopped after taking entry " + work.id + ". Repost that entry from Activity to resume.");
   }
 
-  const { task, issue, text } = work.payload;
-  if (typeof task !== "string" || !task.trim() || typeof text !== "string" || !text.trim()) {
-    throw new Error("Entry " + work.id + " needs a task ID and nonempty text. Recover it from Activity.");
-  }
-
-  const source = { task, issue, sourceEntryId: work.id };
-  let payload;
-  if (writing) {
-    payload = {
-      ...source, kind: "work", action: "review-draft", title: "Review the revised draft",
-      schema: "whiteboard/draft-review-work@1",
-      text: reviseDraft(text),
-    };
-  } else {
-    payload = { ...source, schema: "whiteboard/draft-review-result@1", kind: "result", title: "Draft review", feedback: reviewDraft(text) };
-  }
+  const payload = draftHandoff(work, writing);
   const output = await board.post(payload);
   console.log("Took entry " + work.id + " and posted " + payload.title + " as entry " + output.id + ".");
 }
