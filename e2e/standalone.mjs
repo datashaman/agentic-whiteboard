@@ -13,8 +13,10 @@ import { ingestDrops } from "../adapters/file-drop.mjs";
 import { linearWebhook } from "../adapters/linear-webhook.mjs";
 import { Whiteboard } from "../shared/whiteboard.mjs";
 
-assert(process.argv[2], "Pass the path to a whiteboard executable built with -tags bundled.");
-const binary = resolve(process.argv[2]);
+const [executable, profile, ...extra] = process.argv.slice(2);
+assert(executable && (profile === undefined || profile === "--linda") && extra.length === 0,
+  "Pass a bundled whiteboard executable and --linda if it was built with that tag.");
+const binary = resolve(executable);
 const worker = fileURLToPath(new URL("../examples/file-worker.mjs", import.meta.url));
 const scratch = await mkdtemp(join(tmpdir(), "whiteboard-standalone-"));
 const project = join(scratch, "project");
@@ -36,6 +38,54 @@ async function stop() {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function recoverDraft(origin) {
+  const board = origin + "/api/boards/drafts";
+  cli("board", "create", "drafts", "Draft recovery");
+  const issueToken = (actor, permissions) =>
+    JSON.parse(cli("access", "issue", "drafts", actor, permissions)).token;
+  const client = new Whiteboard(board, issueToken("Maintainer", "read,post"));
+  const first = issueToken("Original writer", "take,post");
+  const replacement = issueToken("Replacement writer", "take,post");
+  const reviewer = issueToken("Reviewer", "take,post");
+  const script = fileURLToPath(new URL("../examples/draft-review-worker.mjs", import.meta.url));
+  const run = (token, ...args) => execFileSync(process.execPath, [script, ...args], {
+    ...options, env: { ...env, BOARD_URL: board, BOARD_TOKEN: token }, stdio: "pipe",
+  });
+
+  await assert.rejects(client.workflow(), error => error.status === 404);
+  const draft = {
+    schema: "whiteboard/revise-draft-work@1", kind: "work", action: "revise-draft",
+    task: "draft-recovery", title: "Revise the release note", text: "  the release notes are ready for review  ",
+  };
+  const original = await client.post(draft);
+  assert.throws(() => run(first, "writer", "--stop-after-take"),
+    error => error.status === 1 && error.stderr.includes("Stopped after taking entry " + original.id + "."));
+  assert.equal(await client.read({ kind: "work", task: draft.task }), null);
+
+  const repost = () => client.repost(original.id, { key: "recover-draft" });
+  const recovered = await repost();
+  assert.deepEqual(recovered.payload, draft);
+  run(replacement, "writer");
+  run(reviewer, "reviewer");
+  assert.equal((await repost()).id, recovered.id);
+  assert.equal(await client.read({ kind: "work", task: draft.task }), null);
+
+  const { events } = await client.history();
+  const posts = events.filter(event => event.operation === "post");
+  assert.equal(posts.length, 4, "Expected one original draft, recovery copy, revision, and result");
+  const [review, revision, recovery] = posts;
+  assert.equal(recovery.repostedFrom, original.id);
+  assert.equal(revision.entry.payload.sourceEntryId, recovered.id);
+  assert.equal(revision.entry.payload.text, "The release notes are ready for review.");
+  assert.equal(review.entry.payload.kind, "result");
+  assert.equal(review.entry.payload.sourceEntryId, revision.entry.id);
+  assert.deepEqual(review.entry.payload.feedback, ["The draft starts with a capital letter and ends with punctuation."]);
+  assert.deepEqual(events.filter(event => event.operation === "take").map(event => [event.actor, event.entry.id]), [
+    ["Reviewer", revision.entry.id], ["Replacement writer", recovered.id], ["Original writer", original.id],
+  ]);
+  console.log("Linda draft review recovered through Post, Read, Take, Repost, and Activity.");
 }
 
 try {
@@ -83,6 +133,7 @@ try {
 
   await start();
   assert.match(await request(origin + "/assets/app.js"), /Connect/);
+  if (profile === "--linda") await recoverDraft(origin);
   await request(transcript, { status: 201, method: "PUT", body: "local file handoff" });
   const post = () => request(board + "/entries", {
     status: 201, method: "POST",
