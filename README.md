@@ -15,6 +15,8 @@ Choose a **Standalone binaries** workflow artifact for your operating system and
 
 Extract the executable from the archive, or run the executable from `dist/` after building from source. Use `whiteboard-linda` in place of `whiteboard` in commands if you chose Linda. The Linda profile provides Post, Read, Take, Activity, and board-registered schemas. It omits managed Runs, the Tasks preset, and the built-in job schemas. On boards that do not require a schema, `whiteboard/…` values are ordinary strings in this profile.
 
+Try the [Linda quickstart](docs/linda-quickstart.md) to post a draft and recover it after a worker stops.
+
 Run these commands in your project directory with `DATABASE_URL` unset. Save the token printed by the second command.
 
 ```sh
