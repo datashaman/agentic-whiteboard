@@ -263,7 +263,7 @@ func assertEntries(t *testing.T, entries []observedEntry, want ...string) {
 
 func TestBrowseMatchesExactTopLevelValuesOldestFirst(t *testing.T) {
 	f := newAPIFixture(t)
-	_, token := f.token(t, "demo", "Alice", "post,read")
+	_, token := f.token(t, "demo", "Alice", "post,read,take")
 	absent := f.post(t, token, "absent", `{"kind":"work"}`)
 	oldest := f.post(t, token, "oldest", `{"kind":"work","task":null,"details":{"x":[1,2],"y":true},"n":9007199254740993,"": "empty key"}`)
 	newest := f.post(t, token, "newest", `{"kind":"work","task":null,"details":{"x":[2,1],"y":true},"n":9007199254740992}`)
@@ -279,10 +279,9 @@ func TestBrowseMatchesExactTopLevelValuesOldestFirst(t *testing.T) {
 		{`{}`, []string{absent.ID, oldest.ID, newest.ID, unusual.ID}},
 		{`{"kind":"work"}`, []string{absent.ID, oldest.ID, newest.ID}},
 		{`{"task":null}`, []string{oldest.ID, newest.ID}},
-		{`{"details":{"y":true,"x":[1,2]},"n":9007199254740993.0}`, []string{oldest.ID}},
-		{`{"details":{"x":[1]}}`, nil},
-		{`{"details":{"x":[1,2]}}`, nil},
-		{`{"details":{"x":[1,2],"y":true},"n":9007199254740992}`, nil},
+		{`{"kind":"work","n":9007199254740993.0}`, []string{oldest.ID}},
+		{`{"n":9007199254740992}`, []string{newest.ID}},
+		{`{"kind":"work","task":true}`, nil},
 		{`{"":"empty key"}`, []string{oldest.ID}},
 		{`{"\u0000":"\u0000","n":10e999999}`, []string{unusual.ID}},
 		{`{"n":"1e1000000"}`, nil},
@@ -292,6 +291,10 @@ func TestBrowseMatchesExactTopLevelValuesOldestFirst(t *testing.T) {
 		t.Run(tc.pattern, func(t *testing.T) {
 			assertEntries(t, f.browse(t, token, tc.pattern), tc.want...)
 		})
+	}
+	for _, pattern := range []string{`{"details":{"x":[1,2],"y":true}}`, `{"details":{}}`, `{"x":[]}`} {
+		f.call(t, "POST", "demo/browse", token, "", `{"pattern":`+pattern+`}`, 400, nil)
+		f.call(t, "POST", "demo/take", token, "nested", `{"pattern":`+pattern+`}`, 400, nil)
 	}
 	if !strings.Contains(string(oldest.Payload), "9007199254740993") ||
 		!strings.Contains(string(unusual.Payload), "1e1000000") {
@@ -904,10 +907,10 @@ func TestWaitChecksAtDeadline(t *testing.T) {
 func TestUnpairedSurrogateIdentity(t *testing.T) {
 	f := newAPIFixture(t)
 	_, token := f.token(t, "demo", "Worker", "post,read,take")
-	payload := `{"\ud800":{"value":["x\udfff😀\/",120]},"issue":"\ud800","kind":"work","task":"demo"}`
+	payload := `{"\ud800":"x\udfff😀\/","n":120,"issue":"\ud800","kind":"work","task":"demo"}`
 	first := f.post(t, token, "one", payload)
 	second := f.post(t, token, "two", `{"issue":"�"}`)
-	pattern := `{"\uD800":{"value":["\u0078\uDFFF\ud83d\ude00/",1.2e2]}}`
+	pattern := `{"\uD800":"\u0078\uDFFF\ud83d\ude00/","n":1.2e2}`
 	assertEntries(t, f.browse(t, token, pattern), first.ID)
 	assertEntries(t, f.browse(t, token, `{"issue":"�"}`), second.ID)
 	var overview struct{ Issues []json.RawMessage }

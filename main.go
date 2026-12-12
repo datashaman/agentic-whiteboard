@@ -58,7 +58,13 @@ func run(ctx context.Context, args []string) error {
 		}
 		return (&api{local: local}).operator(ctx, os.Stdout, args)
 	}
-	db, err := pgxpool.New(ctx, dsn)
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return err
+	}
+	// Generic plans can't see how selective a pattern is, so they skip entries_match.
+	config.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_custom_plan"
+	db, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return err
 	}

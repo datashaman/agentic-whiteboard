@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 
 CREATE INDEX IF NOT EXISTS entries_live_order ON entries (board, id) WHERE live;
+-- Serves pattern matching (match_data @> pattern) on any top-level key.
+CREATE INDEX IF NOT EXISTS entries_match ON entries USING gin (match_data jsonb_path_ops) WHERE live;
 
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS reposted_from bigint REFERENCES entries(id);
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS expires_at timestamptz;
