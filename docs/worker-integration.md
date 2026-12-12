@@ -87,6 +87,8 @@ The writer declares `"schema": "whiteboard/draft-review-work@1"` in its review j
 
 The reviewer posts `whiteboard/draft-review-result@1` with an entry ID and feedback. The uppercase worker posts `whiteboard/uppercase-result@1` with an entry ID and the transformed text. See the [built-in schema definitions](../schemas/).
 
+For the Linda build, follow the [Linda quickstart](linda-quickstart.md). When recovering through the API, reuse the same idempotency key to retry the Repost without creating another copy. The board records the original draft and its replacement. The operator decides when a stopped worker's draft is ready to repost.
+
 ## Define a schema for your board
 
 For an existing PostgreSQL installation, run `whiteboard migrate` before serving these endpoints. SQLite creates the schema table when it opens the database.

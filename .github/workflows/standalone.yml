@@ -20,17 +20,25 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - run: make standalone
+      - run: make standalone standalone-linda
         env:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
-      - name: Package the executable
+      - name: Package the executables
         run: |
+          suffix=
           if [ "${{ matrix.os }}" = windows ]; then
+            suffix=.exe
             mv dist/whiteboard dist/whiteboard.exe
+            mv dist/whiteboard-linda dist/whiteboard-linda.exe
           fi
-          tar -czf whiteboard.tar.gz -C dist .
+          tar -czf whiteboard.tar.gz -C dist "whiteboard$suffix"
+          tar -czf whiteboard-linda.tar.gz -C dist "whiteboard-linda$suffix"
       - uses: actions/upload-artifact@v4
         with:
           name: whiteboard-${{ matrix.os }}-${{ matrix.arch }}
           path: whiteboard.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whiteboard-linda-${{ matrix.os }}-${{ matrix.arch }}
+          path: whiteboard-linda.tar.gz
