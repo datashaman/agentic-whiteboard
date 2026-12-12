@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer as createHTTPServer } from "node:http";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -28,6 +28,8 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
 ));
 const options = { cwd: scratch, env, encoding: "utf8", timeout: 15_000 };
 const cli = (...args) => execFileSync(binary, [...args, "--config", config], options);
+const operator = randomBytes(32).toString("base64url");
+const approver = randomBytes(32).toString("base64url");
 let server;
 
 async function stop() {
@@ -39,6 +41,39 @@ async function stop() {
     await stopped;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function withActions(script, args, board, token, check) {
+  const api = spawn(process.execPath, [script, ...args, "0"], {
+    cwd: scratch, stdio: ["ignore", "pipe", "inherit"],
+    env: { ...env, BOARD_URL: board, BOARD_TOKEN: token, LINDA_OPERATOR_TOKEN: operator, LINDA_APPROVER_TOKEN: approver },
+  });
+  const lines = createInterface({ input: api.stdout });
+  try {
+    const [line] = await once(lines, "line", { signal: AbortSignal.timeout(5_000) });
+    const runURL = new URL(line.match(/http:\/\/[^ ]+/)[0]);
+    const request = async (path, authorization, status, { method = "GET", body, key } = {}) => {
+      const response = await fetch(new URL(path, runURL), {
+        method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(5_000),
+        headers: { Authorization: "Bearer " + authorization, "Content-Type": "application/json",
+          ...(key && { "Idempotency-Key": key }) },
+      });
+      const data = await response.json();
+      assert.ok([status].flat().includes(response.status), JSON.stringify(data));
+      return data;
+    };
+    const read = (authorization = approver, status = 200, path = "/run") => request(path, authorization, status);
+    const act = (offer, body, status = 200, authorization = approver, key = offer.idempotencyKey && randomUUID()) =>
+      request(offer.href, authorization, status, { method: offer.method, body, key });
+    await check(read, act);
+  } finally {
+    lines.close();
+    if (api.exitCode === null && api.signalCode === null) {
+      const stopped = once(api, "exit");
+      api.kill();
+      await stopped;
+    }
   }
 }
 
@@ -132,81 +167,131 @@ async function recoverCoordinator(origin) {
   const revision = await client.entry(result.payload.sourceEntryId);
   assert.equal(revision.payload.sourceEntryId, draft.id);
   assert.equal(revision.payload.text, "The coordinator recovered it.");
-  async function followActions(check) {
-    const api = spawn(process.execPath, [script, state, "--serve", "0"], {
-      cwd: scratch, env: coordinatorEnv, stdio: ["ignore", "pipe", "inherit"],
-    });
-    const lines = createInterface({ input: api.stdout });
-    try {
-      const [line] = await once(lines, "line", { signal: AbortSignal.timeout(5_000) });
-      const runURL = new URL(line.match(/http:\/\/[^ ]+/)[0]);
-      const read = async (authorization = token) => {
-        const response = await fetch(runURL, {
-          headers: { Authorization: "Bearer " + authorization }, signal: AbortSignal.timeout(5_000),
-        });
-        assert.equal(response.status, authorization === token ? 200 : 401);
-        return response.json();
-      };
-      async function act(offer, input, status = 200) {
-        const response = await fetch(new URL(offer.href, runURL), {
-          method: offer.method, body: input && JSON.stringify(input),
-          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(5_000),
-        });
-        const data = await response.json();
-        assert.equal(response.status, status, JSON.stringify(data));
-        return data;
-      }
-      await check(read, act);
-    } finally {
-      lines.close();
-      if (api.exitCode === null && api.signalCode === null) {
-        const stopped = once(api, "exit");
-        api.kill();
-        await stopped;
-      }
-    }
-  }
+  const followActions = check => withActions(script, [state, "--serve"], board, token, check);
 
   let approved;
   await followActions(async (read, act) => {
-    await read("wrong-token");
-    const pending = await read();
+    await read(token, 401);
+    const pending = await read(operator);
     assert.equal(pending.status, "needs-retry");
     assert.deepEqual(pending.actions.map(action => action.action), ["retry"]);
     const [retry] = pending.actions;
     assert.deepEqual(retry.inputs, []);
-    const reviewed = await act(retry);
+    await act(retry, undefined, 403);
+    const recovered = await act(retry, undefined, 200, operator);
+    assert.deepEqual(recovered.actions, []);
+    const reviewed = await read();
     assert.equal(reviewed.resultEntryId, result.id);
     assert.equal(reviewed.revisionEntryId, revision.id);
-    assert.deepEqual(reviewed.actions.map(action => action.action), ["approve", "request-changes"]);
+    assert.deepEqual(reviewed.actions.map(action => action.action), ["approve", "request-changes", "delegate"]);
     const { events } = await client.history();
     assert.deepEqual(events.map(event => [event.operation, event.entry.id]), [
       ["post", result.id], ["take", revision.id], ["post", revision.id], ["take", draft.id], ["post", draft.id],
     ]);
 
     const [oldApproval, requestChanges] = reviewed.actions;
+    await act(oldApproval, undefined, 403, operator);
     assert.deepEqual(requestChanges.inputs, [
       { name: "reason", type: "string", required: true },
       { name: "text", type: "string", required: false },
     ]);
     await act(requestChanges, {}, 400);
-    const revised = await act(requestChanges, { reason: "Update the wording", text: "  the final wording is ready  " });
+    await act(requestChanges, { reason: "Missing key" }, 400, approver, "");
+    const changes = { reason: "Update the wording", text: "  the final wording is ready  " };
+    const key = randomUUID();
+    const revised = await act(requestChanges, changes, 200, approver, key);
+    const replayed = await act(requestChanges, changes, 200, approver, key);
+    assert.deepEqual(replayed, revised);
+    await act(requestChanges, { ...changes, reason: "Different input" }, 409, approver, key);
     assert.notEqual(revised.roundId, reviewed.roundId);
     const updated = await client.entry(revised.revisionEntryId);
     assert.equal(updated.payload.text, "The final wording is ready.");
     assert.equal(updated.payload.sourceEntryId, revision.id);
     assert.equal(numberText(updated.payload.issue), issue);
     await act(oldApproval, undefined, 409);
-    await act(retry, undefined, 409);
-    approved = await act(revised.actions.find(action => action.action === "approve"));
+    await act(retry, undefined, 409, operator);
+    const currentApproval = revised.actions.find(action => action.action === "approve");
+    const currentChanges = revised.actions.find(action => action.action === "request-changes");
+    const delegate = revised.actions.find(action => action.action === "delegate");
+    const delegated = await act(delegate, { instruction: "Check the revised release note." }, 201);
+    assert.deepEqual((await read(delegated.token, 200, delegated.href)).actions, [currentApproval]);
+    await act(currentChanges, { reason: "Out of scope" }, 403, delegated.token);
+    const [approval, change] = await Promise.all([
+      act(currentApproval, undefined, [200, 409], delegated.token),
+      act(currentChanges, { reason: "Conflicting change" }, [200, 409]),
+    ]);
+    assert.notEqual(Boolean(approval.receipt), Boolean(change.receipt));
+    if (change.receipt) {
+      const latest = await read();
+      await act(latest.actions.find(action => action.action === "approve"));
+    }
+    approved = await read();
     assert.equal(approved.status, "approved");
-    assert.equal(approved.revisionEntryId, updated.id);
+    assert.equal((await client.entry(approved.revisionEntryId)).payload.text, updated.payload.text);
+    assert.equal(approved.decision.actor, approval.receipt?.actor ?? "approver");
     assert.deepEqual(approved.actions, []);
   });
   await followActions(async read => assert.deepEqual(await read(), approved));
   assert.equal(run().trim(), "Draft review complete. Result entry " + approved.resultEntryId + ".");
   console.log("Linda coordinator recovered committed operations and followed Retry, Request changes, and Approve offers.");
+}
+
+async function confirmFile(board, source) {
+  const { token } = JSON.parse(cli("access", "issue", "demo", "File acceptance", "read,post"));
+  const client = new Whiteboard(board, token);
+  const script = fileURLToPath(new URL("../examples/linda-file-acceptance.mjs", import.meta.url));
+  const state = join(scratch, "file-acceptance.db");
+  const followActions = check => withActions(script, [state, source.id], board, token, check);
+  let accepted;
+  await followActions(async (read, act) => {
+    const waiting = await read();
+    const [confirm, delegate] = waiting.actions;
+    assert.equal(confirm.action, "confirm");
+    assert.equal(delegate.action, "delegate");
+    assert.deepEqual((await read(operator)).actions, []);
+    await act(delegate, { instruction: "Inspect the report." }, 403, operator);
+    const expired = await act(delegate, { instruction: "Inspect the report." }, 201);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(state);
+    try {
+      db.exec("UPDATE linda_duties SET expires = 0");
+    } finally {
+      db.close();
+    }
+    await read(expired.token, 401, expired.href);
+
+    const superseded = await act(delegate, { instruction: "Check the report." }, 201);
+    const issued = await act(delegate, { instruction: "Check the report against the draft." }, 201);
+    await read(superseded.token, 401, superseded.href);
+    assert.equal(issued.href, "/duty");
+    await read(issued.token, 403);
+    const duty = await read(issued.token, 200, issued.href);
+    assert.equal(duty.instruction, "Check the report against the draft.");
+    assert.deepEqual(duty.actions, [confirm]);
+    await act(delegate, { instruction: "A different duty." }, 403, issued.token);
+    const key = randomUUID();
+    const input = { note: "The report matches the draft." };
+    cli("board", "archive", "demo");
+    const receipt = await act(duty.actions[0], input, 202, issued.token, key);
+    assert.match(receipt.receipt.actor, /^external:/);
+    assert.equal(receipt.receipt.sourceEntryId, source.id);
+    await read(issued.token, 401, issued.href);
+    await act(confirm, input, 401, issued.token);
+    assert.deepEqual(await act(confirm, input, 200, issued.token, key), receipt);
+
+    cli("board", "reopen", "demo");
+    const pending = await read(operator);
+    assert.equal(pending.status, "needs-retry");
+    accepted = await act(pending.actions[0], undefined, 200, operator);
+    assert.equal(accepted.status, "accepted");
+    const { entries } = await client.browse({ kind: "acceptance", sourceEntryId: source.id });
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].id, accepted.acceptanceEntryId);
+    assert.equal(entries[0].payload.report.uri, source.payload.report.uri);
+    assert.equal(entries[0].payload.acceptedBy, receipt.receipt.actor);
+  });
+  await followActions(async read => assert.deepEqual(await read(), accepted));
+  console.log("An external duty token confirmed a file once and the coordinator posted its acceptance after retry.");
 }
 
 try {
@@ -291,6 +376,8 @@ try {
   assert.deepEqual(JSON.parse(await request(board + "/history")).events, events);
   assert.equal(await request(result.report.uri), report);
   console.log("Bundled UI and configured file handoff passed, including restart and replay.");
+
+  if (profile === "--linda") await confirmFile(board, events[0].entry);
 
   cli("schemas", "strict", "demo", "on");
   const schemaPath = name => fileURLToPath(new URL(`../examples/schemas/${name}.json`, import.meta.url));

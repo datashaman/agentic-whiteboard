@@ -1,0 +1,186 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+
+const digest = value => createHash("sha256").update(value).digest("hex");
+const tokenFormat = /^[A-Za-z0-9_-]{32,256}$/;
+
+async function readInputs(request, fields) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size <= 65_536) chunks.push(chunk);
+  }
+  if (size > 65_536) return { status: 413, error: "The action body exceeds 64 KiB." };
+  let body;
+  try {
+    body = size === 0 ? {} : JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return { status: 400, error: "Send a JSON object." };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(name => !fields.some(field => field.name === name)) ||
+      fields.some(({ name, required }) => (required || Object.hasOwn(body, name)) &&
+        (typeof body[name] !== "string" || !body[name].trim() || body[name].includes("\0")))) {
+    return { status: 400, error: "Provide the advertised inputs as nonempty strings." };
+  }
+  return { body };
+}
+
+export async function serveLindaActions(db, { boardToken, port, definitions, delegatedAction, current, apply, publish }) {
+  const operator = process.env.LINDA_OPERATOR_TOKEN ?? "";
+  const approver = process.env.LINDA_APPROVER_TOKEN ?? "";
+  if (![operator, approver].every(token => tokenFormat.test(token)) || new Set([boardToken, operator, approver]).size !== 3) {
+    throw new Error("Set distinct LINDA_OPERATOR_TOKEN and LINDA_APPROVER_TOKEN credentials (32–256 URL-safe characters), separate from BOARD_TOKEN.");
+  }
+  const roles = [["operator", digest(operator)], ["approver", digest(approver)]];
+  const actions = {
+    ...definitions,
+    delegate: { role: "approver", inputs: [{ name: "instruction", type: "string", required: true }] },
+  };
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS linda_duties (
+      digest TEXT PRIMARY KEY, id TEXT NOT NULL, href TEXT NOT NULL, instruction TEXT NOT NULL,
+      expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS linda_action_receipts (
+      digest TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, receipt TEXT NOT NULL,
+      PRIMARY KEY (digest, key)
+    );
+  `);
+  const findDuty = db.prepare("SELECT * FROM linda_duties WHERE digest = ? AND expires > ?");
+  const findReceipt = db.prepare("SELECT request, receipt FROM linda_action_receipts WHERE digest = ? AND key = ?");
+  let busy = false;
+
+  function actorFor(hash) {
+    if (!hash) return;
+    for (const [role, secret] of roles) {
+      if (timingSafeEqual(Buffer.from(hash), Buffer.from(secret))) return { role, label: role };
+    }
+    const duty = findDuty.get(hash, Date.now());
+    if (duty) return { role: "external", label: "external:" + duty.id, duty };
+  }
+
+  function offers(state, actor) {
+    if (busy) return [];
+    const available = state.available.includes(delegatedAction) ? [...state.available, "delegate"] : state.available;
+    return available.flatMap(action => {
+      const { role, inputs, keyed } = actions[action];
+      const href = "/run/" + state.roundId + "/" + action;
+      if (actor.duty ? actor.duty.href !== href || actor.duty.used : actor.role !== role) return [];
+      return [{ action, href, method: "POST", inputs, ...(keyed && { idempotencyKey: true }) }];
+    });
+  }
+
+  function view(actor) {
+    const { available, ...state } = current();
+    return { ...state, ...(busy && { status: "running" }), actions: offers({ ...state, available }, actor) };
+  }
+
+  function atomic(work) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  function issueDuty(roundId, instruction) {
+    const secret = randomBytes(32).toString("base64url");
+    const href = "/run/" + roundId + "/" + delegatedAction;
+    const expires = Date.now() + 60 * 60 * 1000;
+    db.prepare("DELETE FROM linda_duties WHERE href = ? AND used = 0").run(href);
+    db.prepare("INSERT INTO linda_duties (digest, id, href, instruction, expires) VALUES (?, ?, ?, ?, ?)")
+      .run(digest(secret), randomUUID(), href, instruction, expires);
+    return { token: secret, href: "/duty", expiresAt: new Date(expires).toISOString() };
+  }
+
+  const server = createServer({ requestTimeout: 15_000, headersTimeout: 5_000 }, async (request, response) => {
+    const json = (status, body) => {
+      if (status === 401) response.setHeader("WWW-Authenticate", "Bearer");
+      response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      response.end(JSON.stringify(body));
+    };
+    const unauthorized = { status: 401, error: "A valid workflow credential is required." };
+    const presented = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(request.headers.authorization ?? "")?.[1];
+    const identity = presented && digest(presented);
+    try {
+      const actor = actorFor(identity);
+      if (!actor) return json(401, unauthorized);
+      if (request.method === "GET" && request.url === "/run") {
+        return actor.duty ? json(403, { error: "Use the duty URL for this token." }) : json(200, view(actor));
+      }
+      if (request.method === "GET" && request.url === "/duty" && actor.duty) {
+        const available = offers(current(), actor);
+        if (actor.duty.used) return json(401, unauthorized);
+        if (!available.length) return json(409, { error: "This duty is no longer available." });
+        return json(200, { instruction: actor.duty.instruction, expiresAt: new Date(actor.duty.expires).toISOString(), actions: available });
+      }
+      const name = request.method === "POST" && /^\/run\/[\da-f-]+\/([a-z-]+)$/.exec(request.url)?.[1];
+      if (!name || !Object.hasOwn(actions, name)) return json(404, { error: "Action not found." });
+      const definition = actions[name];
+      if (actor.duty ? request.url !== actor.duty.href : actor.role !== definition.role) {
+        return json(403, { error: "This credential cannot perform that action." });
+      }
+      const key = request.headers["idempotency-key"];
+      if (definition.keyed && (typeof key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(key))) {
+        return json(400, { error: "Send an Idempotency-Key of 1–128 URL-safe characters." });
+      }
+      const { body, error, status } = await readInputs(request, definition.inputs);
+      if (error) return json(status, { error });
+      const requestId = digest(JSON.stringify([request.url, Object.entries(body).sort()]));
+      const outcome = atomic(() => {
+        const caller = actorFor(identity);
+        if (!caller) return unauthorized;
+        const prior = definition.keyed && findReceipt.get(identity, key);
+        if (prior) {
+          return prior.request === requestId ? { receipt: JSON.parse(prior.receipt) } :
+            { status: 409, error: "This idempotency key already belongs to a different request." };
+        }
+        if (caller.duty?.used) return unauthorized;
+        const state = current();
+        if (!offers(state, caller).some(offer => offer.href === request.url)) {
+          return { status: 409, error: "That action is no longer available." };
+        }
+        if (name === "delegate") return { duty: issueDuty(state.roundId, body.instruction) };
+        if (!definition.keyed) return { publish: true };
+        const receipt = { action: name, roundId: state.roundId, actor: caller.label,
+          ...apply(name, body, caller.label) };
+        db.prepare("INSERT INTO linda_action_receipts VALUES (?, ?, ?, ?)")
+          .run(identity, key, requestId, JSON.stringify(receipt));
+        if (caller.duty) db.prepare("UPDATE linda_duties SET used = 1 WHERE digest = ?").run(identity);
+        return { receipt, publish: definition.publish };
+      });
+      if (outcome.error) return json(outcome.status, { ...(actor.duty ? {} : view(actor)), error: outcome.error });
+      if (outcome.duty) return json(201, outcome.duty);
+
+      let failure = false;
+      if (outcome.publish) {
+        busy = true;
+        try {
+          await publish();
+        } catch (error) {
+          console.error(error.message);
+          failure = true;
+        } finally {
+          busy = false;
+        }
+      }
+      const report = actor.duty ? {} : view(actor);
+      if (outcome.receipt) report.receipt = outcome.receipt;
+      if (failure && !actor.duty) report.error = "The coordinator could not finish. Check the available actions.";
+      return json(failure ? (actor.duty ? 202 : 502) : 200, report);
+    } catch (error) {
+      console.error(error.message);
+      return json(500, { error: "The coordinator could not complete the request." });
+    }
+  }).listen(port, "127.0.0.1");
+  await once(server, "listening");
+  console.log("Workflow at http://127.0.0.1:" + server.address().port + "/run");
+  await once(server, "close");
+}

@@ -104,32 +104,44 @@ This example processes one draft per database file. Keep the draft available for
 
 ### Follow the coordinator’s actions
 
-Start the coordinator’s loopback API with the same board URL, token, and database file. The token used for this prototype grants access to all advertised actions.
+Start the coordinator’s loopback API with the same board URL and database file. Generate separate operator and approver credentials. Keep the board token in the coordinator process. It is used for Post, Read, and Take.
 
 ```sh
 export BOARD_TOKEN='<Coordinator token>'
+export LINDA_OPERATOR_TOKEN="$(openssl rand -hex 32)"
+export LINDA_APPROVER_TOKEN="$(openssl rand -hex 32)"
 node examples/linda-draft-coordinator.mjs draft-run.db --serve
 ```
 
-In another terminal, set the same `BOARD_TOKEN` and inspect the run.
+In another terminal, set your operator or approver credential as `LINDA_ACTION_TOKEN` and inspect the run.
 
 ```sh
-curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" http://127.0.0.1:8081/run
+curl --fail-with-body -H "Authorization: Bearer $LINDA_ACTION_TOKEN" http://127.0.0.1:8081/run
 ```
 
-Read `actions` to see what you can do. Each action has an `href` relative to the API origin, an HTTP `method`, and an `inputs` list. **Retry** resumes an unfinished round. **Approve** records the exact reviewed revision and ends the run. Both accept an empty body. **Request changes** requires a `reason` and accepts optional replacement draft `text`. The coordinator records the reason and runs a new review. The sample’s writer applies formatting rules to the replacement text or to the previous revision if you supply only a reason.
+Each offer has an `href` relative to the API origin, an HTTP `method`, and an `inputs` list. The operator can **Retry** an unfinished round. The approver can **Approve** the exact reviewed revision, **Request changes**, or delegate approval to an external participant. Retry and Approve accept an empty body. Request changes requires a `reason` and accepts optional replacement draft `text`. The coordinator records who made the decision and runs a new review. The sample’s writer applies formatting rules to the replacement text or the previous revision.
 
-For example, copy the Request changes action’s `href` from the current run and send the inputs it advertises.
+For an offer with `idempotencyKey: true`, generate a key once and keep it until the request is confirmed. For example, use the approver credential and copy the Request changes action’s `href`.
 
 ```sh
 action_path='<href from the request-changes offer>'
-curl --fail-with-body -X POST -H "Authorization: Bearer $BOARD_TOKEN" \
+request_key="$(openssl rand -hex 16)"
+curl --fail-with-body -X POST -H "Authorization: Bearer $LINDA_ACTION_TOKEN" \
+  -H "Idempotency-Key: $request_key" \
   -H 'Content-Type: application/json' \
   --data '{"reason":"Use the final wording","text":"the final release note is ready"}' \
   "http://127.0.0.1:8081$action_path"
 ```
 
-Read the returned run for the result and revision entry IDs and the next offers. If a saved URL refers to an earlier round, the API returns HTTP 409 with the current run. If the board interrupts a review, the response includes a Retry offer for that round.
+If the reply is lost, repeat the same request with the same key and body. The response includes the original `receipt` and the current run. The receipt for Request changes identifies the round it created. An old URL with a fresh key gives HTTP 409 when the action is no longer available. Calling an action assigned to the other role gives HTTP 403.
+
+### Delegate one duty
+
+Use the approver credential to follow the `delegate` offer. Send an `instruction` string describing what the participant should check. The response contains a token, a duty `href`, and an expiration time one hour from issuance. Issuing a replacement cancels the previous unused token for the same action.
+
+Share the duty URL and token with the participant through a private channel, and provide any material they need to inspect separately. They send the token as `Authorization: Bearer …` when reading the duty and when following its single advertised action. The duty token cannot read the run or perform other actions. Once the participant confirms, a repeat with the same idempotency key can still return their receipt before the token expires. A new key cannot confirm twice.
+
+The example listens on loopback. If the participant connects from another machine, put the coordinator behind an HTTPS endpoint. Keep the token in the Authorization header.
 
 ## Define a schema for your board
 
