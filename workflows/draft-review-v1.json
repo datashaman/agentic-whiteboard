@@ -5,6 +5,14 @@
     { "id": "draft", "label": "Revise draft", "output": "Revised draft", "next": "review" },
     { "id": "review", "label": "Review draft", "output": "Review feedback", "next": "approval" }
   ],
+  "decisions": [
+    { "action": "approve", "from": "approval", "to": "approved", "inputs": [] },
+    { "action": "request-changes", "from": "approval", "to": "draft", "inputs": [
+      { "name": "reason", "required": true },
+      { "name": "text", "required": false }
+    ] }
+  ],
+  "terminalStates": ["approved"],
   "schema": {
     "type": "object",
     "required": ["title", "text"],
