@@ -135,6 +135,9 @@ type taskCard struct {
 }
 
 func (a *api) setTaskView(ctx context.Context, board, mode string) error {
+	if !applicationPresets {
+		return invalidRequest("Tasks view is unavailable in the Linda build")
+	}
 	if mode != "off" && mode != "typed" && mode != "legacy" {
 		return invalidRequest("task view mode must be off, typed, or legacy")
 	}

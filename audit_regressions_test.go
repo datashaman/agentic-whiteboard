@@ -62,6 +62,9 @@ func TestStagedUploadChecksCurrentAccess(t *testing.T) {
 }
 
 func TestPagedTasksPreserveTypedIssuesAndAttributeResults(t *testing.T) {
+	if !applicationPresets {
+		t.Skip("requires the Tasks preset")
+	}
 	f := newAPIFixture(t)
 	f.operator(t, "board", "task-view", "demo", "legacy")
 	_, token := f.token(t, "demo", "Operator", "read,post,take")
@@ -116,6 +119,9 @@ func TestPagedTasksPreserveTypedIssuesAndAttributeResults(t *testing.T) {
 }
 
 func TestTaskViewOptIn(t *testing.T) {
+	if !applicationPresets {
+		t.Skip("requires the Tasks preset")
+	}
 	f := newAPIFixture(t)
 	_, token := f.token(t, "demo", "Operator", "read,post,take,manage")
 	_, reader := f.token(t, "demo", "Reader", "read")
