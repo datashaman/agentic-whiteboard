@@ -845,7 +845,7 @@ async function loadRuns(session: Session, signal: AbortSignal) {
   if (signal.aborted) return;
   message(runStatus);
   const state = JSON.stringify([run.id, run.status, run.stage, session.view.board.archived,
-    run.attempts.map(item => [item.id, item.ended, item.retry?.at, item.decision?.at])]);
+    run.attempts.map(item => [item.id, item.ended, item.retry?.at, item.decision?.at]), run.decisionActions]);
   if (state !== runDetail.dataset.state) {
     runDetail.dataset.state = state;
     runDetail.dataset.id = run.id;
@@ -868,11 +868,12 @@ function renderRun(session: Session, run: WorkflowRun) {
   const draft = run.attempts.find(item => item.id === run.draft);
   const review = run.attempts.find(item => item.id === run.review);
   const stage = runStage[run.stage];
+  const decisions = run.decisionActions ?? [];
   const statusText = {
     queued: attempt ? 'An attempt expired. Waiting for another worker.' : 'Waiting for a worker.',
     running: 'In progress · ' + attempt?.actor,
     blocked: run.retryable ? 'Both attempts expired. Retry to put this step back in the queue.' : 'This run reached its attempt limit.',
-    approval: manage ? '' : 'A board manager can approve or request changes.',
+    approval: manage || decisions.length ? '' : 'A board manager can make the decision.',
     approved: 'Approved by ' + review?.decision?.actor,
   }[run.status];
   const summary = node('header', 'stack');
@@ -882,15 +883,26 @@ function renderRun(session: Session, run: WorkflowRun) {
   outcome.append(node('h3', '', stage));
   if (statusText) outcome.append(node('p', 'hint', statusText));
   const controls = node('div', 'controls');
-  if (manage && run.status === 'approval' && review) {
-    controls.append(button('Approve draft', control => {
-      void runOperation(session, control, () => session.api.runAction(run.id, 'decision', { attempt: review.id, action: 'approve' }));
-    }, 'primary'), button('Request changes', () => {
-      changeTarget = { id: run.id, attempt: review.id };
-      changeRunForm.reset();
-      message(element('change-run-error'));
-      changeRunDialog.showModal();
-    }));
+  for (const decision of decisions) {
+    const { action, attempt, inputs } = decision;
+    if (action === 'approve') {
+      controls.append(button('Approve draft', control => {
+        void runOperation(session, control, () => session.api.runAction(run.id, 'decision', { attempt, action }));
+      }, 'primary'));
+    } else if (action === 'request-changes') {
+      controls.append(button('Request changes', () => {
+        changeTarget = { id: run.id, attempt };
+        changeRunForm.reset();
+        for (const field of changeRunForm.querySelectorAll<HTMLTextAreaElement>('textarea[name]')) {
+          const input = inputs.find(item => item.name === field.name);
+          field.disabled = !input;
+          field.required = input?.required ?? false;
+          field.parentElement?.toggleAttribute('hidden', !input);
+        }
+        message(element('change-run-error'));
+        changeRunDialog.showModal();
+      }));
+    }
   }
   if (manage && run.retryable && attempt) {
     controls.append(button('Retry step', control => {
@@ -990,10 +1002,11 @@ changeRunForm.onsubmit = event => {
   message(targetError);
   const control = element<HTMLButtonElement>('submit-change-run');
   void mutate(session, control, async () => {
+    const fields = new FormData(changeRunForm);
     await session.api.runAction(target.id, 'decision', {
       attempt: target.attempt, action: 'request-changes',
-      reason: element<HTMLTextAreaElement>('change-run-reason').value,
-      text: element<HTMLTextAreaElement>('change-run-text').value,
+      reason: fields.get('reason')?.toString(),
+      text: fields.get('text')?.toString(),
     });
     if (active !== session) return;
     changeRunDialog.close();
