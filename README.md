@@ -100,6 +100,8 @@ Set `DATABASE_URL` to the connection URL for your PostgreSQL instance. The token
 
 Open `http://127.0.0.1:8080/boards/demo` and paste the access token. Boards open on **Entries** by default. To use the Tasks workflow, a manager can enable it under **Schemas → Tasks view**, or an operator can run `whiteboard board task-view demo typed`. The typed mode uses the built-in work and result schemas. Choose `legacy` for boards that also use untyped `kind`, `task`, and `issue` conventions. Choose `off` to return to Entries as the default.
 
+**Post entry** opens with **Fields**: one row per top-level field, with a name and a value. Text values post as strings; set a row's type to **JSON** for numbers, `true`, `false`, `null`, lists or objects. Choose a schema to list its fields, required fields first, with fixed values filled in. Switch to **JSON** to edit the whole object as text.
+
 After upgrading, enable the view for each board where you want Tasks. Run `whiteboard migrate` before serving an upgraded PostgreSQL installation. SQLite creates the settings table the next time the database opens.
 
 On boards with Tasks enabled, **Open work** shows available and taken entries. Switch to **Result posted** to browse tasks with results. Open a Taken card to see who took the work and when. With Read and Post access, Repost makes a fresh copy and Activity links it to the original take.

@@ -3,6 +3,7 @@ import {
   type BoardEvent, type Entry, type EntryViewHeader, type Payload, type Permission, type RunStage, type TaskView, type WorkflowRun,
 } from './api';
 import { BoardView, defaultBoardView, type ActivityFocus, type View, type ViewAction } from './board-view';
+import { fromFields, schemaFields, toFields, type Field } from './fields';
 import { issueLabel, issueOf } from './tasks';
 
 interface Session {
@@ -139,6 +140,13 @@ const composer = element<HTMLDialogElement>('composer');
 const postError = element('post-error');
 const payloadEditor = element<HTMLTextAreaElement>('payload');
 const expiryInput = element<HTMLInputElement>('expires-at');
+const jsonEditor = element('json-editor');
+const fieldsEditor = element<HTMLFieldSetElement>('fields-editor');
+const fieldRows = element('field-rows');
+const fieldSchema = element<HTMLSelectElement>('field-schema');
+const editFields = element<HTMLButtonElement>('edit-fields');
+const editJSON = element<HTMLButtonElement>('edit-json');
+const schemaDefinitions = new Map<string, Payload>();
 const takenEntry = element<HTMLDialogElement>('taken-entry');
 const takenPayload = element('taken-payload');
 const takenLinks = element('taken-links');
@@ -250,8 +258,7 @@ function disconnect(reason = '') {
   message(fileStatus);
   renderActivityNotice(false);
   for (const lane of lanes) lane.querySelector('.cards')!.replaceChildren();
-  payloadEditor.value = '{}';
-  expiryInput.value = '';
+  resetComposer();
   takenPayload.textContent = '';
   takenLinks.replaceChildren();
   takenLinks.hidden = true;
@@ -1585,9 +1592,112 @@ element<HTMLFormElement>('take-form').onsubmit = event => {
     void take(active, id, event.submitter);
   }
 };
+function fieldRow(field: Field) {
+  const row = node('div', 'field-row');
+  const key = node('input');
+  key.value = field.key;
+  key.setAttribute('aria-label', 'Field name');
+  const value = node('input');
+  value.value = field.value;
+  value.setAttribute('aria-label', 'Value');
+  for (const input of [key, value]) {
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+  }
+  const type = node('select');
+  type.setAttribute('aria-label', 'Value type');
+  type.append(new Option('Text', 'text'), new Option('JSON', 'json'));
+  type.value = field.json ? 'json' : 'text';
+  const remove = button('Remove', () => {
+    row.remove();
+    if (!fieldRows.children.length) renderFields([]);
+    element('add-field').focus();
+  });
+  remove.setAttribute('aria-label', 'Remove field');
+  row.append(key, value, type, remove);
+  return row;
+}
+
+function renderFields(fields: Field[]) {
+  fieldRows.replaceChildren(...(fields.length ? fields : [{ key: '', value: '', json: false }]).map(fieldRow));
+}
+
+function readFields(): Field[] {
+  return [...fieldRows.children].map(row => {
+    const [key, value] = row.querySelectorAll('input');
+    return { key: key!.value, value: value!.value, json: row.querySelector('select')!.value === 'json' };
+  });
+}
+
+function showEditor(json: boolean) {
+  jsonEditor.hidden = !json;
+  fieldsEditor.hidden = json;
+  editJSON.setAttribute('aria-pressed', String(json));
+  editFields.setAttribute('aria-pressed', String(!json));
+}
+
+function resetComposer() {
+  payloadEditor.value = '{}';
+  expiryInput.value = '';
+  fieldSchema.value = '';
+  renderFields([]);
+}
+
+function composerText() {
+  return fieldsEditor.hidden ? payloadEditor.value : fromFields(readFields());
+}
+
+async function loadComposerSchemas(session: Session) {
+  // shortcut: lists only the first page of schemas, page through listSchemas when boards register more than 50.
+  const page = await session.api.listSchemas();
+  if (active !== session) return;
+  schemaDefinitions.clear();
+  const options = [new Option('None', '')];
+  for (const schema of [...page.schemas, ...(page.builtInSchemas ?? [])]) {
+    schemaDefinitions.set(schema.id, schema.definition);
+    options.push(new Option(schema.id, schema.id));
+  }
+  const selected = fieldSchema.value;
+  fieldSchema.replaceChildren(...options);
+  fieldSchema.value = schemaDefinitions.has(selected) ? selected : '';
+}
+
+editFields.onclick = () => {
+  if (!fieldsEditor.hidden) return;
+  try {
+    renderFields(toFields(payloadEditor.value));
+    message(postError);
+    showEditor(false);
+  } catch (error) {
+    message(postError, errorMessage(error));
+  }
+};
+editJSON.onclick = () => {
+  if (!jsonEditor.hidden) return;
+  try {
+    payloadEditor.value = fromFields(readFields());
+    message(postError);
+    showEditor(true);
+  } catch (error) {
+    message(postError, errorMessage(error));
+  }
+};
+element('add-field').onclick = () => {
+  const row = fieldRow({ key: '', value: '', json: false });
+  fieldRows.append(row);
+  row.querySelector('input')!.focus();
+};
+fieldSchema.onchange = () => {
+  const definition = schemaDefinitions.get(fieldSchema.value);
+  if (definition) renderFields(schemaFields(fieldSchema.value, definition, readFields()));
+};
+renderFields([]);
+
 postButton.onclick = () => {
   message(postError);
   composer.showModal();
+  const session = active;
+  if (session) void loadComposerSchemas(session).catch(error => report(session, error, postError));
 };
 element('cancel-post').onclick = () => composer.close();
 composer.oncancel = event => {
@@ -1601,14 +1711,14 @@ element<HTMLFormElement>('post-form').onsubmit = async event => {
   await mutate(session, event.submitter, async () => {
     cancel.disabled = true;
     payloadEditor.readOnly = true;
+    fieldsEditor.disabled = true;
     expiryInput.readOnly = true;
     message(postError);
     try {
       const expiresAt = expiryInput.value ? new Date(expiryInput.value).toISOString() : undefined;
-      const entry = await session.api.post(jsonObject(payloadEditor.value), { expiresAt, action: 'post' });
+      const entry = await session.api.post(jsonObject(composerText()), { expiresAt, action: 'post' });
       if (active !== session) return;
-      payloadEditor.value = '{}';
-      expiryInput.value = '';
+      resetComposer();
       composer.close();
       announce('Posted entry ' + entry.id + (entry.expired ? '. Its deadline has passed.' : '.'));
       await refresh(session);
@@ -1617,6 +1727,7 @@ element<HTMLFormElement>('post-form').onsubmit = async event => {
     } finally {
       cancel.disabled = false;
       payloadEditor.readOnly = false;
+      fieldsEditor.disabled = false;
       expiryInput.readOnly = false;
     }
   });

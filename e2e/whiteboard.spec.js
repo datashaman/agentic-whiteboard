@@ -84,6 +84,7 @@ test("a maintainer follows two tasks on one issue through agent handoff and reco
       await button("Connect").click();
       await button("Live entries").click();
       await button("Post entry").click();
+      await button("JSON").click();
       await page.getByLabel("JSON object", { exact: true }).fill(JSON.stringify(work));
       await button("Post").click();
       await expect(live.getByText(work.title, { exact: true })).toBeVisible();
@@ -278,6 +279,7 @@ test("paged records load JSON on demand and a lost post reply survives reload", 
   const payload = { kind: "note", title: "Retry note", retryTest: true };
   async function submitRetryNote() {
     await button("Post entry").click();
+    await button("JSON").click();
     await page.getByLabel("JSON object").fill(JSON.stringify(payload));
     await button("Post").click();
   }
@@ -352,6 +354,7 @@ test("an expired post leaves live views and keeps its JSON in Activity", async (
   await page.getByLabel("Access token").fill(process.env.WHITEBOARD_E2E_BROWSER_TOKEN);
   await button("Connect").click();
   await button("Post entry").click();
+  await button("JSON").click();
   await page.getByLabel("JSON object").fill(JSON.stringify(payload));
   await page.getByLabel("Available until").fill("2000-01-01T12:00");
   await button("Post").click();
@@ -411,4 +414,32 @@ test("mobile puts board access and live work before secondary controls", async (
   await expect(entries.getByText("Matching pattern only", { exact: true })).toHaveCount(0);
   await expect(entries.getByText("Filter other", { exact: true })).toHaveCount(0);
   await expect(entries.getByText("Filter match", { exact: true })).toBeVisible();
+});
+
+test("a person posts fields that start from a schema", async ({ page }) => {
+  const button = name => page.getByRole("button", { name, exact: true });
+  const task = "fields-" + Date.now();
+  await page.goto(boardPath);
+  await page.getByLabel("Access token").fill(process.env.WHITEBOARD_E2E_BROWSER_TOKEN);
+  await button("Connect").click();
+  await button("Post entry").click();
+  const composer = page.getByRole("dialog", { name: "Post entry" });
+  await composer.getByLabel("Schema").selectOption("whiteboard/uppercase-work@1");
+  const rows = composer.locator(".field-row");
+  await expect(rows).toHaveCount(5);
+  await rows.nth(3).getByLabel("Value", { exact: true }).fill(task);
+  await rows.nth(4).getByLabel("Value", { exact: true }).fill("shout this");
+  await button("Add field").click();
+  await rows.nth(5).getByLabel("Field name").fill("priority");
+  await rows.nth(5).getByLabel("Value", { exact: true }).fill("2");
+  await rows.nth(5).getByLabel("Value type").selectOption("JSON");
+  await button("JSON").click();
+  const payload = {
+    schema: "whiteboard/uppercase-work@1", kind: "work", action: "uppercase", task, text: "shout this", priority: 2,
+  };
+  expect(JSON.parse(await composer.getByLabel("JSON object").inputValue())).toEqual(payload);
+  await button("Fields").click();
+  await expect(rows.nth(5).getByLabel("Value type")).toHaveValue("json");
+  await button("Post").click();
+  await expect(page.getByRole("status").filter({ hasText: "Posted entry" })).toBeVisible();
 });
