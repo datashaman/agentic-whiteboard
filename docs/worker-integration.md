@@ -102,6 +102,35 @@ The coordinator prints the result entry ID. If it stops during the run, repeat t
 
 This example processes one draft per database file. Keep the draft available for the coordinator and run it on its own board so other workers don’t take the review work. A process supervisor can restart it after a crash.
 
+### Follow the coordinator’s actions
+
+Start the coordinator’s loopback API with the same board URL, token, and database file. The token used for this prototype grants access to all advertised actions.
+
+```sh
+export BOARD_TOKEN='<Coordinator token>'
+node examples/linda-draft-coordinator.mjs draft-run.db --serve
+```
+
+In another terminal, set the same `BOARD_TOKEN` and inspect the run.
+
+```sh
+curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" http://127.0.0.1:8081/run
+```
+
+Read `actions` to see what you can do. Each action has an `href` relative to the API origin, an HTTP `method`, and an `inputs` list. **Retry** resumes an unfinished round. **Approve** records the exact reviewed revision and ends the run. Both accept an empty body. **Request changes** requires a `reason` and accepts optional replacement draft `text`. The coordinator records the reason and runs a new review. The sample’s writer applies formatting rules to the replacement text or to the previous revision if you supply only a reason.
+
+For example, copy the Request changes action’s `href` from the current run and send the inputs it advertises.
+
+```sh
+action_path='<href from the request-changes offer>'
+curl --fail-with-body -X POST -H "Authorization: Bearer $BOARD_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"reason":"Use the final wording","text":"the final release note is ready"}' \
+  "http://127.0.0.1:8081$action_path"
+```
+
+Read the returned run for the result and revision entry IDs and the next offers. If a saved URL refers to an earlier round, the API returns HTTP 409 with the current run. If the board interrupts a review, the response includes a Retry offer for that round.
+
 ## Define a schema for your board
 
 For an existing PostgreSQL installation, run `whiteboard migrate` before serving these endpoints. SQLite creates the schema table when it opens the database.

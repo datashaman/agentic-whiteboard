@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ingestDrops } from "../adapters/file-drop.mjs";
@@ -96,8 +97,9 @@ async function recoverCoordinator(origin) {
   const client = new Whiteboard(board, token);
   const script = fileURLToPath(new URL("../examples/linda-draft-coordinator.mjs", import.meta.url));
   const state = join(scratch, "draft-run.db");
+  const coordinatorEnv = { ...env, BOARD_URL: board, BOARD_TOKEN: token };
   const run = (...args) => execFileSync(process.execPath, [...args, script, state], {
-    ...options, env: { ...env, BOARD_URL: board, BOARD_TOKEN: token }, stdio: "pipe",
+    ...options, env: coordinatorEnv, stdio: "pipe",
   });
   function dropReply(path, kind) {
     const preload = `
@@ -130,12 +132,81 @@ async function recoverCoordinator(origin) {
   const revision = await client.entry(result.payload.sourceEntryId);
   assert.equal(revision.payload.sourceEntryId, draft.id);
   assert.equal(revision.payload.text, "The coordinator recovered it.");
-  assert.equal(run().trim(), "Draft review complete. Result entry " + result.id + ".");
-  const { events } = await client.history();
-  assert.deepEqual(events.map(event => [event.operation, event.entry.id]), [
-    ["post", result.id], ["take", revision.id], ["post", revision.id], ["take", draft.id], ["post", draft.id],
-  ]);
-  console.log("Linda coordinator recovered a committed Take and result Post across process exits.");
+  async function followActions(check) {
+    const api = spawn(process.execPath, [script, state, "--serve", "0"], {
+      cwd: scratch, env: coordinatorEnv, stdio: ["ignore", "pipe", "inherit"],
+    });
+    const lines = createInterface({ input: api.stdout });
+    try {
+      const [line] = await once(lines, "line", { signal: AbortSignal.timeout(5_000) });
+      const runURL = new URL(line.match(/http:\/\/[^ ]+/)[0]);
+      const read = async (authorization = token) => {
+        const response = await fetch(runURL, {
+          headers: { Authorization: "Bearer " + authorization }, signal: AbortSignal.timeout(5_000),
+        });
+        assert.equal(response.status, authorization === token ? 200 : 401);
+        return response.json();
+      };
+      async function act(offer, input, status = 200) {
+        const response = await fetch(new URL(offer.href, runURL), {
+          method: offer.method, body: input && JSON.stringify(input),
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(5_000),
+        });
+        const data = await response.json();
+        assert.equal(response.status, status, JSON.stringify(data));
+        return data;
+      }
+      await check(read, act);
+    } finally {
+      lines.close();
+      if (api.exitCode === null && api.signalCode === null) {
+        const stopped = once(api, "exit");
+        api.kill();
+        await stopped;
+      }
+    }
+  }
+
+  let approved;
+  await followActions(async (read, act) => {
+    await read("wrong-token");
+    const pending = await read();
+    assert.equal(pending.status, "needs-retry");
+    assert.deepEqual(pending.actions.map(action => action.action), ["retry"]);
+    const [retry] = pending.actions;
+    assert.deepEqual(retry.inputs, []);
+    const reviewed = await act(retry);
+    assert.equal(reviewed.resultEntryId, result.id);
+    assert.equal(reviewed.revisionEntryId, revision.id);
+    assert.deepEqual(reviewed.actions.map(action => action.action), ["approve", "request-changes"]);
+    const { events } = await client.history();
+    assert.deepEqual(events.map(event => [event.operation, event.entry.id]), [
+      ["post", result.id], ["take", revision.id], ["post", revision.id], ["take", draft.id], ["post", draft.id],
+    ]);
+
+    const [oldApproval, requestChanges] = reviewed.actions;
+    assert.deepEqual(requestChanges.inputs, [
+      { name: "reason", type: "string", required: true },
+      { name: "text", type: "string", required: false },
+    ]);
+    await act(requestChanges, {}, 400);
+    const revised = await act(requestChanges, { reason: "Update the wording", text: "  the final wording is ready  " });
+    assert.notEqual(revised.roundId, reviewed.roundId);
+    const updated = await client.entry(revised.revisionEntryId);
+    assert.equal(updated.payload.text, "The final wording is ready.");
+    assert.equal(updated.payload.sourceEntryId, revision.id);
+    assert.equal(numberText(updated.payload.issue), issue);
+    await act(oldApproval, undefined, 409);
+    await act(retry, undefined, 409);
+    approved = await act(revised.actions.find(action => action.action === "approve"));
+    assert.equal(approved.status, "approved");
+    assert.equal(approved.revisionEntryId, updated.id);
+    assert.deepEqual(approved.actions, []);
+  });
+  await followActions(async read => assert.deepEqual(await read(), approved));
+  assert.equal(run().trim(), "Draft review complete. Result entry " + approved.resultEntryId + ".");
+  console.log("Linda coordinator recovered committed operations and followed Retry, Request changes, and Approve offers.");
 }
 
 try {

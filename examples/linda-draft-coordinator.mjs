@@ -3,9 +3,10 @@ import { open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { connectBoard } from "./board-client.mjs";
+import { serveDraftActions } from "./linda-draft-actions.mjs";
 import { draftHandoff } from "./draft-review-text.mjs";
 
-async function finishDraft(board, db, owner) {
+async function prepareDraft(board, db, owner) {
   db.exec(`
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS draft_run (
@@ -27,36 +28,51 @@ async function finishDraft(board, db, owner) {
   if (run.board !== board.url || run.owner !== owner) {
     throw new Error("Resume with the original board URL and token.");
   }
+  return run;
+}
+
+async function finishDraft(board, db, run) {
   if (run.result_id) return run.result_id;
 
   // The board scopes request replay to the credential, so keep the same keys on every restart.
   const key = operation => ({ key: run.request_id + ":" + operation });
   let resultInput = run.result_input;
   if (resultInput === null) {
-    const draft = await board.take({ entryId: run.draft_id }, key("take-draft"));
-    if (!draft) throw new Error("The original draft is unavailable.");
+    if (run.draft_id && !await board.take({ entryId: run.draft_id }, key("take-draft"))) {
+      throw new Error("The original draft is unavailable.");
+    }
     const revision = await board.post(run.review_input, key("post-revision"));
     const review = await board.take({ entryId: revision.id }, key("take-review"));
     if (!review) throw new Error("The revised draft is unavailable.");
     const saved = db.prepare(`UPDATE draft_run SET result_input = coalesce(result_input, ?)
-      WHERE singleton = 1 RETURNING result_input`).get(JSON.stringify(draftHandoff(review, false)));
+      WHERE singleton = 1 AND request_id = ? RETURNING result_input`)
+      .get(JSON.stringify(draftHandoff(review, false)), run.request_id);
+    if (!saved) throw new Error("The draft has moved to a newer round.");
     resultInput = saved.result_input;
   }
   const result = await board.post(resultInput, key("post-result"));
-  db.prepare("UPDATE draft_run SET result_id = ? WHERE singleton = 1").run(result.id);
+  db.prepare("UPDATE draft_run SET result_id = ? WHERE singleton = 1 AND request_id = ?").run(result.id, run.request_id);
   return result.id;
 }
 
 try {
-  const [file, ...extra] = process.argv.slice(2);
-  if (!file || extra.length) throw new Error("Usage: node examples/linda-draft-coordinator.mjs <run.db>");
+  const [file, mode, port = "8081", ...extra] = process.argv.slice(2);
+  if (!file || extra.length || (mode !== undefined && mode !== "--serve") || !/^\d{1,5}$/.test(port) || Number(port) > 65535) {
+    throw new Error("Usage: node examples/linda-draft-coordinator.mjs <run.db> [--serve [port]]");
+  }
   const board = await connectBoard();
-  const owner = createHash("sha256").update(process.env.BOARD_TOKEN.trim()).digest("hex");
+  const token = process.env.BOARD_TOKEN.trim();
+  const owner = createHash("sha256").update(token).digest("hex");
   const path = resolve(file);
   await (await open(path, "a", 0o600)).close();
   const db = new DatabaseSync(path);
   try {
-    console.log("Draft review complete. Result entry " + await finishDraft(board, db, owner) + ".");
+    const run = await prepareDraft(board, db, owner);
+    if (mode === "--serve") {
+      await serveDraftActions(db, token, Number(port), round => finishDraft(board, db, round));
+    } else {
+      console.log("Draft review complete. Result entry " + await finishDraft(board, db, run) + ".");
+    }
   } finally {
     db.close();
   }
