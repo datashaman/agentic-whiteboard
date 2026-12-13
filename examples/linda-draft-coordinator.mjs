@@ -2,13 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { lockCoordinator } from "./linda-action-server.mjs";
 import { connectBoard } from "./board-client.mjs";
 import { serveDraftActions } from "./linda-draft-actions.mjs";
 import { draftHandoff } from "./draft-review-text.mjs";
 
 async function prepareDraft(board, db, owner) {
   db.exec(`
-    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS draft_run (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
       board TEXT NOT NULL, owner TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -68,6 +68,7 @@ try {
   await (await open(path, "a", 0o600)).close();
   const db = new DatabaseSync(path);
   try {
+    lockCoordinator(db);
     const run = await prepareDraft(board, db, owner);
     if (mode === "--serve") {
       await serveDraftActions(db, token, Number(port), round => finishDraft(board, db, round));

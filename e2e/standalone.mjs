@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ingestDrops } from "../adapters/file-drop.mjs";
@@ -180,6 +181,7 @@ async function recoverCoordinator(origin) {
 
   let approved;
   await followActions(async (read, act) => {
+    assert.throws(() => run(), error => error.status === 1 && /Another process has the coordinator database open/.test(error.stderr));
     await read(token, 401);
     const pending = await read(operator);
     assert.equal(pending.status, "needs-retry");
@@ -208,9 +210,13 @@ async function recoverCoordinator(origin) {
     await act(requestChanges, { reason: "Missing key" }, 400, approver, "");
     const changes = { reason: "Update the wording", text: "  the final wording is ready  " };
     const key = randomUUID();
+    cli("board", "archive", "coordinated");
+    const saved = await act(requestChanges, changes, 202, approver, key);
+    assert.deepEqual(await act(requestChanges, changes, 202, approver, key), saved);
+    cli("board", "reopen", "coordinated");
+    await act((await read(operator)).actions[0], undefined, 200, operator);
     const revised = await act(requestChanges, changes, 200, approver, key);
-    const replayed = await act(requestChanges, changes, 200, approver, key);
-    assert.deepEqual(replayed, revised);
+    assert.deepEqual(revised.receipt, saved.receipt);
     await act(requestChanges, { ...changes, reason: "Different input" }, 409, approver, key);
     assert.notEqual(revised.roundId, reviewed.roundId);
     const updated = await client.entry(revised.revisionEntryId);
@@ -258,6 +264,46 @@ async function confirmFile(board, source, restore) {
   const stateFile = "file-acceptance.db";
   let state = join(scratch, stateFile);
   const followActions = (check, nodeArgs) => withActions(script, [state, source.id], board, token, check, nodeArgs);
+  const expired = await followActions(async (read, act) => {
+    const duplicate = () => execFileSync(process.execPath, [script, state, source.id, "0"], {
+      ...options, env: { ...env, BOARD_URL: board, BOARD_TOKEN: token,
+        LINDA_OPERATOR_TOKEN: operator, LINDA_APPROVER_TOKEN: approver }, stdio: "pipe",
+    });
+    assert.throws(duplicate, error => error.status === 1 && /Another process has the coordinator database open/.test(error.stderr));
+    const { actions } = await read();
+    const delegate = actions.find(action => action.action === "delegate");
+    const issued = await act(delegate, { instruction: "Inspect the report." }, 201);
+    const { actions: duty } = await read(issued.token, 200, issued.href);
+    const decline = duty.find(action => action.action === "decline");
+    const key = randomUUID();
+    const input = { reason: "Private opt-out reason" };
+    cli("board", "archive", "demo");
+    const pending = await act(decline, input, 202, issued.token, key);
+    assert.deepEqual(await act(decline, input, 202, issued.token, key), pending);
+    assert.equal(pending.receipt.eventEntryId, undefined);
+    assert.equal(pending.receipt.acceptanceEntryId, undefined);
+    cli("board", "reopen", "demo");
+    await act((await read(operator)).actions.find(action => action.action === "sync-activity"), undefined, 200, operator);
+    const { receipt } = await act(decline, input, 200, issued.token, key);
+    const { payload } = await client.entry(receipt.eventEntryId);
+    assert.equal(payload.action, "decline");
+    assert.equal(payload.reason, undefined);
+    assert.equal(receipt.reason, undefined);
+    assert.equal(receipt.acceptanceEntryId, undefined);
+
+    const pause = (await read(operator)).actions.find(action => action.action === "pause");
+    const paused = await act(pause, { reason: "Hold for reassignment." }, 200, operator);
+    const resume = paused.actions.find(action => action.action === "resume");
+    await act(resume, { reason: "Ready to reassign." }, 200, operator);
+    return { issued, decline, key, input, receipt };
+  });
+  const db = new DatabaseSync(state);
+  try {
+    db.exec("UPDATE linda_duties SET expires = 0");
+  } finally {
+    db.close();
+  }
+
   const confirmed = await followActions(async (read, act) => {
     const waiting = await read();
     const [confirm, delegate] = ["confirm", "delegate"].map(name => waiting.actions.find(action => action.action === name));
@@ -265,15 +311,8 @@ async function confirmFile(board, source, restore) {
     assert.equal(delegate.action, "delegate");
     assert.deepEqual((await read(operator)).actions.map(action => action.action), ["pause", "stop"]);
     await act(delegate, { instruction: "Inspect the report." }, 403, operator);
-    const expired = await act(delegate, { instruction: "Inspect the report." }, 201);
-    const { DatabaseSync } = await import("node:sqlite");
-    const db = new DatabaseSync(state);
-    try {
-      db.exec("UPDATE linda_duties SET expires = 0");
-    } finally {
-      db.close();
-    }
-    await read(expired.token, 401, expired.href);
+    await read(expired.issued.token, 401, expired.issued.href);
+    await act(expired.decline, expired.input, 401, expired.issued.token, expired.key);
 
     const superseded = await act(delegate, { instruction: "Check the report." }, 201);
     const issued = await act(delegate, { instruction: "Check the report against the draft." }, 201);
@@ -293,6 +332,18 @@ async function confirmFile(board, source, restore) {
     assert.equal(receipt.receipt.sourceEntryId, source.id);
     return { confirm, issued, input, key, receipt };
   });
+  const pruned = new DatabaseSync(state, { readOnly: true });
+  try {
+    const expiredDigest = createHash("sha256").update(expired.issued.token).digest("hex");
+    const count = table => pruned.prepare(`SELECT count(*) AS count FROM ${table} WHERE digest = ?`).get(expiredDigest).count;
+    assert.equal(count("linda_duties"), 0);
+    assert.equal(count("linda_action_receipts"), 0);
+    const operatorDigest = createHash("sha256").update(operator).digest("hex");
+    assert.equal(pruned.prepare("SELECT count(*) AS count FROM linda_action_receipts WHERE digest = ?").get(operatorDigest).count, 2);
+    assert.ok(pruned.prepare("SELECT id FROM file_control_events WHERE id = ?").get(expired.receipt.eventId));
+  } finally {
+    pruned.close();
+  }
   const before = await client.history();
   state = join(await restore(), stateFile);
   assert.deepEqual(await client.history(), before);
@@ -302,7 +353,7 @@ async function confirmFile(board, source, restore) {
   await followActions(async (read, act, api) => {
     await read(issued.token, 401, issued.href);
     await act(confirm, input, 401, issued.token);
-    assert.deepEqual(await act(confirm, input, 200, issued.token, key), receipt);
+    assert.deepEqual(await act(confirm, input, 202, issued.token, key), receipt);
     const pending = await read(operator);
     assert.equal(pending.status, "needs-retry");
     cli("board", "reopen", "demo");
@@ -319,6 +370,9 @@ async function confirmFile(board, source, restore) {
     const accepted = await act(pending.actions[0], undefined, 200, operator);
     assert.equal(accepted.status, "accepted");
     assert.equal(accepted.acceptanceEntryId, committed.entries[0].id);
+    assert.deepEqual(await act(confirm, input, 200, issued.token, key), {
+      receipt: { ...receipt.receipt, acceptanceEntryId: accepted.acceptanceEntryId },
+    });
     const { entries } = await client.browse({ kind: "acceptance", sourceEntryId: source.id });
     assert.equal(entries.length, 1);
     assert.equal(entries[0].id, accepted.acceptanceEntryId);
