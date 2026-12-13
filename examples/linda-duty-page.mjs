@@ -45,13 +45,8 @@ async function openDuty() {
   if (duty.artifact?.filename) {
     download = duty.artifact;
     element("download").hidden = false;
-  } else if (duty.artifact) {
-    const url = new URL(duty.artifact.href);
-    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) {
-      const link = element("open-report");
-      link.href = url.href;
-      link.hidden = false;
-    }
+    element("fingerprint").textContent = "SHA-256 " + download.sha256;
+    element("fingerprint").hidden = false;
   }
   details.hidden = false;
   status.textContent = "";
@@ -94,6 +89,13 @@ form.onsubmit = async event => {
       headers: { "Content-Type": "application/json", "Idempotency-Key": submission.key },
       body: JSON.stringify(submission.body),
     });
+    if (response.status === 422) {
+      submission = undefined;
+      for (const control of buttons.children) control.disabled = control.value === "confirm";
+      note.disabled = false;
+      status.textContent = (await response.json()).error;
+      return;
+    }
     if (response.status === 401 || response.status === 409) {
       details.hidden = true;
       status.textContent = "This review link can no longer be used.";
@@ -106,7 +108,7 @@ form.onsubmit = async event => {
     status.textContent = response.status === 202
       ? "Your response is saved. The coordinator will still need to publish it."
       : labels[action.action][2];
-    element("receipt").textContent = "Receipt " + receipt.roundId;
+    element("receipt").textContent = "Receipt " + receipt.roundId + (receipt.sha256 ? " · SHA-256 " + receipt.sha256 : "");
     element("receipt").hidden = false;
   } catch {
     status.textContent = "We couldn't confirm the outcome. Try sending the same response again.";

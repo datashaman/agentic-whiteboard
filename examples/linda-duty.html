@@ -19,10 +19,9 @@
     #actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem }
     #actions button.primary { color: #fff; background: #5136a8 }
     button:disabled { opacity: .65; cursor: default }
-    a { color: #392479; text-underline-offset: .2em }
     :focus-visible { outline: 3px solid #876bed; outline-offset: 3px }
     #status { margin: 1rem 0 0 }
-    #receipt { overflow-wrap: anywhere }
+    #receipt, #fingerprint { overflow-wrap: anywhere }
   </style>
   <script type="module" src="/duty-page.js"></script>
 </head>
@@ -33,7 +32,7 @@
       <p id="instruction"></p>
       <p><small id="expires"></small></p>
       <button type="button" id="download" hidden>Download report</button>
-      <a id="open-report" target="_blank" rel="noopener noreferrer" hidden>Open report</a>
+      <p id="fingerprint" class="hint" hidden></p>
       <form id="confirmation">
         <div id="note-field" hidden>
           <label for="note">Note or reason</label>

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
@@ -8,11 +8,13 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { Whiteboard } from "../shared/whiteboard.mjs";
+import { verifiedReport } from "../examples/linda-report.mjs";
 
+const hash = data => createHash("sha256").update(data).digest("hex");
 const secret = () => randomBytes(32).toString("base64url");
 const example = name => fileURLToPath(new URL("../examples/" + name + ".mjs", import.meta.url));
 
-export async function testHumanDuty({ cli, origin, scratch, env }) {
+export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
   const boardURL = origin + "/api/boards/handoff";
   cli("board", "create", "handoff", "Human handoff");
   const issue = name => JSON.parse(cli("access", "issue", "handoff", name, "read,post")).token;
@@ -134,6 +136,14 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
       await expect(changes.getByRole("heading", { name: "Changes requested" })).toBeVisible();
       assert.match(runAgent("resume"), /Update the closing paragraph/);
       await act(olderApproval, approver, {}, 409);
+      const copyURL = origin + "/files/handoff/copy.txt";
+      assert.equal((await fetch(copyURL, {
+        method: "PUT", body: reportText, headers: { Authorization: "Bearer " + agentToken },
+      })).status, 201);
+      const copy = await board.post({ ...report.payload, report: { uri: copyURL, sha256: "0".repeat(64) } });
+      const replace = offer(await get(requester), "replace-report");
+      assert.match((await act(replace, requester, { entryId: copy.id }, 400)).error, /identical/);
+      assert.equal((await get(requester)).roundId, current.roundId);
       const replacementURL = origin + "/files/handoff/revised.txt";
       const replacementText = "Revised quarterly report with corrected totals.\n";
       const uploaded = await fetch(replacementURL, {
@@ -158,10 +168,20 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
       const file = await download;
       assert.equal(file.suggestedFilename(), "report.txt");
       assert.equal(await readFile(await file.path(), "utf8"), replacementText);
-      await page.getByLabel("Note").fill("The report matches.");
+      await expect(page.getByText("SHA-256 " + hash(replacementText))).toBeVisible();
+      // Simulate a mutable store by changing the backing file between download and confirmation.
+      const path = join(artifacts, hash("handoff"), "revised.txt");
+      await writeFile(path, "different bytes");
+      await call("/duty/report", finalInvite.token, 502);
       await page.getByRole("button", { name: "Confirm review" }).click();
-      await expect(page.getByRole("heading", { name: "Confirmation recorded" })).toBeVisible();
-      await expect(page.getByText(/^Receipt /)).toBeVisible();
+      await expect(page.getByRole("status")).toContainText("Report changed");
+      await expect(page.getByRole("button", { name: "Request changes" })).toBeEnabled();
+      await writeFile(path, replacementText);
+      const reopened = await openDuty(finalInvite);
+      await reopened.getByLabel("Note").fill("The report matches.");
+      await reopened.getByRole("button", { name: "Confirm review" }).click();
+      await expect(reopened.getByRole("heading", { name: "Confirmation recorded" })).toBeVisible();
+      await expect(reopened.getByText(/^Receipt /)).toContainText(hash(replacementText));
       const repeat = await browser.newPage();
       await repeat.goto(new URL(finalInvite.pageHref, address).href);
       await expect(repeat.getByRole("status")).toContainText("already used");
@@ -169,6 +189,7 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
       const [acceptance] = (await board.browse({ kind: "acceptance", sourceEntryId: replacement.id })).entries;
       assert.equal(acceptance.payload.note, "The report matches.");
       assert.equal(acceptance.payload.report.uri, replacementURL);
+      assert.equal(acceptance.payload.report.sha256, hash(replacementText));
       const offeredContinue = offer(await get(requester), "continue");
       const paused = await act(offer(await get(operator), "pause"), operator, { reason: "Wait for the release window." });
       await act(offeredContinue, requester, {}, 409);
@@ -180,6 +201,11 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
       await act(stale, operator, { reason: "Previously cleared." }, 409);
       assert.equal((await get(operator)).holdReason, "Wait for the release window.");
       await act(offer(heldAgain, "resume"), operator, { reason: "The release window is open." });
+      await writeFile(path, "changed after approval");
+      await act(offer(await get(requester), "continue"), requester, {}, 502);
+      assert.equal((await board.browse({ kind: "handoff-ready" })).entries.length, 0);
+      await writeFile(path, replacementText);
+      await act(offer(await get(operator), "retry"), operator, {});
       assert.match(runAgent("resume"), /Report cleared for handoff/);
       assert.match(runAgent("resume"), /Report cleared for handoff/);
       const history = (await board.history()).events;
@@ -188,6 +214,11 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
       assert.equal(accepts.length, 1);
       assert.equal(continued.length, 1);
       assert.equal(continued[0].entry.payload.sourceEntryId, acceptance.id);
+      const approved = continued[0].entry.payload.report;
+      assert.deepEqual(approved, acceptance.payload.report);
+      assert.equal((await verifiedReport(approved, boardURL, agentToken)).toString(), replacementText);
+      await writeFile(path, "changed after handoff");
+      await assert.rejects(verifiedReport(approved, boardURL, agentToken), /differs/);
       assert.ok(history.some(event => event.entry.payload.action === "raise-concern" && event.entry.payload.reason === concern));
     } finally {
       await browser.close();
