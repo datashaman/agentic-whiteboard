@@ -85,7 +85,7 @@ async function inspect(source, index) {
       /^\/run\/[a-f0-9-]+\/[a-z-]+$/.test(href) && href.endsWith("/" + action)
     ).map(offer => ({ ...offer, href: "/inbox/" + index + offer.href }));
     if (role === "requester" && !actions.length) return null;
-    return { ...run, name, role, recovery: reason, actions };
+    return { ...run, name, role, sourceIndex: index, recovery: reason, actions };
   } catch {
     return { name, role, unavailable: true, actions: [] };
   }
