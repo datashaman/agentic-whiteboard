@@ -14,6 +14,7 @@ export async function writeReport({ boardURL, boardToken, taskId, generate, sign
   const context = { task };
   if (payload.kind === "report-request" && typeof payload.material === "string") {
     context.material = payload.material;
+    if (payload.files?.length) context.files = payload.files;
     context.clarifications = payload.clarifications;
   } else {
     const [north, south] = [payload.north, payload.south].map(value => parseCount(numberText(value)));

@@ -90,7 +90,7 @@ export async function serveInbox(sources = configure(), workspace) {
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Content-Security-Policy",
-      "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'");
+      "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'");
     const json = (status, data) => {
       response.writeHead(status, { "Content-Type": "application/json" });
       response.end(JSON.stringify(data));
@@ -110,19 +110,22 @@ export async function serveInbox(sources = configure(), workspace) {
       const match = request.method === "POST" && /^\/inbox\/(\d+)(\/run\/[a-f0-9-]+\/[a-z-]+)$/.exec(request.url);
       const source = match && sources[Number(match[1])];
       const work = workspace && request.method === "POST" && request.url === "/work";
-      if (!source && !work) return json(404, { error: "Unknown inbox action." });
+      const upload = workspace && request.method === "PUT" && /^\/attachments\/([^/]+)$/.exec(request.url);
+      if (!source && !work && !upload) return json(404, { error: "Unknown inbox action." });
       const chunks = [];
       let size = 0;
       for await (const chunk of request) {
         size += chunk.length;
-        if (size > 65_536) return json(413, { error: "Inputs exceed 64 KiB." });
+        if (upload && size > 5 * 1024 * 1024) return json(413, { error: "Upload exceeds 5 MiB." });
+        if (!upload && size > 65_536) return json(413, { error: "Inputs exceed 64 KiB." });
         chunks.push(chunk);
       }
+      if (upload) return await workspace.upload(decodeURIComponent(upload[1]), Buffer.concat(chunks), json);
       if (work) {
         let input;
         try { input = JSON.parse(Buffer.concat(chunks)); }
         catch { return json(400, { error: "Invalid request." }); }
-        return workspace.submit(input, json);
+        return await workspace.submit(input, json);
       }
       // Recheck the role and offer after reading the body. The coordinator makes the final atomic decision.
       const run = await inspect(source, Number(match[1]));
