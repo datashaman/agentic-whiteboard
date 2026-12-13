@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const allowed = {
-  operator: ["publish-report", "pause", "resume", "stop", "retry", "sync-activity"],
+  operator: ["record-evidence", "publish-report", "pause", "resume", "stop", "retry", "sync-activity"],
   requester: ["accept-terms", "counter-terms", "reject-terms"],
   approver: ["agree-duty", "propose-terms", "accept-duty", "decline-duty", "delegate", "escalate-duty"],
 };
@@ -46,6 +46,8 @@ export function inboxSources(sources) {
 
 function recovery(run) {
   if (run.handoff === "outcome-unknown") return "uncertain";
+  if (run.status === "awaiting-confirmation" && run.deadline === "overdue") return "overdue";
+  if (run.actions.some(offer => offer.action === "record-evidence")) return "condition";
   if (["paused", "changes-requested"].includes(run.status) ||
       (run.status === "awaiting-confirmation" && (run.disposition === "declined" || run.dutyDisposition === "declined"))) return "disputed";
   if (run.status === "needs-retry" || run.activityPending ||

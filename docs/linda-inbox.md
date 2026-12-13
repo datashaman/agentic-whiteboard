@@ -20,7 +20,7 @@ For a separate offline workspace, run `node examples/linda-workspace.mjs dist/wh
 
 ### Review privately and publish deliberately
 
-New requests use a separate review board. The workspace operator has access to all versions. A one-hour review link grants access to the current draft and a single response. It cannot publish, browse other versions or open the file library. After a response the link is spent. Requesting changes starts another review round with a fresh invitation.
+New requests use a separate review board. The workspace operator has access to all versions. A review link lasting up to one hour grants access to the current draft and a single response. It cannot publish, browse other versions or open the file library. After a response the link is spent. Requesting changes starts another review round with a fresh invitation.
 
 **Looks good** confirms the reviewed bytes. The operator can pause, stop or publish after confirmation. Publication checks the preview against the confirmed SHA-256 hash and verifies the stored bytes again. All readers of the work board then see the goal, confirmed file, result entry and handoff. The review history and earlier drafts stay on the review board. **Inspect run** links to shared Activity. The workspace keeps the operator decision, time and digest in its local receipt.
 
@@ -169,7 +169,7 @@ Open the printed link on the same machine. Anyone with that link can exercise th
 
 Use `node examples/linda-report-agent.mjs request 'Check the figures against the draft.'` in the configured agent terminal. A file coordinator with a pending request appears under **Review requests**.
 
-Choose **Prepare my review**, then **Open review**. The agent’s instructions carry over to a private, one-hour invitation. Opening it leaves the decision pending. Read the report and write a reply if you like. **Looks good** confirms the report. **Request changes** sends your feedback for a revision. For standalone coordinators both publish your words on the configured board. The persistent workspace keeps new reviews on its separate review board. If you leave without responding, the link expires and an approver can issue another.
+Choose **Prepare my review**, then **Open review**. The agent’s instructions carry over to a private invitation lasting up to one hour. Opening it leaves the decision pending. Read the report and write a reply if you like. **Looks good** confirms the report. **Request changes** sends your feedback for a revision. For standalone coordinators both publish your words on the configured board. The persistent workspace keeps new reviews on its separate review board. If you leave without responding, the link expires and an approver can issue another.
 
 The inbox also offers **More options**.
 
@@ -185,9 +185,23 @@ Before accepting or delegating a new review, choose **More options** → **Sugge
 
 The workspace inbox can act for both sides. **Agree as requester** accepts the reviewer’s proposal. **Make a counteroffer** sends revised instructions back to the reviewer, who can choose **Agree to review**, suggest another change or decline. With separate credentials, the requester can [answer from the agent terminal](file-handoff.md#answer-a-review-proposal) or a requester-only inbox. The workspace never answers automatically.
 
-While a proposal is open, the coordinator withholds review links and confirmation. You can still decline or escalate, and an operator can pause or stop the run. Declining ends the negotiation and leaves the original request available for reassignment. Agreement fixes the instructions for this report version, including any one-shot review link. The report still needs a separate decision.
+While a proposal is open, the coordinator withholds review links and confirmation. You can still decline or escalate, and an operator can pause or stop the run. Declining an initial proposal on an unrestricted request leaves the original request available for reassignment. Agreement fixes the instructions for this report version, including any one-shot review link. The report still needs a separate decision.
 
 Terms describe the review. They do not filter the report, grant file access or change publication permissions. A reviewer can still see the whole report. Keep sensitive details out of proposals.
+
+### Set a prerequisite or deadline
+
+1. Under **More options**, choose **Suggest different terms**. Keep or revise the instructions. Try “The accountant has reconciled the ledger” in **Prerequisite for review** and choose a future local deadline.
+2. Once both sides agree, the duty waits under **Verification needed** in **Needs attention**. An operator checks the prerequisite and chooses **Verify prerequisite** to record the evidence. This is a human attestation. The coordinator does not independently check the evidence. Keep sensitive material out of the note because the coordinator roles can read it.
+3. Prepare a fresh link and review the report. Verifying a prerequisite never confirms or publishes the report.
+
+The inbox shows a reminder during the last 24 hours. At the deadline, the coordinator blocks confirmation and delegation, and the operator sees **Review overdue**. One-shot links expire at the earlier of one hour or the review deadline. Reminders appear in the inbox only. Pausing the run does not stop the clock.
+
+### Renegotiate or extend a review
+
+Before confirmation, choose **Renegotiate review** as the reviewer or **Revise as requester**. Set a new future deadline to request an extension. A blank field carries forward an existing condition or deadline. Sending new terms immediately invalidates the old link and blocks review. Either party can propose a change, but the other party must agree.
+
+If renegotiation fails, the duty stays blocked until a new agreement or an operator stop. An agreed prerequisite needs fresh evidence after a change. Use a new review link after agreement. Separate report versions have separate duties.
 
 ## Follow a review thread
 
@@ -201,6 +215,8 @@ Open **Inspect run** to follow links to the board entries or Activity without ta
 
 | Recovery | Evidence and next step |
 | --- | --- |
+| Verification needed | Check the prerequisite and record the evidence before review can begin. |
+| Review overdue | The reviewer or requester can propose an extension. The operator can pause or stop the run. |
 | Stalled | Publication needs a retry, an invitation expired, or intervention records still need to reach Activity. Check the cause before retrying, ask an approver to reassign an expired invitation, or sync Activity. |
 | Disputed | A reviewer declined, requested changes or raised a concern, or an operator paused work. Check the reason and use the available role actions. The agent supplies a revised report when changes are required. |
 | Uncertain | A handoff started without a recorded reply. Check Activity for a handoff linked to the acceptance entry. Retry only through the coordinator so it reuses its saved request identity. A stopped run cannot send another handoff. |

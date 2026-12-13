@@ -24,6 +24,7 @@ const duties = {
   "escalate-duty": "Ask an operator to step in",
 };
 const recovery = {
+  "record-evidence": "Verify prerequisite",
   "publish-report": "Preview publication",
   retry: "Retry",
   "sync-activity": "Sync Activity",
@@ -32,6 +33,7 @@ const recovery = {
   stop: "Stop run",
 };
 const explanations = {
+  "record-evidence": "Only proceed if the prerequisite is met. Record what you checked. The report still requires review.",
   "propose-terms": "Write the complete review instructions you can agree to. The requester must agree before review can start.",
   "counter-terms": "You’re answering as the requester. Write the complete review instructions for the reviewer to consider.",
   "decline-duty": "Someone else can take this on. Your reason is optional and stays private.",
@@ -40,7 +42,7 @@ const explanations = {
   stop: "Stopping blocks future work on this run. A handoff already in progress may still complete.",
 };
 const dutyStates = {
-  negotiating: "Review terms", pending: "New request", accepted: "Review saved for later", delegated: "Awaiting a reply",
+  conditional: "Waiting for verification", negotiating: "Review terms", pending: "New request", accepted: "Review saved for later", delegated: "Awaiting a reply",
   declined: "Declined", escalated: "Escalated", expired: "Delegation expired",
 };
 const runStates = {
@@ -48,7 +50,7 @@ const runStates = {
   "needs-retry": "Needs retry", "changes-requested": "Changes requested",
   paused: "Paused", stopped: "Stopped", completed: "Completed", accepted: "Report accepted", approved: "Approved",
 };
-const recoveryStates = { uncertain: "Uncertain", disputed: "Disputed", stalled: "Stalled", ready: "Ready to publish" };
+const recoveryStates = { uncertain: "Uncertain", overdue: "Review overdue", condition: "Verification needed", disputed: "Disputed", stalled: "Stalled", ready: "Ready to publish" };
 const refreshButton = get("refresh");
 const actionDialog = get("action-dialog");
 const actionForm = get("action-form");
@@ -94,6 +96,7 @@ function boardActivity(run, entryId) {
 const turns = {
   goal: "You", question: "Report agent", answer: "You",
   "request-review": "Report agent",
+  "record-evidence": "Operator verified the prerequisite",
   "propose-terms": "Reviewer proposed",
   "counter-terms": "Requester proposed",
   "accept-terms": "Requester agreed",
@@ -266,14 +269,26 @@ function card(run, labels, state, kind) {
   if (!run.thread?.length && kind !== "duty" && (run.holdReason || run.changesReason)) {
     article.append(node("p", run.holdReason || run.changesReason, "note"));
   }
-  if (kind !== "duty" && (run.dutyDisposition === "declined" || run.disposition === "declined")) {
+  if (kind !== "duty" && run.terms?.status !== "unresolved" && (run.dutyDisposition === "declined" || run.disposition === "declined")) {
     article.append(node("p", "The reviewer couldn’t take this on. An approver can ask someone else.", "hint"));
   }
   if (kind !== "duty" && run.dutyDisposition === "expired") {
     article.append(node("p", "The delegated review link has expired.", "hint"));
   }
+  if (run.deadline) {
+    const when = new Date(run.terms.dueAt).toLocaleString();
+    const label = run.deadline === "overdue" ? "Overdue" : run.deadline === "soon" ? "Due within 24 hours" : "Due";
+    article.append(node("p", label + " · " + when, "note"));
+  }
+  if (run.terms?.condition && ["proposed", "agreed"].includes(run.terms.status)) {
+    article.append(node("p", "Prerequisite · " + run.terms.condition, "note"));
+    if (run.terms.evidence) article.append(node("p", "Verified · " + run.terms.evidence, "hint"));
+  }
   const negotiating = run.terms?.status === "proposed";
-  if (kind === "duty" && negotiating) {
+  const reopen = run.terms?.status === "unresolved" || run.deadline === "overdue";
+  if (reopen && run.status === "awaiting-confirmation") {
+    article.append(node("p", "Review is blocked. Both sides must agree on new terms before anyone can confirm.", "hint"));
+  } else if (kind === "duty" && negotiating) {
     const answering = run.actions.some(action => action.action === "accept-terms");
     const hint = answering ? "Answer on behalf of the requester. Agreeing sets the review instructions. It won’t approve the report." :
       run.terms.by === "approver" ? "Waiting for the requester to respond." :
@@ -282,6 +297,7 @@ function card(run, labels, state, kind) {
     article.append(node("p", hint, "hint"));
   } else if (kind === "duty") {
     const story = {
+      conditional: "An operator must verify the prerequisite before you can review.",
       pending: "An agent is waiting for your review. Opening the report won’t approve it.",
       accepted: "You took this on. The agent will wait until someone confirms the report.",
       delegated: "A private link is active until " + new Date(run.activeDelegation?.expiresAt).toLocaleString() + ". A new link cancels it.",
@@ -303,12 +319,16 @@ function card(run, labels, state, kind) {
     const { action, href, method, inputs } = offer;
     if (!Object.hasOwn(labels, action) || method !== "POST" || !Array.isArray(inputs) || typeof href !== "string" ||
         !/^\/inbox\/\d+\/run\/[\da-f-]+\/[a-z-]+$/.test(href) || !href.endsWith("/" + action)) continue;
-    const primary = ["agree-duty", "accept-terms", "publish-report", "retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
-    const label = action === "delegate" && run.activeDelegation ? "Replace review link" : labels[action];
+    const primary = ["record-evidence", "agree-duty", "accept-terms", "publish-report", "retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
+    let label = action === "delegate" && run.activeDelegation ? "Replace review link" : labels[action];
+    if (!negotiating || reopen) {
+      if (action === "counter-terms") label = "Revise as requester";
+      if (action === "propose-terms" && run.dutyDisposition !== "pending") label = "Renegotiate review";
+    }
     const button = node("button", label, primary ? "primary" : action === "stop" ? "danger" : "");
     button.type = "button";
     button.onclick = () => choose({ run, offer, label });
-    (primary || action === "counter-terms" || (negotiating && action === "propose-terms") ? controls : alternatives).append(button);
+    (primary || ((negotiating || reopen) && ["counter-terms", "propose-terms"].includes(action)) ? controls : alternatives).append(button);
     if (action === "delegate" && !run.activeDelegation && inputs.length === 1 && inputs[0].name === "instruction") {
       const review = node("button", "Prepare my review", "primary");
       review.onclick = () => submit({ run, offer, label: review.textContent, personal: true }, { instruction: run.reviewRequest });
@@ -897,11 +917,19 @@ function choose(choice) {
   get("action-context").textContent = run.name;
   get("action-hint").textContent = explanations[offer.action] ?? "";
   get("action-hint").hidden = !explanations[offer.action];
+  if (["propose-terms", "counter-terms"].includes(offer.action) && run.dutyDisposition !== "pending") {
+    get("action-hint").textContent += " Sending new terms suspends review and invalidates any active link. Existing conditions and deadlines carry over if left blank.";
+  }
+  if (offer.action === "record-evidence") get("action-context").textContent = run.terms.condition;
   get("action-fields").replaceChildren(...offer.inputs.map(({ name, required }, index) => {
     const field = node("div");
-    const label = name === "terms" ? "Proposed review instructions" : name === "instruction" ? "Instructions for the reviewer" : "Reason";
+    const label = { terms: "Proposed review instructions", instruction: "Instructions for the reviewer",
+      condition: "Prerequisite for review", evidence: "Evidence checked", dueAt: "Review deadline in local time" }[name] ?? "Reason";
     const title = node("label", label + (required ? "" : " (optional)"));
-    const input = node("textarea");
+    const input = node(name === "dueAt" ? "input" : "textarea");
+    if (name === "dueAt") input.type = "datetime-local";
+    if (name === "terms") input.value = run.terms?.text ?? run.reviewRequest;
+    if (name === "condition") input.value = run.terms?.condition ?? "";
     input.name = name;
     if (name === "instruction") {
       input.value = run.reviewRequest;
@@ -1003,13 +1031,14 @@ async function submit(choice, body) {
       outcome = { text: "Action saved. Publication is still pending." };
     } else {
       const replies = {
+        "record-evidence": "Prerequisite verified. The report still needs review.",
         "propose-terms": "Proposal sent to the requester.",
         "counter-terms": "Counteroffer sent to the reviewer.",
         "accept-terms": "Instructions agreed. The report still needs review.",
         "agree-duty": "You agreed to the review instructions. The report still needs review.",
-        "reject-terms": "Proposal declined. Another reviewer can take this on.",
+        "reject-terms": "Proposal declined. Check the current terms before continuing.",
         "accept-duty": "You can come back to this review later.",
-        "decline-duty": "You declined. Someone else can take this on.",
+        "decline-duty": "You declined this duty.",
         "escalate-duty": "Work is paused for an operator to review.",
         pause: "Work is paused.", resume: "Work can continue.", stop: "Work has stopped.",
         "publish-report": "Report published to the work board.",
@@ -1031,7 +1060,7 @@ async function submit(choice, body) {
 get("cancel-action").onclick = () => actionDialog.close();
 actionForm.onsubmit = event => {
   event.preventDefault();
-  const fields = Array.from(actionForm.querySelectorAll("textarea"));
+  const fields = Array.from(actionForm.querySelectorAll("textarea, input"));
   const empty = fields.find(field => field.required && !field.value.trim());
   if (empty) {
     empty.setCustomValidity("Enter a value before continuing.");
@@ -1039,6 +1068,7 @@ actionForm.onsubmit = event => {
     return;
   }
   const body = Object.fromEntries(fields.filter(field => field.value.trim()).map(field => [field.name, field.value.trim()]));
+  if (body.dueAt) body.dueAt = new Date(body.dueAt).toISOString();
   if (selected.offer.action === "publish-report") body.reportText = selected.reportText;
   actionDialog.close();
   void submit(selected, body);

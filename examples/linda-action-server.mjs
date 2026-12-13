@@ -46,7 +46,7 @@ export function lockCoordinator(db) {
 export async function serveLindaActions(db, {
   onDelegate, thread, credentials: auth,
   boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current: readCurrent,
-  prepare, apply, publish, publication, report,
+  prepare, validate, apply, publish, publication, report,
 }) {
   const operator = auth?.operator ?? process.env.LINDA_OPERATOR_TOKEN ?? "";
   const approver = auth?.approver ?? process.env.LINDA_APPROVER_TOKEN ?? "";
@@ -120,11 +120,11 @@ export async function serveLindaActions(db, {
     }
   }
 
-  function issueDuty(roundId, instruction) {
+  function issueDuty(roundId, instruction, dueAt) {
     const secret = randomBytes(32).toString("base64url");
     const href = dutyHref(roundId);
     const now = Date.now();
-    const expires = now + 60 * 60 * 1000;
+    const expires = Math.min(now + 60 * 60 * 1000, dueAt ? Date.parse(dueAt) : Infinity);
     db.prepare("DELETE FROM linda_action_receipts WHERE digest IN (SELECT digest FROM linda_duties WHERE expires <= ?)").run(now);
     db.prepare("DELETE FROM linda_duties WHERE expires <= ?").run(now);
     db.prepare("DELETE FROM linda_duties WHERE href = ? AND used = 0").run(href);
@@ -169,6 +169,8 @@ export async function serveLindaActions(db, {
           if (!file) {
             return json(502, { error: "The report is unavailable. Ask the person who sent this duty." });
           }
+          const active = actorFor(identity);
+          if (!active?.duty || !offers(current(), active).length) return json(409, { error: "This duty is no longer available." });
           if (request.headers["x-text-preview"] && file.length > 65536) {
             return json(413, { error: "Download the report to read it in full." });
           }
@@ -216,6 +218,8 @@ export async function serveLindaActions(db, {
           return { status: 409, error: "That action is no longer available." };
         }
         if (prepared?.error) return prepared;
+        const invalid = validate?.(body, name, state);
+        if (invalid) return invalid;
         if (name === "delegate") {
           const expected = request.headers["if-delegation-expires"];
           if (expected !== undefined && expected !== (state.activeDelegation?.expiresAt ?? "none")) {
@@ -224,7 +228,7 @@ export async function serveLindaActions(db, {
           if (state.terms?.status === "agreed" && body.instruction !== state.reviewRequest) {
             return { status: 409, error: "Use the agreed review instructions." };
           }
-          const duty = issueDuty(state.actionScope ?? state.roundId, body.instruction);
+          const duty = issueDuty(state.actionScope ?? state.roundId, body.instruction, state.terms?.dueAt);
           onDelegate?.();
           return { duty };
         }
