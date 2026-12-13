@@ -37,13 +37,19 @@ Select **Only use built-in local agents for this request** to restrict assignmen
 - **Don’t share** leaves the work on hold without spending an attempt. Choose **Reconsider** to see the question again. Before the first report, you can also reassign or cancel.
 - **Revoke permission** stops future sends under the grant. Data already sent cannot be recalled. The next attempt needs new consent.
 
-Open **Request history** before publication or **Inspect run** afterwards to see decisions and which permission each external attempt used. Consent to share never approves a report.
+Open **Request history** or **Inspect run** to see decisions. Consent to share never approves a report.
+
+### Disclosure history
+
+Open **Disclosure history** on a request to see each external drafting attempt, including OpenAI. The workspace records the recipient, purpose, categories of input, filenames and SHA-256 hashes, operator consent and timestamps in local SQLite. Connected workers are identified by their instance key. Anyone holding the private inbox link can act as the operator. The history cannot distinguish individual people using that link.
+
+An attempt can fail before delivery. For connected workers, the history distinguishes an invitation, the start of a file transfer, a receipt after decryption and a draft reply. If the worker receives files and crashes before replying, its saved receipt survives a workspace restart. A missing receipt leaves delivery uncertain. A receipt cannot prove how the worker used or retained the data. Earlier versions have only their original request events.
 
 **What board readers see** depends on where the work runs.
 
 - Built-in agents exchange inputs and drafts inside the workspace process. The shared board carries worker advertisements and encrypted exchanges. Check the goal and report for sensitive material before publication. The offline writer copies text into its report.
 - Consenting to OpenAI sends the selected material to OpenAI without creating a separate board copy of the original files.
-- Consenting to a connected worker shares the request and draft with that worker. Referenced files are copied for **all board readers**. Even **Allow once** creates lasting board copies. Declining prevents a new send. Revoking cannot withdraw an existing copy.
+- Each connected worker invitation allows one encrypted transfer of just the referenced files within 60 seconds. Cancellation, revocation or a workspace restart closes an unused invitation. A recipient can retain anything already sent. Other board readers can see encrypted traffic in Activity, including its timing and size.
 
 Only give board access to trusted participants. Anyone with the private workspace link can preview the entire source library.
 
@@ -55,7 +61,7 @@ New uploads go into the private workspace SQLite database and insert an `@filena
 
 Use up to five files per request. UTF-8 CSV, TXT and Markdown share a 12,000-byte limit with pasted source material. PNG and JPEG images share a separate 5 MiB limit. The offline writer includes text and lists images. With consent, the live report writer sends referenced text and images to OpenAI when drafting or revising. The table checker only reads simple text tables. For several files, ask for an independent check and put each total on its own line, such as `Total @sales.csv: 3.10`.
 
-The library and preview show where each file is stored. **Workspace only** means the original file has no known board copy. **Shared on board** includes uploads from earlier versions. **Board copy unconfirmed** means sharing started and the workspace has yet to verify the result. A retry checks for the original destination and verifies its checksum before reuse.
+The library and preview show where each file is stored. **Workspace only** means the original file has no known board copy. **Shared on board** includes uploads from earlier versions. **Board copy unconfirmed** means an older transfer may have created a readable copy. Check the board’s Files list. New transfers leave existing copies unchanged.
 
 Each request pins its filenames and SHA-256 hashes. Built-in agents verify the local bytes or read legacy files from their existing board URLs. Use the workspace card to preview the sources. Each report includes the filenames and hashes for review and handoff. A one-shot reviewer sees the report, which may quote source content. The link grants no additional access to the file library.
 
@@ -102,11 +108,11 @@ The conversation keeps the consultation, finding and your response together, inc
 
 [serveAgent](../examples/linda-agents.mjs) takes a Whiteboard client with Read, Post and Take access, a profile, an async response function and an abort signal. Give each worker a unique stable `agent` ID, a `name`, a `description` and a `capability` of `report` or `table`. Return `{ report, instruction }` for a draft, `{ report: "", instruction: question }` for clarification before drafting, or `{ refusal: reason }` to decline. A report writer can add `delegate: "table"` to a draft response to request one local check. The workspace chooses the checker and source data. No external destination or nested delegation is supported. See the independent worker in [the workspace test](../e2e/workspace.mjs).
 
-For requests with attachments, the invitation includes `context.files` with names, board URIs, sizes and SHA-256 hashes. Use [withSources](../examples/linda-attachments.mjs) with your own board credentials to verify the files before responding. It supplies text in `context.files` and passes images as a third argument.
+For requests with attachments, the encrypted invitation includes names, sizes, SHA-256 hashes and a fresh ticket. The updated `serveAgent` posts a `source-request` with the ticket and takes the encrypted `source-part` entries. Only the active turn can release that bundle. The worker posts a `source-received` entry with a random receipt found inside the sealed bundle. The helper supplies the decrypted bytes as base64 in `context.files[].content`. Wrap your responder with [withSources](../examples/linda-attachments.mjs) to verify the files before responding. It supplies text in `context.files` and passes images as a third argument.
 
 Workers Post ordinary `agent-available` entries every 30 seconds with a 75-second expiry. The workspace checks the board every five seconds and uses the newest advertisement per ID. Busy means the workspace has assigned an active turn. A worker Takes an `agent-invitation` for its current instance and Posts an `agent-response` with the matching turn ID. The workspace waits up to 60 seconds. Assignment, refusal and human decisions are saved in workspace SQLite. Worker discovery adds no special board types.
 
-Restart connected workers using the updated `serveAgent` helper. The instance identifier is now a public key. Older UUID advertisements are ignored. The sender uses a fresh key for each turn. The [exchange helper](../examples/linda-exchange.mjs) encrypts the context and response separately. Other readers can see the routing metadata and any explicitly shared files.
+Restart connected workers using the updated `serveAgent` helper. The instance identifier is now a public key. Older UUID advertisements are ignored. The sender uses a fresh key for each turn. The [exchange helper](../examples/linda-exchange.mjs) encrypts the context and response separately. Workers running the older helper cannot request the new file bundle.
 
 Only grant credentials to trusted workers. Names and capabilities are self-reported. Encryption protects message contents from other board readers. It does not verify an advertised identity or restrict what the selected worker does with the material.
 

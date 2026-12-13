@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { copyToBoard, verifiedReport } from "./linda-report.mjs";
+import { createHash } from "node:crypto";
+import { verifiedReport } from "./linda-report.mjs";
 
 const filename = /^[a-z0-9][a-z0-9._-]{0,79}\.(csv|txt|md|png|jpe?g)$/i;
 export const imageLimit = 5 * 1024 * 1024;
@@ -19,7 +19,6 @@ export function attachments(settings, db, boardURL) {
   db.exec("CREATE TABLE IF NOT EXISTS uploads (name TEXT PRIMARY KEY, metadata TEXT NOT NULL, content BLOB NOT NULL)");
   const files = [...(settings.files ?? []), ...db.prepare("SELECT metadata FROM uploads ORDER BY rowid").all().map(row => JSON.parse(row.metadata))];
   const get = db.prepare("SELECT content FROM uploads WHERE name = ?");
-  const update = db.prepare("UPDATE uploads SET metadata = ? WHERE name = ?");
   function bytesFor(file) {
     const data = get.get(file.name)?.content;
     if (!data || createHash("sha256").update(data).digest("hex") !== file.sha256) {
@@ -30,28 +29,11 @@ export function attachments(settings, db, boardURL) {
   function read(file) {
     return file.local ? decodeSource(file, bytesFor(file)) : readSource(file, boardURL, settings.human);
   }
-  async function share(selected, signal) {
-    const shared = [];
-    for (const ref of selected) {
-      signal.throwIfAborted();
-      const file = files.find(item => item.name === ref.name && item.sha256 === ref.sha256);
-      if (!file) throw new Error("Unknown workspace source.");
-      if (file.local && !file.uri) {
-        const bytes = bytesFor(file);
-        // Persist the destination before PUT. A lost reply must never create a second copy.
-        const retry = !!file.uploading;
-        if (!retry) {
-          file.uploading = randomUUID() + "-" + file.name;
-          update.run(JSON.stringify(file), file.name);
-        }
-        file.uri = await copyToBoard(boardURL, settings.human, file.uploading, bytes, file.sha256, retry, signal);
-        delete file.uploading;
-        update.run(JSON.stringify(file), file.name);
-      }
-      const { name, uri, sha256, size, image } = file;
-      shared.push({ name, uri, sha256, size, image });
-    }
-    return shared;
+  async function contents(selected) {
+    return Promise.all(selected.map(async file => {
+      const bytes = file.local ? bytesFor(file) : await verifiedReport(file, boardURL, settings.human, {});
+      return bytes.toString("base64");
+    }));
   }
   async function upload(name, bytes, json) {
     if (!filename.test(name)) return json(400, { error: "Choose a CSV, TXT, MD, PNG or JPEG file. Use letters, numbers, dots, dashes or underscores in the name." });
@@ -75,11 +57,18 @@ export function attachments(settings, db, boardURL) {
     files.push(file);
     return json(201, file);
   }
-  return { files, upload, read, share };
+  return { files, upload, read, contents };
 }
 
-// Each worker downloads its own verified copy. Never forward board credentials to a supplied host.
+// Older invitations may still reference board files.
 export async function readSource(file, boardURL, token) {
+  if (typeof file.content === "string") {
+    const bytes = Buffer.from(file.content, "base64");
+    if (bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.sha256) {
+      throw new Error("Source differs from the authorized file.");
+    }
+    return decodeSource(file, bytes);
+  }
   return decodeSource(file, await verifiedReport(file, boardURL, token, {}));
 }
 

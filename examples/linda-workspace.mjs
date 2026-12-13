@@ -65,7 +65,7 @@ await once(probe, "listening");
 probe.close();
 const host = "127.0.0.1:" + settings.port;
 const boardURL = "http://" + host + "/api/boards/work";
-const { files, upload, read, share } = attachments(settings, db, boardURL);
+const { files, upload, read, contents } = attachments(settings, db, boardURL);
 const human = new Whiteboard(boardURL, settings.human);
 const coordinator = new Whiteboard(boardURL, settings.coordinator);
 const drafts = new Whiteboard("http://" + host + "/api/boards/" + settings.drafts.id, settings.drafts.token);
@@ -221,29 +221,53 @@ async function produce(job, round, agent, signal, requester) {
     if (job.calls >= 4) throw new Error("This request has reached its four-call limit.");
     signal.throwIfAborted();
     const target = recipient(agent);
+    const connected = target && target.key !== "openai";
+    let disclosure;
     if (target) {
       if (!permits(job.permission, target)) throw new Error("Permission changed. Try again.");
-      const once = job.permission.scope === "once";
-      if (once) delete job.permission;
-      job.events.push("Attempt " + (job.calls + 1) + " to " + target.label + (once ? " used one-time consent." : " used request consent."));
+      const { scope, grantedAt } = job.permission;
+      disclosure = {
+        label: target.label, instance: connected ? agent.instance : undefined, scope, grantedAt, attemptedAt: new Date().toISOString(), attempt: job.calls + 1,
+        purpose: context.previousReport ? "Revision" : "Draft",
+        fields: ["goal", context.material && "source text", context.clarifications.length && "answers",
+          context.previousReport && "previous draft", context.feedback && "feedback", context.conversation?.length && "conversation"].filter(Boolean),
+        files: (job.files ?? []).map(({ name, sha256 }) => ({ name, sha256 })),
+      };
+      (job.disclosures ??= []).push(disclosure);
+      if (scope === "once") delete job.permission;
     }
     job.calls++;
     // Persist before the network call. Restarting must not silently buy another generation.
     job.error = "Writing was interrupted. Try again to start another draft.";
     save(job);
-    const connected = target && target.key !== "openai";
+    let sources;
     if (connected && job.files?.length) {
-      try {
-        context.files = await share(job.files, signal);
-      } catch {
-        throw new Error("Board sharing was interrupted. Some files may already be visible. Retry to check each copy before sending.");
-      }
-      signal.throwIfAborted();
-      job.events.push("Shared on the board for " + target.label + " · " + context.files.map(file => "@" + file.name).join(", "));
+      context.files = job.files.map(({ name, size, image, sha256 }) => ({ name, size, image, sha256 }));
+      sources = {
+        load: () => contents(job.files),
+        async releasing() {
+          if (requester) {
+            const run = await requester.read();
+            if (run.roundId !== round || !run.actions.some(action => action.action === "replace-report")) {
+              throw new Error("This revision is no longer available. Files were withheld.");
+            }
+          }
+          signal.throwIfAborted();
+          disclosure.releasedAt = new Date().toISOString();
+          save(job);
+        },
+        received() {
+          disclosure.receivedAt = new Date().toISOString();
+          save(job);
+        },
+      };
+    }
+    const answer = connected ? await invite(human, agent.instance, context, signal, randomUUID(), sources) :
+      await localTurn(agent.instance, context, signal);
+    if (disclosure) {
+      disclosure.repliedAt = new Date().toISOString();
       save(job);
     }
-    const answer = connected ? await invite(human, agent.instance, context, signal) :
-      await localTurn(agent.instance, context, signal);
     signal.throwIfAborted();
     if (typeof answer.refusal === "string" && answer.refusal.trim()) {
       if (job.source) throw new Error(answer.refusal);
@@ -385,7 +409,7 @@ function view() {
     calls: job.calls, canRetry: job.calls < 4 || !!job.pending || !!job.unchecked, reports: job.reports, revision: job.version,
     independent: job.independent, checking: !!job.unchecked,
     writing: occupied.get(job.agent) === job.id,
-    agent: job.agent, agentName: agents.get(job.agent)?.name ?? job.agent, hold: job.hold, refusal: job.refusal, events: job.events,
+    agent: job.agent, agentName: agents.get(job.agent)?.name ?? job.agent, hold: job.hold, refusal: job.refusal, events: job.events, disclosures: job.disclosures,
     controls: earlyControls(job),
   })) };
 }
@@ -468,6 +492,7 @@ async function submit(input, json) {
         return json(409, { error: "The worker changed or went offline. Refresh to check the new request." });
       }
       permission.scope = input.action === "deny" ? "denied" : input.action;
+      if (input.action !== "deny") permission.grantedAt = new Date().toISOString();
       const choice = { once: " for one attempt.", request: " for this request, including revisions.", deny: "." };
       job.events.push((input.action === "deny" ? "You refused disclosure to " : "You allowed disclosure to ") + permission.label + choice[input.action]);
     } else if (permission?.scope === "denied" && input.action === "reconsider") {
