@@ -1,15 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyToBoard, readReport, verifiedReport } from "./linda-report.mjs";
+import { deadlineState, proposal, reviewOffers, validateDeadline } from "./linda-agreements.mjs";
 import { serveLindaActions } from "./linda-action-server.mjs";
 import { postStoredEntry, publicationSchemas } from "./publication-schemas.mjs";
 
 const field = (name, required = false) => ({ name, type: "string", required });
 const decision = (role, inputs = [], options = {}) => ({ role, inputs, keyed: true, publish: true, ...options });
 const operator = inputs => decision("operator", inputs, { whilePublishing: true });
+const termsFields = [field("terms", true), field("condition"), field("dueAt")];
 const controls = {
-  "request-review": decision("requester", [field("instruction", true)], { publish: false }),
-  "propose-terms": decision("approver", [field("terms", true)], { publish: false }),
-  "counter-terms": decision("requester", [field("terms", true)], { publish: false }),
+  "request-review": decision("requester", [field("instruction", true), field("dueAt")], { publish: false }),
+  "propose-terms": decision("approver", termsFields, { publish: false }),
+  "counter-terms": decision("requester", termsFields, { publish: false }),
+  "record-evidence": decision("operator", [field("evidence", true)], { publish: false }),
   "agree-duty": decision("approver", [], { publish: false }),
   "accept-terms": decision("requester", [], { publish: false }),
   "reject-terms": decision("requester", [], { publish: false }),
@@ -141,6 +144,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     const disposition = request?.disposition ?? (expires ? "delegated" : state.disposition ?? "pending");
     const dutyDisposition = !request || run.confirmation || state.changes ? null :
       disposition === "delegated" && expired ? "expired" : disposition;
+    const deadline = dutyDisposition ? deadlineState(terms?.dueAt) : undefined;
     const complete = state.handoff_entry_id || (!requester && run.acceptance_id);
     const activityPending = Boolean(outstandingEvent.get());
     const available = [];
@@ -148,15 +152,9 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       if (state.changes) available.push("replace-report");
       else if (pending(run, state)) available.push("retry");
       else if (run.acceptance_id) available.push(destination ? "publish-report" : "continue");
-      else if (terms?.status === "proposed") {
-        if (terms.by === "approver") available.push("accept-terms", "counter-terms", "reject-terms");
-        else available.push("agree-duty", "propose-terms");
-        available.push("decline-duty", "escalate-duty");
-      } else {
-        available.push("confirm", "decline", "request-changes", "raise-concern");
+      else {
+        available.push(...reviewOffers(terms, dutyDisposition, deadline));
         if (requester && !request) available.push("request-review");
-        if (dutyDisposition === "pending") available.push("accept-duty", "decline-duty", "propose-terms");
-        if (request) available.push("escalate-duty");
       }
       available.push("pause", "stop");
     } else if (state.hold === "paused") available.push("resume", "stop");
@@ -171,7 +169,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         state.handoff_requested ? "pending" : "not-started",
       reviewRequest: terms?.status === "agreed" ? terms.text : request?.instruction,
       ...(terms && { terms }), disposition: state.disposition,
-      dutyDisposition, activityPending,
+      dutyDisposition, deadline, activityPending,
       activeDelegation: expires && !expired && available.includes("confirm") ? { expiresAt: new Date(expires).toISOString() } : null,
       replacementEntryId: run.source_id !== state.original_source ? run.source_id : undefined,
       holdReason: state.reason, changesReason: state.changes,
@@ -221,23 +219,32 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     }
     if (action === "request-review") {
       addRequest.run(run.id, input.instruction);
+      if (input.dueAt) setTerms.run(JSON.stringify({ id: randomUUID(), status: "requested", dueAt: input.dueAt }), "pending", run.id);
       record(action, input.instruction);
       return receipt;
     }
     const terms = JSON.parse(request?.terms ?? "null");
     if (action === "propose-terms" || action === "counter-terms") {
-      const proposal = { id: randomUUID(), by: actor, text: input.terms.trim(), status: "proposed" };
-      setTerms.run(JSON.stringify(proposal), "negotiating", run.id);
-      record(action, proposal.text);
-      return { ...receipt, proposalId: proposal.id };
+      const next = proposal(input, actor, terms, request.disposition);
+      setTerms.run(JSON.stringify(next), "negotiating", run.id);
+      clearDisposition();
+      record(action, [next.text, next.condition && "Condition · " + next.condition, next.dueAt && "Due · " + next.dueAt].filter(Boolean).join("\n"));
+      return { ...receipt, proposalId: next.id };
+    }
+    if (action === "record-evidence") {
+      setTerms.run(JSON.stringify({ ...terms, evidence: input.evidence }), "accepted", run.id);
+      record(action, input.evidence);
+      return receipt;
     }
     if (action === "accept-terms" || action === "agree-duty") {
-      setTerms.run(JSON.stringify({ ...terms, status: "agreed" }), "accepted", run.id);
+      setTerms.run(JSON.stringify({ ...terms, id: randomUUID(), status: "agreed" }), terms.condition ? "conditional" : "accepted", run.id);
       record(action, terms.text);
       return { ...receipt, proposalId: terms.id };
     }
-    if (action === "reject-terms" || (action === "decline-duty" && terms?.status === "proposed")) {
-      setTerms.run(JSON.stringify({ ...terms, status: "declined" }), "declined", run.id);
+    if (action === "reject-terms" || (action === "decline-duty" && ["proposed", "agreed"].includes(terms?.status))) {
+      const blocked = terms.reopened || terms.status === "agreed";
+      setTerms.run(JSON.stringify({ ...terms, id: randomUUID(), status: blocked ? "unresolved" : "declined",
+        dueAt: blocked ? terms.dueAt : undefined }), "declined", run.id);
       if (action === "reject-terms") {
         record(action);
         return { ...receipt, proposalId: terms.id };
@@ -290,7 +297,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       case "raise-concern":
       case "pause":
       case "stop":
-        if (action === "raise-concern" && terms?.status !== "proposed") setDutyDisposition.run("escalated", run.id);
+        if (action === "raise-concern" && !["proposed", "agreed"].includes(terms?.status)) setDutyDisposition.run("escalated", run.id);
         db.prepare("UPDATE file_controls SET hold = ?, reason = ? WHERE singleton = 1")
           .run(action === "stop" ? "stopped" : "paused", input.reason);
         break;
@@ -372,7 +379,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
 
   return serveLindaActions(db, {
-    credentials, boardToken, requester, port, current, prepare, apply, publish, publication, report, delegatedAction: "confirm",
+    credentials, boardToken, requester, port, current, prepare, validate: validateDeadline, apply, publish, publication, report, delegatedAction: "confirm",
     thread(role) {
       if (role === "approver") return thread.all();
       if (role === "requester") return db.prepare(`SELECT action, message FROM file_thread

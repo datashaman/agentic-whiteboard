@@ -437,6 +437,74 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     stoppedDatabase.close();
   }
   const futureClock = "const now = Date.now; Date.now = () => now() + 3_600_001;";
+  const lifecycle = join(scratch, "duty-lifecycle.db");
+  const dueAt = new Date(Date.now() + 1800_000).toISOString();
+  const condition = "The accountant reconciled the ledger.";
+  const evidence = "Signed statement received.";
+  const evidenceKey = randomUUID();
+  const saved = await withCoordinator("0", async () => {
+    const request = offer(await get(requester), "request-review");
+    for (const invalid of ["yesterday", "2020-01-01T00:00:00Z", "2099-02-30T00:00:00Z"]) {
+      await act(request, requester, { instruction, dueAt: invalid }, 400);
+    }
+    runAgent("request", instruction, dueAt);
+    const initial = await get(approver);
+    assert.equal(initial.deadline, "soon");
+    const first = await invite();
+    assert.equal(first.expiresAt, dueAt);
+    const proposal = await act(offer(await get(approver), "propose-terms"), approver, { terms, condition });
+    assert.equal(proposal.terms.dueAt, dueAt);
+    await call("/duty/report", first.token, 409);
+    const agent = await get(requester);
+    await act(offer(agent, "accept-terms"), requester, {});
+    await act(offer(agent, "counter-terms"), requester, { terms }, 409);
+    const waiting = await get(approver);
+    assert.equal(waiting.dutyDisposition, "conditional");
+    assert.match(runAgent("resume"), /accountant reconciled[\s\S]*operator to verify/);
+    assert.equal(offer(waiting, "delegate"), undefined);
+    await act(offer(initial, "confirm"), approver, {}, 409);
+    const verify = offer(await get(operator), "record-evidence");
+    await act(verify, approver, { evidence }, 403);
+    await act(verify, operator, { evidence: " " }, 400);
+    const verified = await act(verify, operator, { evidence }, 200, evidenceKey);
+    assert.equal(verified.acceptanceEntryId, null);
+    const ready = await get(approver);
+    const link = await act(offer(ready, "delegate"), approver, { instruction: terms }, 201);
+    return { verify, receipt: verified.receipt, link, ready };
+  }, report.id, lifecycle);
+  await withCoordinator(address.port, async () => {
+    const replay = await act(saved.verify, operator, { evidence }, 200, evidenceKey);
+    assert.deepEqual(replay.receipt, saved.receipt);
+    assert.equal(replay.terms.evidence, evidence);
+    assert.equal(replay.deadline, "overdue");
+    await call("/duty", saved.link.token, 401);
+    await act(offer(saved.ready, "confirm"), approver, {}, 409);
+    await withInbox([{ name: "Overdue review", url: address.origin, operator }], async (_link, request) => {
+      assert.equal((await (await request()).json()).runs[0].recovery, "overdue");
+    });
+    const expired = await get(requester);
+    await act(offer(expired, "counter-terms"), requester, { terms }, 400);
+    const extended = new Date(Date.now() + 7200_000).toISOString();
+    runAgent("counter", expired.terms.id, terms, extended);
+    const proposed = await get(approver);
+    assert.equal(offer(proposed, "confirm"), undefined);
+    assert.equal(proposed.terms.condition, condition);
+    const accepted = await act(offer(proposed, "agree-duty"), approver, {});
+    assert.equal(accepted.terms.dueAt, extended);
+    assert.equal(accepted.terms.evidence, undefined);
+    await act(saved.verify, operator, { evidence }, 409);
+    await act(offer(await get(operator), "record-evidence"), operator, { evidence });
+    const ready = await get(approver);
+    assert.ok(offer(ready, "confirm"));
+    await act(offer(ready, "propose-terms"), approver, { terms: "Check the revised ledger." });
+    await act(offer(await get(requester), "reject-terms"), requester, {});
+    const unresolved = await get(approver);
+    assert.equal(unresolved.terms.status, "unresolved");
+    assert.equal(offer(unresolved, "confirm"), undefined);
+    assert.equal(offer(unresolved, "delegate"), undefined);
+    await act(offer(await get(operator), "stop"), operator, { reason: "Cannot agree." });
+    assert.deepEqual((await get(approver)).actions, []);
+  }, report.id, lifecycle, ["--import", "data:text/javascript," + encodeURIComponent(futureClock)]);
   await withCoordinator(address.port, async () => {
     const expired = await get(approver);
     assert.equal(expired.dutyDisposition, "expired");
