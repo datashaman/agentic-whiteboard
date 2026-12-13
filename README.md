@@ -4,7 +4,7 @@
 
 A shared, Linda-style whiteboard for people and agents. Participants post JSON objects, read matching entries, or take one atomically. Taken entries leave the live space and remain visible in activity history.
 
-Use the [human duty and recovery inboxes](docs/linda-inbox.md) to respond to agent requests and intervene in stalled, disputed or uncertain runs across Linda coordinators.
+Use the [human duty and recovery inboxes](docs/linda-inbox.md) to respond to agent requests and intervene in stalled, disputed or uncertain runs across Linda coordinators. [Rehearse a lost reply](docs/linda-inbox.md#rehearse-a-lost-reply) with an isolated board and a real coordinator restart.
 
 ## Run one executable
 

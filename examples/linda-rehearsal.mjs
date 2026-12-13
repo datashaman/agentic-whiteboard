@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { Whiteboard } from "../shared/whiteboard.mjs";
+import { exitBeforeReply } from "./linda-interrupt.mjs";
+
+const [file, ...extra] = process.argv.slice(2);
+if (!file || extra.length) {
+  console.error("Usage: node examples/linda-rehearsal.mjs dist/whiteboard-linda");
+  process.exit(1);
+}
+const binary = resolve(file);
+const example = name => fileURLToPath(new URL("./linda-" + name + ".mjs", import.meta.url));
+const secret = () => randomBytes(32).toString("base64url");
+const folder = await mkdtemp(join(tmpdir(), "whiteboard-rehearsal-"));
+const children = new Set();
+const interrupted = new AbortController();
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => interrupted.abort());
+
+// Never inherit credentials, database locations or file stores from a real deployment.
+const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+const options = { cwd: folder, env, timeout: 15_000, encoding: "utf8", stdio: "pipe" };
+const cli = (...args) => execFileSync(binary, args, options);
+
+function launch(command, args, environment) {
+  interrupted.signal.throwIfAborted();
+  const child = spawn(command, args, { cwd: folder, env: environment, stdio: ["pipe", "pipe", "inherit"] });
+  children.add(child);
+  child.once("exit", () => children.delete(child));
+  return child;
+}
+
+async function address(child) {
+  const lines = createInterface({ input: child.stdout });
+  try {
+    const [line] = await once(lines, "line", {
+      signal: AbortSignal.any([interrupted.signal, AbortSignal.timeout(10_000)]),
+    });
+    return new URL(line.match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)[0]);
+  } finally {
+    lines.close();
+  }
+}
+
+async function rehearse() {
+  cli("board", "create", "demo", "Handoff rehearsal");
+  const token = (actor, permissions = "post,read") => JSON.parse(cli("access", "issue", "demo", actor, permissions)).token;
+  const agent = token("Report agent");
+  const coordinator = token("Coordinator");
+  const observer = token("Observer", "read");
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const host = "127.0.0.1:" + socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  const server = launch(binary, ["serve"], { ...env, WHITEBOARD_ADDR: host });
+  const origin = "http://" + host;
+  const board = new Whiteboard(origin + "/api/boards/demo", agent);
+  const uri = origin + "/files/demo/rehearsal.txt";
+  const startup = AbortSignal.timeout(10_000);
+  for (;;) {
+    interrupted.signal.throwIfAborted();
+    if (!children.has(server)) throw new Error("The temporary whiteboard stopped.");
+    try {
+      const upload = await fetch(uri, { method: "PUT", headers: { Authorization: "Bearer " + agent },
+        body: "Rehearsal report\nNorth: 12\nSouth: 18\nTotal: 30\n", signal: startup });
+      assert.equal(upload.status, 201);
+      break;
+    } catch (error) {
+      if (error.cause?.code !== "ECONNREFUSED") throw error;
+      await delay(50);
+    }
+  }
+  const source = await board.post({ kind: "result", task: "Check regional totals", report: { uri } });
+  const operator = secret(), approver = secret(), requester = secret();
+  const start = (port, preload = []) => launch(process.execPath,
+    [...preload, example("file-acceptance"), "run.db", source.id, port], {
+      ...env, BOARD_URL: board.url, BOARD_TOKEN: coordinator, LINDA_OPERATOR_TOKEN: operator,
+      LINDA_APPROVER_TOKEN: approver, LINDA_REQUESTER_TOKEN: requester,
+    });
+  const first = start("0", exitBeforeReply("/entries", "handoff-ready"));
+  const run = await address(first);
+  const invoke = (...args) => execFileSync(process.execPath, [example("report-agent"), ...args], {
+    ...options, env: { ...env, LINDA_ACTION_URL: run.origin, LINDA_REQUESTER_TOKEN: requester },
+  });
+  invoke("request", "Verify that North and South add up to 30 before releasing the report.");
+  const inbox = launch(process.execPath, [example("inbox")], env);
+  inbox.stdin.end(JSON.stringify([{ name: "Regional report", url: run.origin, operator, approver }]));
+  console.log("Private inbox " + (await address(inbox)).href);
+  console.log("Accept responsibility, then use Delegate review to create a link for yourself.");
+  console.log("Open the link, download the report and confirm after checking the total. Ctrl+C ends the rehearsal.");
+
+  async function waitFor(status) {
+    let previous;
+    for (;;) {
+      interrupted.signal.throwIfAborted();
+      if (!children.has(inbox)) throw new Error("The inbox stopped.");
+      const response = await fetch(run, { headers: { Authorization: "Bearer " + operator },
+        redirect: "error", signal: AbortSignal.timeout(5000) });
+      assert.equal(response.status, 200);
+      const state = await response.json();
+      if (state.status === status) return state;
+      if (state.status === "stopped" || state.status === "changes-requested") {
+        console.log("Run " + state.status + ". No further work will be sent.");
+        return;
+      }
+      if (state.status !== previous && state.status === "paused") console.log("Paused. Refresh the inbox to resume or stop.");
+      previous = state.status;
+      await delay(300, undefined, { signal: interrupted.signal });
+    }
+  }
+
+  const accepted = await waitFor("accepted");
+  if (!accepted) return;
+  const exit = once(first, "exit", { signal: AbortSignal.timeout(20_000) });
+  // Only the rehearsal child has the interruption installed. A lost reply is expected here.
+  assert.throws(() => invoke("resume"), error => error.status === 1);
+  assert.equal((await exit)[0], 75);
+  async function handoffs() {
+    const found = [];
+    let cursor;
+    do {
+      const page = await board.history({ cursor });
+      found.push(...page.events.filter(event => event.operation === "post" && event.entry.payload.kind === "handoff-ready"));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return found;
+  }
+  const before = await handoffs();
+  assert.equal(before.length, 1);
+  const sent = before[0].entry;
+  assert.equal(sent.payload.sourceEntryId, accepted.acceptanceEntryId);
+  console.log("The board recorded handoff " + sent.id + ". The coordinator exited before saving the reply.");
+  await address(start(run.port));
+  console.log("Coordinator restarted. Refresh the inbox and open board Activity under Uncertain.");
+  console.log("Temporary read-only board token " + observer);
+  console.log("Check handoff " + sent.id + " against acceptance " + accepted.acceptanceEntryId + ", then choose Retry in the inbox.");
+  const recovered = await waitFor("completed");
+  if (!recovered) return;
+  assert.equal(recovered.handoffEntryId, sent.id);
+  assert.equal((await handoffs()).length, 1);
+  console.log("Recovered exactly one handoff. Entry " + sent.id + " still links to acceptance " + accepted.acceptanceEntryId + ".");
+}
+
+try {
+  await rehearse();
+} catch (error) {
+  if (!interrupted.signal.aborted) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+} finally {
+  await Promise.all([...children].map(async child => {
+    const stopped = once(child, "exit");
+    child.kill();
+    await stopped;
+  }));
+  await rm(folder, { recursive: true, force: true });
+}

@@ -150,6 +150,8 @@ jobs:
           npm --prefix e2e exec -- playwright install --with-deps --only-shell chromium
           node e2e/standalone.mjs dist/whiteboard
           node e2e/standalone.mjs dist/whiteboard-linda --linda
+      - name: Rehearse recovery after a lost handoff reply
+        run: node e2e/rehearsal.mjs dist/whiteboard-linda
       - name: Test MCP and operator CLI
         run: |
           npm --prefix mcp ci
