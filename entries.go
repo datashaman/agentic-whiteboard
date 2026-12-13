@@ -94,18 +94,19 @@ func (a *api) browse(w http.ResponseWriter, r *http.Request, access boardAccess)
 		writeFailure(w, r, err)
 		return
 	}
-	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (entry, error) {
-		result, err := scanEntry(row)
+	entries, next, err := collectPage(rows, func() (entry, error) {
+		result, err := scanEntry(rows)
 		if err == nil {
 			err = prepareBrowseEntry(&result, view, summary, false)
 		}
 		return result, err
 	})
+	rows.Close()
 	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
-	writeBrowsePage(w, entries, view)
+	writeBrowsePage(w, entries, next, view)
 }
 
 func prepareBrowseEntry(e *entry, view *entryViewConfig, summary, local bool) error {
@@ -121,7 +122,7 @@ func prepareBrowseEntry(e *entry, view *entryViewConfig, summary, local bool) er
 	return err
 }
 
-func writeBrowsePage(w http.ResponseWriter, entries []entry, view *entryViewConfig) {
+func writeBrowsePage(w http.ResponseWriter, entries []entry, next string, view *entryViewConfig) {
 	type viewHeader struct {
 		Name    string   `json:"name"`
 		Columns []string `json:"columns"`
@@ -129,11 +130,6 @@ func writeBrowsePage(w http.ResponseWriter, entries []entry, view *entryViewConf
 	var header *viewHeader
 	if view != nil {
 		header = &viewHeader{view.Name, append([]string{}, view.Columns...)}
-	}
-	var next string
-	if len(entries) > pageSize {
-		entries = entries[:pageSize]
-		next = entries[pageSize-1].ID
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Entries    []entry     `json:"entries"`

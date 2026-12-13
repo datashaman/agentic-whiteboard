@@ -230,7 +230,7 @@ Set **Available until** in the browser, or send an RFC 3339 `expiresAt` timestam
 
 Omitting `expiresAt` leaves the entry available until taken. A past deadline posts an entry that is immediately expired. The timestamp is stored at microsecond precision. Retrying a Post with the same key keeps its original deadline. A successful Take is still recorded if the deadline passes afterward. Repost keeps a taken entry's deadline and returns `entry_expired` after it passes. Use a fresh Post when you want to offer the same work again with a new deadline.
 
-Browse, History, and Tasks return up to 50 items per page. If the response has a `nextCursor`, pass it as the `cursor` query parameter with the same filters. For Browse and History, pass `summary=1` to fetch the fields used for titles and task navigation. Open a record to fetch its full JSON.
+Browse, History, and Tasks return up to 50 items per page. Browse and History also limit each page to 4 MiB of stored payloads before response encoding, always returning at least one matching item. If the response has a `nextCursor`, pass it as the `cursor` query parameter with the same filters. For Browse and History, pass `summary=1` to fetch the fields used for titles and task navigation. Open a record to fetch its full JSON.
 
 Browse, History, and Tasks accept an optional `issue` query parameter containing a JSON string or number. For example, `issue=42` selects the numeric issue and `issue=%2242%22` selects the text issue. Use `issue=%22%22` to select items with no issue. Browse and History also accept a JSON string in the `task` parameter.
 

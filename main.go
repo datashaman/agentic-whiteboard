@@ -127,7 +127,7 @@ func serve(ctx context.Context, a *api, files string) error {
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
-		a.dispatchDeliveries(workerCtx)
+		a.dispatchDeliveries(workerCtx, newWebhookClient())
 	}()
 	defer func() {
 		stopWorker()

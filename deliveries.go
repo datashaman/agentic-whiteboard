@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -172,8 +173,15 @@ func (a *api) sendDelivery(ctx context.Context, client *http.Client, delivery ou
 	return response.StatusCode, nil
 }
 
-func (a *api) dispatchDeliveries(ctx context.Context) {
-	client := newWebhookClient()
+func (a *api) dispatchDeliveries(ctx context.Context, client *http.Client) {
+	var workers sync.WaitGroup
+	for range 4 {
+		workers.Go(func() { a.deliveryWorker(ctx, client) })
+	}
+	workers.Wait()
+}
+
+func (a *api) deliveryWorker(ctx context.Context, client *http.Client) {
 	for ctx.Err() == nil {
 		worked, err := a.deliverNext(ctx, client)
 		if err != nil && ctx.Err() == nil {

@@ -50,24 +50,19 @@ func (a *api) browseLocal(w http.ResponseWriter, r *http.Request, board string, 
 		writeFailure(w, r, err)
 		return
 	}
-	defer rows.Close()
-	entries := []entry{}
-	for rows.Next() {
+	entries, next, err := collectPage(rows, func() (entry, error) {
 		e, err := localEntry(rows)
 		if err == nil {
 			err = prepareBrowseEntry(&e, view, summary, true)
 		}
-		if err != nil {
-			writeFailure(w, r, err)
-			return
-		}
-		entries = append(entries, e)
-	}
-	if err = rows.Err(); err != nil {
+		return e, err
+	})
+	rows.Close()
+	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
-	writeBrowsePage(w, entries, view)
+	writeBrowsePage(w, entries, next, view)
 }
 
 const localEventFrom = ` FROM events ev JOIN entries e ON e.id=ev.entry_id JOIN tokens t ON t.id=ev.token_id WHERE ev.board=? `
@@ -80,10 +75,9 @@ func localEventFields(summary bool) string {
 	return "SELECT ev.id,ev.operation,t.actor,ev.at,e.id," + payload + ",e.posted_at,e.expires_at,e.live"
 }
 
-func localEvents(rows *sql.Rows, summary bool) ([]event, error) {
+func localEvents(rows *sql.Rows, summary bool) ([]event, string, error) {
 	defer rows.Close()
-	events := []event{}
-	for rows.Next() {
+	return collectPage(rows, func() (event, error) {
 		var ev event
 		var at, posted int64
 		var expiry *int64
@@ -91,7 +85,7 @@ func localEvents(rows *sql.Rows, summary bool) ([]event, error) {
 		var payload []byte
 		err := rows.Scan(&ev.ID, &ev.Operation, &ev.Actor, &at, &ev.Entry.ID, &payload, &posted, &expiry, &live, &ev.RepostedFrom, &ev.LatestRepost)
 		if err != nil {
-			return nil, err
+			return ev, err
 		}
 		ev.At = time.UnixMicro(at).UTC()
 		ev.Entry.PostedAt = time.UnixMicro(posted).UTC()
@@ -104,12 +98,11 @@ func localEvents(rows *sql.Rows, summary bool) ([]event, error) {
 		if summary {
 			ev.Entry.Payload, err = localSummary(payload)
 			if err != nil {
-				return nil, err
+				return ev, err
 			}
 		}
-		events = append(events, ev)
-	}
-	return events, rows.Err()
+		return ev, nil
+	})
 }
 
 func (a *api) historyLocal(w http.ResponseWriter, r *http.Request, board string, cursor, id int64) {
@@ -124,17 +117,12 @@ func (a *api) historyLocal(w http.ResponseWriter, r *http.Request, board string,
 		writeFailure(w, r, err)
 		return
 	}
-	events, err := localEvents(rows, summary)
+	events, next, err := localEvents(rows, summary)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
-	resp := map[string]any{"events": events}
-	if len(events) > pageSize {
-		resp["events"] = events[:pageSize]
-		resp["nextCursor"] = events[pageSize-1].ID
-	}
-	writeJSON(w, 200, resp)
+	writeHistoryPage(w, events, next)
 }
 
 func (s *localStore) overview(w http.ResponseWriter, r *http.Request, board string) {

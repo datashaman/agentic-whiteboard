@@ -388,3 +388,37 @@ func TestAbandonedOutboundClaimIsRecovered(t *testing.T) {
 		t.Fatalf("abandoned claim not recovered: worked=%v, attempts=%d, err=%v", worked, attempts, err)
 	}
 }
+
+func TestOutboundDispatchOverlapsDestinations(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := f.token(t, "demo", "Manager", "manage,post")
+	for _, host := range []string{"one.example.com", "two.example.com"} {
+		f.call(t, "POST", "demo/subscriptions", token, "", `{"url":"https://`+host+`/"}`, 201, nil)
+	}
+	f.post(t, token, "post", `{"kind":"work"}`)
+	started := make(chan string, 2)
+	client := &http.Client{Transport: webhookReceiver(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		started <- r.URL.Host
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	a := &api{local: f.local, db: f.db}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	var workers sync.WaitGroup
+	workers.Go(func() { a.dispatchDeliveries(ctx, client) })
+	defer workers.Wait()
+	defer cancel()
+	var first string
+	for range 2 {
+		select {
+		case host := <-started:
+			if first == host {
+				t.Fatalf("duplicate delivery to %s", host)
+			}
+			first = host
+		case <-ctx.Done():
+			t.Fatal("one destination blocked the other")
+		}
+	}
+}
