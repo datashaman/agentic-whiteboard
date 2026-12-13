@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { connectBoard } from "./board-client.mjs";
+import { publicationSchemas } from "./publication-schemas.mjs";
 
 const maxFileBytes = 1024 * 1024;
 
@@ -48,6 +49,7 @@ try {
   }
 
   const action = "uppercase-file";
+  const schemas = await publicationSchemas(board, { "uppercase-file-result": "whiteboard/uppercase-file-result@1" });
   const work = await board.take({ pattern: { kind: "work", action }, waitMs: 10_000 });
   if (work === null) {
     console.log("No work with action " + JSON.stringify(action) + " on " + board.url + ".");
@@ -77,7 +79,7 @@ try {
     await upload.body?.cancel();
 
     const result = await board.post({
-      schema: "whiteboard/uppercase-file-result@1",
+      schema: schemas["uppercase-file-result"],
       kind: "result", task, title: "Uppercase file result", sourceEntryId: workID,
       report: { uri: report.href },
     });

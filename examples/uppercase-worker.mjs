@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { APIError } from "../shared/whiteboard.mjs";
 import { connectBoard } from "./board-client.mjs";
+import { publicationSchemas } from "./publication-schemas.mjs";
 
 const watch = process.argv.includes("--watch");
 let stopping = false;
@@ -29,6 +30,9 @@ async function run() {
   const action = "uppercase";
   do {
     if (stopping) return;
+    const schemas = await request("Check result schema",
+      () => publicationSchemas(board, { "uppercase-result": "whiteboard/uppercase-result@1" }));
+    if (stopping) return;
     // Let an outstanding Take settle so shutdown can finish any job it claimed.
     const work = await request("Take", () => board.take({ pattern: { kind: "work", action }, waitMs: 10_000 }));
     if (work === null) {
@@ -41,7 +45,7 @@ async function run() {
       throw new Error("Entry " + work.id + " needs a nonempty task and a text string. Recover it from Activity.");
     }
     const result = await request("Post result for entry " + work.id, () => board.post({
-      schema: "whiteboard/uppercase-result@1",
+      schema: schemas["uppercase-result"],
       kind: "result",
       task,
       title: "Uppercase result",

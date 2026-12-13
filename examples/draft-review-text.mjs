@@ -11,7 +11,12 @@ export function reviewDraft(text) {
   return feedback;
 }
 
-export function draftHandoff(work, writing) {
+export const draftOutputSchemas = {
+  "draft-review-work": "whiteboard/draft-review-work@1",
+  "draft-review-result": "whiteboard/draft-review-result@1",
+};
+
+export function draftHandoff(work, writing, schemas = draftOutputSchemas) {
   const { task, issue, text } = work.payload;
   if (typeof task !== "string" || !task.trim() || typeof text !== "string" || !text.trim()) {
     throw new Error("Entry " + work.id + " needs a task ID and nonempty text.");
@@ -21,12 +26,12 @@ export function draftHandoff(work, writing) {
   if (writing) {
     return {
       ...source, kind: "work", action: "review-draft", title: "Review the revised draft",
-      schema: "whiteboard/draft-review-work@1",
+      schema: schemas["draft-review-work"],
       text: reviseDraft(text),
     };
   }
   return {
-    ...source, schema: "whiteboard/draft-review-result@1", kind: "result", title: "Draft review",
+    ...source, schema: schemas["draft-review-result"], kind: "result", title: "Draft review",
     feedback: reviewDraft(text),
   };
 }

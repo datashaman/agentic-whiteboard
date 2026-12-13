@@ -101,6 +101,8 @@ For human acceptance, open the result's report with the reviewer login and check
 {"schema":"whiteboard/artifact-acceptance@1","kind":"acceptance","task":"draft-review-demo","title":"Accepted reviewed draft","sourceEntryId":"11","report":{"uri":"https://127.0.0.1:8443/report-example.txt"}}
 ```
 
+On a strict Linda board, use the registered `board/artifact-acceptance@1` schema and include the verified file's SHA-256 digest as `report.sha256`.
+
 ### Ask an external participant to confirm the report
 
 The coordinator reads files from the board’s own file directory by default. For the WebDAV example, configure the coordinator shell with the reviewer login before starting it. Use a directory whose reports may be shared with invited reviewers. A duty link grants download access to the selected report through the coordinator.
@@ -113,6 +115,8 @@ export NODE_EXTRA_CA_CERTS="$FILE_DEMO_DIR/cert.pem"
 ```
 
 Use the [file acceptance coordinator](../examples/linda-file-acceptance.mjs) to record approval through the Linda API. Give the process a board token with Read and Post access, and set separate `LINDA_OPERATOR_TOKEN` and `LINDA_APPROVER_TOKEN` credentials as in the [coordinator instructions](worker-integration.md#follow-the-coordinators-actions).
+
+On a strict board, register the required [example schemas](worker-integration.md#run-the-examples-on-a-strict-board) before starting the coordinator.
 
 ```sh
 export BOARD_URL='http://127.0.0.1:8080/api/boards/demo'

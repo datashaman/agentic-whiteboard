@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readReport, verifiedReport } from "./linda-report.mjs";
 import { serveLindaActions } from "./linda-action-server.mjs";
+import { postStoredEntry, publicationSchemas } from "./publication-schemas.mjs";
 
 const field = (name, required = false) => ({ name, type: "string", required });
 const decision = (role, inputs = [], options = {}) => ({ role, inputs, keyed: true, publish: true, ...options });
@@ -30,7 +31,7 @@ function resultReport(entry) {
   return { id: entry.id, task: payload.task, uri };
 }
 
-export async function serveFileControls(db, board, boardToken, owner, sourceId, port) {
+export async function serveFileControls(db, board, boardToken, owner, sourceId, port, details) {
   const requester = process.env.LINDA_REQUESTER_TOKEN;
   db.exec(`
     CREATE TABLE IF NOT EXISTS file_acceptance (
@@ -44,7 +45,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     CREATE TABLE IF NOT EXISTS file_controls (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), original_source TEXT NOT NULL, hold TEXT, reason TEXT,
       changes TEXT, disposition TEXT, handoff_requested INTEGER NOT NULL DEFAULT 0,
-      handoff_started INTEGER NOT NULL DEFAULT 0, handoff_entry_id TEXT
+      handoff_started INTEGER NOT NULL DEFAULT 0, handoff_entry_id TEXT, handoff_input TEXT
     );
     CREATE TABLE IF NOT EXISTS file_control_events (
       id TEXT PRIMARY KEY, payload TEXT NOT NULL, private_reason TEXT, board_entry_id TEXT
@@ -53,10 +54,22 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   if (!db.prepare("PRAGMA table_info(file_acceptance)").all().some(column => column.name === "sha256")) {
     throw new Error("This database predates report verification. Keep it for history and start a fresh review in a new database.");
   }
+  if (!db.prepare("PRAGMA table_info(file_controls)").all().some(column => column.name === "handoff_input")) {
+    db.exec("ALTER TABLE file_controls ADD COLUMN handoff_input TEXT");
+  }
   const inspect = uri => readReport(uri, board.url, boardToken);
   const artifact = run => ({ uri: run.report, sha256: run.sha256 });
+  const handoffInput = (run, schema) => JSON.stringify({
+    schema, kind: "handoff-ready", title: "Report cleared for handoff", task: run.task,
+    sourceEntryId: run.acceptance_id, report: artifact(run),
+  });
   const readRun = db.prepare("SELECT * FROM file_acceptance WHERE singleton = 1");
   const readControls = db.prepare("SELECT * FROM file_controls WHERE singleton = 1");
+  const schemas = await publicationSchemas(board, {
+    "artifact-acceptance": "whiteboard/artifact-acceptance@1",
+    "workflow-event": undefined,
+    ...((requester || readControls.get()?.handoff_requested) && { "handoff-ready": undefined }),
+  }, details);
   if (!readRun.get()) {
     const report = resultReport(await board.entry(sourceId));
     const { sha256 } = await inspect(report.uri);
@@ -156,7 +169,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     }
     if (action === "confirm") {
       const payload = {
-        schema: "whiteboard/artifact-acceptance@1", kind: "acceptance", title: "Accepted report",
+        schema: schemas["artifact-acceptance"], kind: "acceptance", title: "Accepted report",
         task: run.task, sourceEntryId: run.source_id, report: artifact(run), acceptedBy: actor, note: input.note,
       };
       db.prepare("UPDATE file_acceptance SET confirmation = ? WHERE singleton = 1").run(JSON.stringify(payload));
@@ -164,7 +177,8 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       return { ...receipt, sha256: run.sha256 };
     }
     if (action === "continue") {
-      db.exec("UPDATE file_controls SET handoff_requested = 1 WHERE singleton = 1");
+      db.prepare("UPDATE file_controls SET handoff_requested = 1, handoff_input = ? WHERE singleton = 1")
+        .run(handoffInput(run, schemas["handoff-ready"]));
       return receipt;
     }
     switch (action) {
@@ -192,6 +206,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     }
 
     const event = {
+      schema: schemas["workflow-event"],
       kind: "workflow-event", title: "Review: " + action.replaceAll("-", " "), action, actor, task: run.task,
       sourceEntryId: run.source_id, roundId: run.id, reason: action === "decline" ? undefined : input.reason,
       replacementEntryId: replacement?.id,
@@ -216,31 +231,34 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
 
   async function publish(action) {
+    const updatePending = (query, input) => {
+      if (readControls.get().hold) throw new Error("The run is on hold.");
+      db.prepare(query).run(input);
+    };
     try {
       if (action === "sync-activity") return;
       // Only the coordinator may retry a workflow Post after checking for a hold.
       const run = readRun.get();
       if (!readControls.get().hold && run.confirmation && !run.acceptance_id) {
-        const entry = await board.post(run.confirmation, { key: run.id + ":post-acceptance", retry: false });
+        const entry = await postStoredEntry(board, run.confirmation, { key: run.id + ":post-acceptance", retry: false },
+          schemas["artifact-acceptance"], input => updatePending("UPDATE file_acceptance SET confirmation = ? WHERE singleton = 1", input));
         db.prepare("UPDATE file_acceptance SET acceptance_id = ? WHERE singleton = 1").run(entry.id);
       }
       const state = readControls.get();
       if (!state.hold && state.handoff_requested && !state.handoff_entry_id) {
         if ((await inspect(run.report)).sha256 !== run.sha256) throw new Error("Approved report has changed.");
         if (readControls.get().hold) return;
-        const accepted = readRun.get().acceptance_id;
-        const payload = {
-          kind: "handoff-ready", title: "Report cleared for handoff", task: run.task,
-          sourceEntryId: accepted, report: artifact(run),
-        };
+        const input = state.handoff_input ?? handoffInput(readRun.get());
         // Once a Post starts, a stop can block future work but may need Activity to reconcile its outcome.
         db.exec("UPDATE file_controls SET handoff_started = 1 WHERE singleton = 1");
-        const result = await board.post(payload, { key: run.id + ":handoff", retry: false });
+        const result = await postStoredEntry(board, input, { key: run.id + ":handoff", retry: false },
+          schemas["handoff-ready"], input => updatePending("UPDATE file_controls SET handoff_input = ? WHERE singleton = 1", input));
         db.prepare("UPDATE file_controls SET handoff_entry_id = ? WHERE singleton = 1").run(result.id);
       }
     } finally {
       for (let event; (event = outstandingEvent.get());) {
-        const entry = await board.post(event.payload, { key: event.id + ":intervention" });
+        const entry = await postStoredEntry(board, event.payload, { key: event.id + ":intervention" },
+          schemas["workflow-event"], input => db.prepare("UPDATE file_control_events SET payload = ? WHERE id = ?").run(input, event.id));
         db.prepare("UPDATE file_control_events SET board_entry_id = ? WHERE id = ?").run(entry.id, event.id);
       }
     }

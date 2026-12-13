@@ -14,8 +14,8 @@ try {
   const boardToken = process.env.BOARD_TOKEN?.trim();
   if (!boardToken || !process.env.BOARD_URL) throw new Error("Set BOARD_URL and BOARD_TOKEN.");
   const board = new Whiteboard(process.env.BOARD_URL, boardToken);
-  const { permissions } = await board.details();
-  if (!permissions.includes("read") || !permissions.includes("post")) {
+  const details = await board.details();
+  if (!details.permissions.includes("read") || !details.permissions.includes("post")) {
     throw new Error("The file acceptance process needs Read and Post permissions.");
   }
   const path = resolve(file);
@@ -24,7 +24,7 @@ try {
   try {
     lockCoordinator(db);
     const owner = createHash("sha256").update(boardToken).digest("hex");
-    await serveFileControls(db, board, boardToken, owner, sourceId, Number(port));
+    await serveFileControls(db, board, boardToken, owner, sourceId, Number(port), details);
   } finally {
     db.close();
   }
