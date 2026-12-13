@@ -3,10 +3,10 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer as createHTTPServer } from "node:http";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,7 @@ const binary = resolve(executable);
 const worker = fileURLToPath(new URL("../examples/file-worker.mjs", import.meta.url));
 const scratch = await mkdtemp(join(tmpdir(), "whiteboard-standalone-"));
 const project = join(scratch, "project");
-const config = join(project, "whiteboard.toml");
+let config = join(project, "whiteboard.toml");
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   key !== "DATABASE_URL" && !key.startsWith("WHITEBOARD_") && !key.startsWith("FILE_STORE_")
 ));
@@ -44,8 +44,23 @@ async function stop() {
   }
 }
 
-async function withActions(script, args, board, token, check) {
-  const api = spawn(process.execPath, [script, ...args, "0"], {
+function exitBeforeReply(path, kind) {
+  const preload = `
+    const request = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      const response = await request(url, options);
+      if (response.ok && new URL(url).pathname.endsWith(${JSON.stringify(path)}) &&
+          (${!kind} || JSON.parse(options.body).payload.kind === ${JSON.stringify(kind)})) {
+        process.exit(75);
+      }
+      return response;
+    };
+  `;
+  return ["--import", "data:text/javascript," + encodeURIComponent(preload)];
+}
+
+async function withActions(script, args, board, token, check, nodeArgs = []) {
+  const api = spawn(process.execPath, [...nodeArgs, script, ...args, "0"], {
     cwd: scratch, stdio: ["ignore", "pipe", "inherit"],
     env: { ...env, BOARD_URL: board, BOARD_TOKEN: token, LINDA_OPERATOR_TOKEN: operator, LINDA_APPROVER_TOKEN: approver },
   });
@@ -66,7 +81,7 @@ async function withActions(script, args, board, token, check) {
     const read = (authorization = approver, status = 200, path = "/run") => request(path, authorization, status);
     const act = (offer, body, status = 200, authorization = approver, key = offer.idempotencyKey && randomUUID()) =>
       request(offer.href, authorization, status, { method: offer.method, body, key });
-    await check(read, act);
+    return await check(read, act, api);
   } finally {
     lines.close();
     if (api.exitCode === null && api.signalCode === null) {
@@ -131,24 +146,14 @@ async function recoverCoordinator(origin) {
   const { token } = JSON.parse(cli("access", "issue", "coordinated", "Coordinator", "read,post,take"));
   const client = new Whiteboard(board, token);
   const script = fileURLToPath(new URL("../examples/linda-draft-coordinator.mjs", import.meta.url));
-  const state = join(scratch, "draft-run.db");
+  const stateFile = "draft-run.db";
+  const state = join(scratch, stateFile);
   const coordinatorEnv = { ...env, BOARD_URL: board, BOARD_TOKEN: token };
   const run = (...args) => execFileSync(process.execPath, [...args, script, state], {
     ...options, env: coordinatorEnv, stdio: "pipe",
   });
   function dropReply(path, kind) {
-    const preload = `
-      const request = globalThis.fetch;
-      globalThis.fetch = async (url, options) => {
-        const response = await request(url, options);
-        if (response.ok && new URL(url).pathname.endsWith(${JSON.stringify(path)}) &&
-            (${!kind} || JSON.parse(options.body).payload.kind === ${JSON.stringify(kind)})) {
-          process.exit(75);
-        }
-        return response;
-      };
-    `;
-    assert.throws(() => run("--import", "data:text/javascript," + encodeURIComponent(preload)),
+    assert.throws(() => run(...exitBeforeReply(path, kind)),
       error => error.status === 75, "The test must stop the coordinator after the board commits");
   }
 
@@ -234,16 +239,21 @@ async function recoverCoordinator(origin) {
   await followActions(async read => assert.deepEqual(await read(), approved));
   assert.equal(run().trim(), "Draft review complete. Result entry " + approved.resultEntryId + ".");
   console.log("Linda coordinator recovered committed operations and followed Retry, Request changes, and Approve offers.");
+  return async restored => {
+    await withActions(script, [join(restored, stateFile), "--serve"], board, token,
+      async read => assert.deepEqual(await read(), approved));
+    assert.equal((await client.entry(approved.resultEntryId)).payload.sourceEntryId, approved.revisionEntryId);
+  };
 }
 
-async function confirmFile(board, source) {
+async function confirmFile(board, source, restore) {
   const { token } = JSON.parse(cli("access", "issue", "demo", "File acceptance", "read,post"));
   const client = new Whiteboard(board, token);
   const script = fileURLToPath(new URL("../examples/linda-file-acceptance.mjs", import.meta.url));
-  const state = join(scratch, "file-acceptance.db");
-  const followActions = check => withActions(script, [state, source.id], board, token, check);
-  let accepted;
-  await followActions(async (read, act) => {
+  const stateFile = "file-acceptance.db";
+  let state = join(scratch, stateFile);
+  const followActions = (check, nodeArgs) => withActions(script, [state, source.id], board, token, check, nodeArgs);
+  const confirmed = await followActions(async (read, act) => {
     const waiting = await read();
     const [confirm, delegate] = ["confirm", "delegate"].map(name => waiting.actions.find(action => action.action === name));
     assert.equal(confirm.action, "confirm");
@@ -276,23 +286,45 @@ async function confirmFile(board, source) {
     const receipt = await act(duty.actions[0], input, 202, issued.token, key);
     assert.match(receipt.receipt.actor, /^external:/);
     assert.equal(receipt.receipt.sourceEntryId, source.id);
+    return { confirm, issued, input, key, receipt };
+  });
+  const before = await client.history();
+  state = join(await restore(), stateFile);
+  assert.deepEqual(await client.history(), before);
+  assert.deepEqual((await client.entry(source.id)).payload, source.payload);
+  assert.equal((await client.details()).archived, true);
+  const { confirm, issued, input, key, receipt } = confirmed;
+  await followActions(async (read, act, api) => {
     await read(issued.token, 401, issued.href);
     await act(confirm, input, 401, issued.token);
     assert.deepEqual(await act(confirm, input, 200, issued.token, key), receipt);
-
-    cli("board", "reopen", "demo");
     const pending = await read(operator);
     assert.equal(pending.status, "needs-retry");
-    accepted = await act(pending.actions[0], undefined, 200, operator);
+    cli("board", "reopen", "demo");
+    const exited = once(api, "exit");
+    await assert.rejects(act(pending.actions[0], undefined, 200, operator), { name: "TypeError" });
+    assert.deepEqual(await exited, [75, null]);
+  }, exitBeforeReply("/entries", "acceptance"));
+
+  const committed = await client.browse({ kind: "acceptance", sourceEntryId: source.id });
+  assert.equal(committed.entries.length, 1);
+  const accepted = await followActions(async (read, act) => {
+    const pending = await read(operator);
+    assert.equal(pending.status, "needs-retry");
+    const accepted = await act(pending.actions[0], undefined, 200, operator);
     assert.equal(accepted.status, "accepted");
+    assert.equal(accepted.acceptanceEntryId, committed.entries[0].id);
     const { entries } = await client.browse({ kind: "acceptance", sourceEntryId: source.id });
     assert.equal(entries.length, 1);
     assert.equal(entries[0].id, accepted.acceptanceEntryId);
     assert.equal(entries[0].payload.report.uri, source.payload.report.uri);
     assert.equal(entries[0].payload.acceptedBy, receipt.receipt.actor);
+    assert.equal((await client.history()).events.filter(event =>
+      event.operation === "post" && event.entry.id === accepted.acceptanceEntryId).length, 1);
+    return accepted;
   });
   await followActions(async read => assert.deepEqual(await read(), accepted));
-  console.log("An external duty token confirmed a file once and the coordinator posted its acceptance after retry.");
+  console.log("Restored a pending file confirmation, replayed its receipt, and recovered exactly one acceptance after a lost Post reply.");
 }
 
 try {
@@ -340,9 +372,10 @@ try {
 
   await start();
   assert.match(await request(origin + "/assets/app.js"), /Connect/);
+  let verifyDraft;
   if (profile === "--linda") {
     await recoverDraft(origin);
-    await recoverCoordinator(origin);
+    verifyDraft = await recoverCoordinator(origin);
   }
   await request(transcript, { status: 201, method: "PUT", body: "local file handoff" });
   const post = () => request(board + "/entries", {
@@ -378,7 +411,40 @@ try {
   assert.equal(await request(result.report.uri), report);
   console.log("Bundled UI and configured file handoff passed, including restart and replay.");
 
-  if (profile === "--linda") await confirmFile(board, events[0].entry);
+  if (profile === "--linda") {
+    const orphan = origin + "/files/demo/unlinked-report.txt";
+    await request(orphan, { method: "PUT", status: 201, body: "unlinked report" });
+    const boardDB = join(project, ".whiteboard", "whiteboard.db");
+    const reportPath = join(artifacts, directory, reportName);
+    const backup = join(scratch, "backup");
+    const restored = join(scratch, "restored");
+    const hash = data => createHash("sha256").update(data).digest("hex");
+    let sourceDBHash;
+    await confirmFile(board, events[0].entry, async () => {
+      await stop();
+      sourceDBHash = hash(await readFile(boardDB));
+      const reportHash = hash(await readFile(reportPath));
+      await mkdir(backup, { mode: 0o700 });
+      for (const item of [project, artifacts, join(scratch, "draft-run.db"), join(scratch, "file-acceptance.db")]) {
+        await cp(item, join(backup, basename(item)), { recursive: true });
+      }
+      await cp(backup, restored, { recursive: true, force: false, errorOnExist: true });
+      config = join(restored, "project", "whiteboard.toml");
+      await start();
+      const download = await fetch(result.report.uri, {
+        headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(5_000),
+      });
+      assert.equal(download.status, 200);
+      assert.equal(hash(Buffer.from(await download.arrayBuffer())), reportHash);
+      const anonymous = await fetch(result.report.uri, { signal: AbortSignal.timeout(5_000) });
+      assert.equal(anonymous.status, 401);
+      await anonymous.body?.cancel();
+      assert.equal(await request(orphan), "unlinked report");
+      await verifyDraft(restored);
+      return restored;
+    });
+    assert.equal(hash(await readFile(boardDB)), sourceDBHash, "The original board must stay untouched after restore");
+  }
 
   cli("schemas", "strict", "demo", "on");
   const schemaPath = name => fileURLToPath(new URL(`../examples/schemas/${name}.json`, import.meta.url));
