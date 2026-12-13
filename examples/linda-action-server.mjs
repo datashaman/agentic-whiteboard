@@ -44,7 +44,7 @@ export function lockCoordinator(db) {
 }
 
 export async function serveLindaActions(db, {
-  onDelegate,
+  onDelegate, thread,
   boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current: readCurrent,
   prepare, apply, publish, publication, report,
 }) {
@@ -104,6 +104,7 @@ export async function serveLindaActions(db, {
 
   function view(actor) {
     const { available, actionScope, ...state } = current();
+    if (state.reviewRequest && thread) state.thread = thread(actor.role);
     return { ...state, ...(busy && { publishing: true }), actions: offers({ ...state, available, actionScope }, actor) };
   }
 
@@ -168,6 +169,9 @@ export async function serveLindaActions(db, {
           if (!file) {
             return json(502, { error: "The report is unavailable. Ask the person who sent this duty." });
           }
+          if (request.headers["x-text-preview"] && file.length > 65536) {
+            return json(413, { error: "Download the report to read it in full." });
+          }
           response.writeHead(200, {
             "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="' + attachment.filename + '"',
             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
@@ -213,6 +217,10 @@ export async function serveLindaActions(db, {
         }
         if (prepared?.error) return prepared;
         if (name === "delegate") {
+          const expected = request.headers["if-delegation-expires"];
+          if (expected !== undefined && expected !== (state.activeDelegation?.expiresAt ?? "none")) {
+            return { status: 409, error: "The review link changed. Check the current invitation before replacing it." };
+          }
           const duty = issueDuty(state.roundId, body.instruction);
           onDelegate?.();
           return { duty };

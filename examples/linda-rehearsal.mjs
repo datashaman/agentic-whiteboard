@@ -10,11 +10,15 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Whiteboard } from "../shared/whiteboard.mjs";
+import { openAIReport } from "./openai-report.mjs";
+import { writeReport } from "./linda-report-worker.mjs";
+import { requesterClient } from "./linda-requester.mjs";
 import { exitBeforeReply } from "./linda-interrupt.mjs";
 
 const [file, ...extra] = process.argv.slice(2);
-if (!file || extra.length) {
-  console.error("Usage: node examples/linda-rehearsal.mjs dist/whiteboard-linda");
+const live = extra[0] === "--live";
+if (!file || extra.length > 1 || (extra.length && !live)) {
+  console.error("Usage: node examples/linda-rehearsal.mjs dist/whiteboard-linda [--live]");
   process.exit(1);
 }
 const binary = resolve(file);
@@ -63,22 +67,31 @@ async function rehearse() {
   const server = launch(binary, ["serve"], { ...env, WHITEBOARD_ADDR: host });
   const origin = "http://" + host;
   const board = new Whiteboard(origin + "/api/boards/demo", agent);
-  const uri = origin + "/files/demo/rehearsal.txt";
   const startup = AbortSignal.timeout(10_000);
   for (;;) {
     interrupted.signal.throwIfAborted();
     if (!children.has(server)) throw new Error("The temporary whiteboard stopped.");
     try {
-      const upload = await fetch(uri, { method: "PUT", headers: { Authorization: "Bearer " + agent },
-        body: "Rehearsal report\nNorth: 12\nSouth: 18\nTotal: 30\n", signal: startup });
-      assert.equal(upload.status, 201);
+      await board.details({ signal: startup });
       break;
     } catch (error) {
       if (error.cause?.code !== "ECONNREFUSED") throw error;
       await delay(50);
     }
   }
-  const source = await board.post({ kind: "result", task: "Check regional totals", report: { uri } });
+  const task = await board.post({ kind: "regional-report", task: "Check regional totals", north: 12, south: 18 });
+  function scripted({ previousReport, facts }) {
+    return previousReport ? {
+      report: previousReport + "Calculation: 12 + 18 = 30\n",
+      instruction: "I added the calculation below the total. Could you check the revised report?",
+    } : {
+      report: `Rehearsal report\nNorth: ${facts.North}\nSouth: ${facts.South}\nTotal: ${facts.total}\n`,
+      instruction: "Could you check that North and South add up to 30 before I send the report?",
+    };
+  }
+  const generate = live ? openAIReport(process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL) : scripted;
+  const worker = { boardURL: board.url, boardToken: agent, taskId: task.id, generate, signal: interrupted.signal };
+  const { entry: source, instruction } = await writeReport(worker);
   const operator = secret(), approver = secret(), requester = secret();
   const start = (port, preload = []) => launch(process.execPath,
     [...preload, example("file-acceptance"), "run.db", source.id, port], {
@@ -90,12 +103,17 @@ async function rehearse() {
   const invoke = (...args) => execFileSync(process.execPath, [example("report-agent"), ...args], {
     ...options, env: { ...env, LINDA_ACTION_URL: run.origin, LINDA_REQUESTER_TOKEN: requester },
   });
-  invoke("request", "Verify that North and South add up to 30 before releasing the report.");
+  const client = requesterClient(run.origin, requester);
+  await client.act(await client.read(), "request-review", { instruction });
   const inbox = launch(process.execPath, [example("inbox")], env);
-  inbox.stdin.end(JSON.stringify([{ name: "Regional report", url: run.origin, operator, approver }]));
+  inbox.stdin.end(JSON.stringify([{ name: live ? "Regional report · Change requests go to OpenAI" : "Regional report", url: run.origin, operator, approver }]));
   console.log("Private inbox " + (await address(inbox)).href);
-  console.log("Accept responsibility, then use Delegate review to create a link for yourself.");
-  console.log("Open the link, download the report and confirm after checking the total. Ctrl+C ends the rehearsal.");
+  console.log("Choose Prepare my review, then Open review.");
+  console.log("Check the total in the report. If it adds up, choose Looks good. Ctrl+C ends the rehearsal.");
+
+  console.log(live ? "Live mode sends review feedback to OpenAI. Use sample data only. Up to three revisions." :
+    "To try a revision, request changes and ask to see the calculation. The sample agent can add it once.");
+  let revisions = live ? 3 : 1;
 
   async function waitFor(status) {
     let previous;
@@ -107,6 +125,17 @@ async function rehearse() {
       assert.equal(response.status, 200);
       const state = await response.json();
       if (state.status === status) return state;
+      if (state.status === "changes-requested" && state.publishing) {
+        await delay(300, undefined, { signal: interrupted.signal });
+        continue;
+      }
+      if (state.status === "changes-requested" && revisions > 0) {
+        const result = await writeReport({ ...worker, requester: client });
+        if (!result) continue;
+        revisions--;
+        console.log("Revision ready. Return to the inbox to see the reply and review the new report.");
+        continue;
+      }
       if (state.status === "stopped" || state.status === "changes-requested") {
         console.log("Run " + state.status + ". No further work will be sent.");
         return;
@@ -139,7 +168,7 @@ async function rehearse() {
   assert.equal(sent.payload.sourceEntryId, accepted.acceptanceEntryId);
   console.log("The board recorded handoff " + sent.id + ". The coordinator exited before saving the reply.");
   await address(start(run.port));
-  console.log("Coordinator restarted. Refresh the inbox and open board Activity under Uncertain.");
+  console.log("Coordinator restarted. Return to the original inbox and open board Activity under Uncertain. Use the inbox Refresh button if needed.");
   console.log("Temporary read-only board token " + observer);
   console.log("Check handoff " + sent.id + " against acceptance " + accepted.acceptanceEntryId + ", then choose Retry in the inbox.");
   const recovered = await waitFor("completed");

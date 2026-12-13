@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
 const binary = process.argv[2];
-if (!binary) throw new Error("Usage: node e2e/rehearsal.mjs <whiteboard-linda>");
+const live = process.argv[3] === "--live";
+if (!binary) throw new Error("Usage: node e2e/rehearsal.mjs <whiteboard-linda> [--live]");
 
 const script = fileURLToPath(new URL("../examples/linda-rehearsal.mjs", import.meta.url));
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -16,9 +17,10 @@ let browser, child, closed, lines;
 let step = "launching Chromium";
 
 try {
-  browser = await chromium.launch({ timeout: 10_000 });
+  const { OPENAI_API_KEY, ...browserEnv } = process.env;
+  browser = await chromium.launch({ timeout: 10_000, env: browserEnv });
   step = "starting the rehearsal";
-  child = spawn(process.execPath, [script, binary], { stdio: ["ignore", "pipe", "ignore"] });
+  child = spawn(process.execPath, [script, binary, ...(live ? ["--live"] : [])], { stdio: ["ignore", "pipe", "ignore"] });
   closed = once(child, "close").catch(() => [null]);
   lines = createInterface({ input: child.stdout });
   const stdout = lines[Symbol.asyncIterator]();
@@ -36,44 +38,106 @@ try {
     const link = /^Private inbox (http:\/\/127\.0\.0\.1:\d+\/#[\w-]+)$/.exec(value)?.[1];
     assert(link, "Expected a private inbox link");
 
-    step = "accepting responsibility";
-    const inbox = await browser.newPage();
+    step = "opening the inbox";
+    const context = await browser.newContext();
+    const inbox = await context.newPage();
     inbox.setDefaultTimeout(10_000);
     await inbox.goto(link);
-    const duties = inbox.getByRole("region", { name: "Human duties" });
-    await button(duties, "Accept responsibility").click();
-    await expect(duties.getByText("Responsibility accepted", { exact: true })).toBeVisible();
-
-    step = "delegating review";
-    await button(duties, "Delegate review").click();
-    const dialog = inbox.getByRole("dialog");
-    const instruction = "Check the report before confirming.";
-    await dialog.getByRole("textbox").fill(instruction);
-    await button(dialog, "Delegate review").click();
-    const invitation = inbox.getByLabel("One-shot review link");
-
-    step = "opening the delegated review and downloading the report";
-    const review = await browser.newPage();
+    const duties = inbox.getByRole("region", { name: "Review requests" });
+    await expect(button(duties, "I can’t help")).toHaveCount(0);
+    await duties.getByText("Inspect run").click();
+    await expect(duties.getByRole("link", { name: "Open board Activity" })).toBeVisible();
+    await button(duties, "Prepare my review").click();
+    step = "opening the private review";
+    const [review] = await Promise.all([
+      inbox.waitForEvent("popup"),
+      inbox.getByRole("link", { name: "Open review" }).click(),
+    ]);
     review.setDefaultTimeout(10_000);
-    await review.goto(await invitation.inputValue());
-    await expect(review.getByText(instruction, { exact: true })).toBeVisible();
+    const invitation = review.locator("#instruction");
+    await expect(invitation).toBeVisible();
+    const first = await invitation.innerText();
+    if (!live) assert.match(first, /Could you check that North and South/);
+    await review.setViewportSize({ width: 390, height: 844 });
+    await expect(review.locator("#preview")).toContainText(live ? "30" : "Total: 30");
+    assert(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const [download] = await Promise.all([
       review.waitForEvent("download"),
       button(review, "Download report").click(),
     ]);
     assert((await readFile(await download.path())).length > 0, "Downloaded report was empty");
 
+    step = "requesting a revision";
+    const feedback = live ? "Please add a line that says exactly: Checksum 12 + 18 = 30" : "Please show the calculation.";
+    await review.getByLabel("What do you think?").fill(feedback);
+    await button(review, "Request changes").click();
+    await expect(review.getByRole("heading", { name: "Changes requested" })).toBeVisible();
+    await waitForLine("Revision ready");
+    await inbox.bringToFront();
+    await expect(duties.locator(".turn .note")).toHaveCount(3, { timeout: 10_000 });
+    await expect(duties.locator(".turn .note")).toHaveText([
+      first, feedback, live ? /\S/ : /I added the calculation/,
+    ]);
+    await expect(duties.getByRole("link", { name: /Report entry/ })).toHaveCount(2);
+    await button(duties, "Prepare my review").click();
+    const [revision] = await Promise.all([
+      inbox.waitForEvent("popup"),
+      inbox.getByRole("link", { name: "Open review" }).click(),
+    ]);
+    await expect(revision.locator("#preview")).toContainText(live ? "Checksum 12 + 18 = 30" : "Calculation: 12 + 18 = 30");
+    await expect(revision.getByText(feedback)).toHaveCount(0);
     step = "confirming the review";
-    await button(review, "Confirm review").click();
-    await expect(review.getByRole("heading", { name: "Confirmation recorded" })).toBeVisible();
+    await revision.getByLabel("What do you think?").fill("The totals match.");
+    // Force one poll to land during the outage, even on a fast coordinator restart.
+    if (!live) await inbox.route("**/inbox", route => route.fulfill({
+      json: { runs: [{ name: "Regional report", role: "approver", unavailable: true, actions: [] }] },
+    }), { times: 1 });
+    await button(revision, "Looks good").click();
+    await expect(revision.getByRole("heading", { name: "Confirmation recorded" })).toBeVisible();
 
     step = "waiting for the coordinator to restart";
     await waitForLine("Coordinator restarted");
 
     step = "retrying the uncertain handoff";
-    await button(inbox, "Refresh").click();
-    const recovery = inbox.getByRole("region", { name: "Operator recovery" });
+    await inbox.bringToFront();
+    if (!live) await expect(inbox.getByText("Unreachable coordinators")).toBeVisible({ timeout: 10_000 });
+    const recovery = inbox.getByRole("region", { name: "Needs attention" });
+    await expect(recovery.getByText("Uncertain", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(button(recovery, "Retry")).toBeVisible();
+    await expect(inbox.getByRole("link", { name: "Open review" })).toHaveCount(0);
+    step = "refreshing an uncertain handoff with the inbox button";
+    const [snapshot] = await Promise.all([
+      inbox.waitForResponse(response => response.url().endsWith("/inbox")),
+      button(inbox, "Refresh").click(),
+    ]);
+    const { runs } = await snapshot.json();
+    assert(runs.some(run => run.recovery === "uncertain" && run.actions.some(item => item.action === "retry")));
+    await expect(button(inbox, "Refresh")).toBeEnabled();
+    await expect(button(recovery, "Retry")).toBeEnabled();
+    if (!live) {
+      step = "retaining a disabled recovery during a failed refresh";
+      await inbox.route("**/inbox", route => route.fulfill({ status: 503 }), { times: 1 });
+      await button(inbox, "Refresh").click();
+      await expect(inbox.getByText(/Showing the last update/)).toBeVisible();
+      await expect(recovery.getByText("Uncertain", { exact: true })).toBeVisible();
+      await expect(button(recovery, "Retry")).toBeDisabled();
+      await button(inbox, "Refresh").click();
+      await expect(button(recovery, "Retry")).toBeEnabled();
+    }
+    step = "reloading the browser tab with an uncertain handoff";
+    await inbox.reload();
+    assert.equal(new URL(inbox.url()).hash, "");
+    const other = await inbox.context().newPage();
+    await other.goto(inbox.url());
+    await expect(other.getByText("Open the original inbox link to connect.")).toBeVisible();
+    await other.close();
+    await inbox.bringToFront();
     await expect(recovery.getByText("Uncertain", { exact: true })).toBeVisible();
+    await expect(button(recovery, "Retry")).toBeEnabled();
+    await expect(recovery.getByText("The totals match.")).toBeVisible();
+    await expect(recovery.getByText(feedback)).toBeVisible();
+    await recovery.getByText("Earlier replies").click();
+    await expect(recovery.getByText(first, { exact: true })).toBeVisible();
     await button(recovery, "Retry").click();
 
     step = "verifying the recovered handoff";
@@ -84,7 +148,7 @@ try {
 
   await Promise.race([
     rehearse(),
-    delay(60_000, undefined, { ref: false }).then(() => { throw new Error("Rehearsal timed out"); }),
+    delay(live ? 150_000 : 60_000, undefined, { ref: false }).then(() => { throw new Error("Rehearsal timed out"); }),
   ]);
   console.log("Recovered exactly one handoff through the browser rehearsal.");
 } catch {

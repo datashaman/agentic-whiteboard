@@ -19,18 +19,30 @@ node examples/linda-inbox.mjs <<EOF_INBOX
 EOF_INBOX
 ```
 
-Open the printed link on the same machine. Anyone with that link can exercise the configured inbox actions until the process exits. Keep the terminal output private. The page removes the secret from the address bar. Reopen the original link after a reload. Use **Refresh** to check for changes. Stop the inbox with Ctrl+C. Restart it to change credentials or coordinators.
+Open the printed link on the same machine. Anyone with that link can exercise the configured inbox actions until the process exits. Keep the terminal output private. The page removes the secret from the address bar and keeps the inbox credential in tab session storage for reloads. A fresh tab or a browser that blocks session storage needs the original link. Use **Refresh** to check for changes. If a refresh fails, the last results stay visible with actions disabled until you reconnect. Stop the inbox with Ctrl+C. Restart it to change credentials or coordinators.
 
 ## Respond to an agent
 
-Use `node examples/linda-report-agent.mjs request 'Check the figures against the draft.'` in the configured agent terminal. A file coordinator with a pending request appears under **Human duties**.
+Use `node examples/linda-report-agent.mjs request 'Check the figures against the draft.'` in the configured agent terminal. A file coordinator with a pending request appears under **Review requests**.
 
-- **Accept responsibility** records who will handle the request. Report confirmation remains a separate step.
-- **Decline duty** leaves the request for reassignment. The coordinator keeps the optional reason private.
-- **Delegate review** creates a one-hour link. Open it yourself to review the bytes or share it privately with one reviewer. A replacement invalidates the previous unused link. If delivery of the link is uncertain, issue a replacement explicitly. A remote reviewer needs a reachable HTTPS coordinator.
-- **Escalate to operator** pauses the run and shares the reason. An operator must decide whether to resume or stop.
+Choose **Prepare my review**, then **Open review**. The agent’s instructions carry over to a private, one-hour invitation. Opening it leaves the decision pending. Read the report and write a reply if you like. **Looks good** confirms the report. **Request changes** sends your feedback for a revision. Both publish your words on the board. If you leave without responding, the link expires and an approver can issue another.
+
+The inbox also offers **More options**.
+
+- **I’ll review it later** records that you took responsibility. Report confirmation remains a separate step.
+- **I can’t help** leaves the request for reassignment. The coordinator keeps the optional reason private.
+- **Ask someone else** lets you edit the instructions and create a link to share privately with one reviewer. A replacement invalidates the previous unused link. If delivery of the link is uncertain, issue a replacement explicitly. A remote reviewer needs a reachable HTTPS coordinator.
+- **Ask an operator to step in** pauses the run and shares the reason. An operator must decide whether to resume or stop.
+
+## Follow a review thread
+
+The approver’s inbox keeps each report and its revisions together. Each request links to the corresponding board entry. Follow the conversation through changes, pauses, confirmation and handoff. Open **Earlier replies** to read older messages. The visible inbox checks for updates every three seconds, including after approval and while a coordinator restarts. Close expanded details and dialogs or use **Refresh** to catch up.
+
+When the review no longer needs a decision, look under **Following**. If you also have operator access, a recovery may appear under **Needs attention** with the same conversation. The coordinator saves messages alongside decisions in SQLite. An existing database starts with its current request. Previous events remain in board Activity. Private decline reasons stay out of the thread. A one-shot reviewer sees only the current invitation and report.
 
 ## Investigate a run
+
+Open **Inspect run** to follow links to the board entries or Activity without taking responsibility. **Needs attention** appears when an operator has a recovery to investigate. Pause and Stop are under **More options** when available.
 
 | Recovery | Evidence and next step |
 | --- | --- |
@@ -52,10 +64,28 @@ node examples/linda-rehearsal.mjs dist/whiteboard-linda
 
 The rehearsal uses a temporary local board, fresh credentials, a sample report and its own coordinator database. Keep the terminal open and its output private. It waits for you to make each decision.
 
-1. Open the printed **Private inbox** link. Accept responsibility for the regional report. Select **Delegate review** and enter instructions for checking the total.
-2. Copy the one-shot link and open it in a second tab. Download the report. Check that 12 plus 18 equals 30 and confirm the review.
+1. Open the printed **Private inbox** link. Choose **Prepare my review** for the regional report.
+2. Select **Open review**. In the new tab, ask “Please show the calculation” and choose **Request changes**. Return to the inbox. The sample agent adds the calculation once, regardless of your wording. Read the reply in the same thread, prepare a fresh review and check that 12 plus 18 equals 30. Choose **Looks good**. You can also approve the first report directly.
 3. Watch the terminal. The agent requests a handoff. After the board commits it, the rehearsal exits the coordinator before it can save the reply. It restarts the coordinator on the same database and port.
-4. Refresh the original inbox. Under **Uncertain**, open board Activity and paste the temporary read-only board token from the terminal. Find the handoff and check its source against the printed acceptance ID.
+4. Return to the original inbox tab and wait a few seconds. If needed, use the page’s **Refresh** button. Under **Needs attention**, find **Uncertain**, open board Activity and paste the temporary read-only board token from the terminal. Find the handoff and check its source against the printed acceptance ID.
 5. Return to the inbox and select **Retry**. The coordinator sends the saved request with its original key. The rehearsal checks the recovered ID and counts handoffs in Activity. Expect `Recovered exactly one handoff`.
 
-You can also decline and reassign, or escalate and resume from the operator queue. A request for changes or a Stop ends this exercise. Stopping after the interruption leaves the committed handoff in place until cleanup. Completion or Ctrl+C shuts down the temporary services and deletes their files. Downloaded copies in your browser remain on your machine.
+You can also decline and reassign, or escalate and resume from the operator queue. A second request for changes or a Stop ends this exercise. Stopping after the interruption leaves the committed handoff in place until cleanup. Completion or Ctrl+C shuts down the temporary services and deletes their files. Downloaded copies in your browser remain on your machine.
+
+## Try the live report agent
+
+With Node.js 24, the Linda binary and `OPENAI_API_KEY` in the ignored project file `.env.local`, run
+
+```sh
+node --env-file=.env.local examples/linda-rehearsal.mjs dist/whiteboard-linda --live
+```
+
+The first draft takes a few seconds. Open the private inbox link, choose **Prepare my review**, then **Open review**. Try asking “Show each region’s share of the total, rounded to one decimal place” and choose **Request changes**. Return to the inbox to read the agent’s reply. Check the revised report before approving it. The sample contains regional counts only. An agent would need transaction records to check for duplicates.
+
+Live mode uses the OpenAI Responses API and incurs API charges. Use sample data only and tell anyone you invite that feedback goes to OpenAI. The worker sends the task, regional counts, calculated total, previous verified report, latest change request and up to eight recent review instructions and change requests. It excludes operator notes, private decline reasons and credentials. The adapter sets `store: false`. The default model is `gpt-4.1-mini`. Set `OPENAI_MODEL` to use another compatible model.
+
+Each rehearsal allows four model calls, including the first draft, with a 45-second timeout, 32 KiB of input context and 700 output tokens per call. There are no automatic model retries. After three revisions, another change request ends the rehearsal. An API failure also ends the temporary exercise. The regular rehearsal and CI use the scripted writer and need no key.
+
+The [worker](../examples/linda-report-worker.mjs) reads a regional task through the board API. It writes text files and result entries with a Read/Post token. The coordinator’s requester offers let it return revisions for review. A human retains approval and stop controls. The worker checks the current offer after generation and after upload. A pause or stop cannot recall a model request, upload or board write already in flight. The coordinator checks the offer again before accepting a revision.
+
+To run the browser check against the live model, install the Playwright dependencies as in CI and run `node --env-file=.env.local e2e/rehearsal.mjs dist/whiteboard-linda --live`. This spends API credits and checks that a specific edit reaches the report before approval and recovery.

@@ -7,9 +7,9 @@ const form = element("confirmation");
 const note = element("note");
 const buttons = element("actions");
 const labels = {
-  confirm: ["Confirm review", "Confirmation recorded", "The agent can continue when the report is cleared."],
+  confirm: ["Looks good", "Confirmation recorded", "If you opened this review from your inbox, return there to follow the handoff."],
   approve: ["Approve revision", "Confirmation recorded", "Your approval is available to the workflow."],
-  decline: ["Decline invitation", "Invitation declined", "The task can now be reassigned."],
+  decline: ["I can’t help", "Invitation declined", "The task can now be reassigned."],
   "request-changes": ["Request changes", "Changes requested", "The agent can read your reason and submit a replacement."],
   "raise-concern": ["Raise a concern", "Run paused", "An operator must review the concern before releasing the hold."],
 };
@@ -33,23 +33,39 @@ async function openDuty() {
   element("expires").textContent = "Link expires " + new Date(duty.expiresAt).toLocaleString() + ".";
   element("note-field").hidden = !actions.some(action => action.inputs.length > 0);
   element("note-hint").textContent = actions.some(action => action.inputs.some(input => input.required))
-    ? "Add a reason to request changes or raise a concern. If you decline, the reason is optional and stays private." : "Optional.";
+    ? "“Looks good” clears the report for handoff. For changes, tell the agent what to revise. Your reply goes on the board with either choice." : "Optional.";
   for (const action of actions) {
     const button = document.createElement("button");
     button.type = "submit";
     button.value = action.action;
     button.textContent = labels[action.action][0];
     if (["confirm", "approve"].includes(action.action)) button.className = "primary";
-    buttons.append(button);
+    if (["decline", "raise-concern"].includes(action.action)) {
+      element("alternatives").hidden = false;
+      element("alternatives").append(button);
+    } else buttons.append(button);
   }
   if (duty.artifact?.filename) {
     download = duty.artifact;
     element("download").hidden = false;
     element("fingerprint").textContent = "SHA-256 " + download.sha256;
     element("fingerprint").hidden = false;
+    if (/\.txt$/i.test(download.filename)) void previewReport();
   }
   details.hidden = false;
   status.textContent = "";
+}
+
+async function previewReport() {
+  const preview = element("preview");
+  try {
+    const file = await call(download.href, { headers: { "X-Text-Preview": "1" } });
+    if (!file.ok) throw new Error();
+    preview.textContent = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  } catch {
+    preview.textContent = "Preview unavailable. Download the report to check it before responding.";
+  }
+  preview.hidden = false;
 }
 
 element("download").onclick = async () => {
@@ -80,7 +96,7 @@ form.onsubmit = async event => {
     return;
   }
   submission ??= { key: crypto.randomUUID(), body: field && text ? { [field.name]: text } : {} };
-  for (const control of buttons.children) control.disabled = true;
+  for (const control of form.querySelectorAll("button")) control.disabled = true;
   note.disabled = true;
   status.textContent = "Recording your response…";
   try {
@@ -91,7 +107,7 @@ form.onsubmit = async event => {
     });
     if (response.status === 422) {
       submission = undefined;
-      for (const control of buttons.children) control.disabled = control.value === "confirm";
+      for (const control of form.querySelectorAll("button")) control.disabled = control.value === "confirm";
       note.disabled = false;
       status.textContent = (await response.json()).error;
       return;

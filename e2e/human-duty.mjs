@@ -10,6 +10,8 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { Whiteboard } from "../shared/whiteboard.mjs";
+import { requesterClient } from "../examples/linda-requester.mjs";
+import { writeReport } from "../examples/linda-report-worker.mjs";
 import { verifiedReport } from "../examples/linda-report.mjs";
 
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -33,6 +35,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
   const report = await board.post({
     kind: "result", task: "quarterly-report", title: "Quarterly report", report: { uri: reportURL },
   });
+  const task = await board.post({ kind: "regional-report", task: "quarterly-report", north: 12, south: 18 });
   const requester = secret();
   const approver = secret();
   const operator = secret();
@@ -133,6 +136,8 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     assert.equal(delegated.dutyDisposition, "delegated");
     assert.deepEqual(delegated.activeDelegation, { expiresAt: invitation.expiresAt });
     const external = await call("/duty", invitation.token, 200);
+    assert.equal(external.thread, undefined);
+    assert.deepEqual(delegated.thread.map(turn => turn.action), ["request-review", "accept-duty"]);
     assert.deepEqual(external.actions.map(action => action.action), ["confirm", "decline", "request-changes", "raise-concern"]);
     await act(offer(delegated, "escalate-duty"), invitation.token, { reason: "Out of scope" }, 403);
     await call("/duty/report", requester, 403);
@@ -146,8 +151,10 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       };
       const original = await openDuty(invitation);
       await expect(original.getByText(instruction)).toBeVisible();
-      await original.getByLabel("Note or reason").fill("Private opt-out reason");
-      await original.getByRole("button", { name: "Decline invitation" }).click();
+      await expect(original.getByRole("button", { name: "I can’t help" })).toHaveCount(0);
+      await original.getByText("More options").click();
+      await original.getByLabel("What do you think?").fill("Private opt-out reason");
+      await original.getByRole("button", { name: "I can’t help" }).click();
       await expect(original.getByRole("heading", { name: "Invitation declined" })).toBeVisible();
       assert.equal((await get(operator)).disposition, "declined");
       assert.equal((await get(operator)).dutyDisposition, "declined");
@@ -159,10 +166,11 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       const concerned = await openDuty(await invite());
       assert.equal((await get(operator)).disposition, null);
       assert.ok((await board.history()).events.some(event => event.entry.id === decline.entry.id));
+      await concerned.getByText("More options").click();
       await concerned.getByRole("button", { name: "Raise a concern" }).click();
       await expect(concerned.getByRole("status")).toContainText("Add a reason");
       const concern = "The source totals need checking.";
-      await concerned.getByLabel("Note or reason").fill(concern);
+      await concerned.getByLabel("What do you think?").fill(concern);
       const current = await get(requester);
       await Promise.all([
         concerned.getByRole("button", { name: "Raise a concern" }).click(),
@@ -179,10 +187,29 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
 
       const olderApproval = offer(await get(approver), "confirm");
       const changes = await openDuty(await invite());
-      await changes.getByLabel("Note or reason").fill("Update the closing paragraph.");
+      await changes.getByLabel("What do you think?").fill("Update the closing paragraph.");
       await changes.getByRole("button", { name: "Request changes" }).click();
       await expect(changes.getByRole("heading", { name: "Changes requested" })).toBeVisible();
       assert.match(runAgent("resume"), /Update the closing paragraph/);
+      const worker = {
+        boardURL, boardToken: agentToken, taskId: task.id, signal: AbortSignal.timeout(10_000),
+        requester: requesterClient(address.origin, requester),
+      };
+      const before = (await board.history()).events.filter(event => event.entry.payload.kind === "result").length;
+      const heldDraft = await writeReport({ ...worker, generate: async context => {
+        assert.equal(context.previousReport, reportText);
+        assert.equal(context.feedback, "Update the closing paragraph.");
+        assert.deepEqual(context.conversation, [
+          { action: "request-review", message: instruction },
+          { action: "request-changes", message: context.feedback },
+        ]);
+        await act(offer(await get(operator), "pause"), operator, { reason: "Wait for another reviewer." });
+        return { report: "Superseded draft", instruction: "Please review." };
+      } });
+      assert.equal(heldDraft, undefined);
+      assert.equal((await board.history()).events.filter(event => event.entry.payload.kind === "result").length, before);
+      await act(offer(await get(operator), "resume"), operator, { reason: "Ready to proceed." });
+      await assert.rejects(writeReport({ ...worker, generate: () => ({ report: reportText, instruction }) }), /new report/);
       agentRejects(/run is changes-requested/, "request", instruction);
       agentRejects(/Choose a newer result/, "replace", report.id);
       await act(olderApproval, approver, {}, 409);
@@ -195,7 +222,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       assert.match((await act(replace, requester, { entryId: copy.id }, 400)).error, /identical/);
       assert.equal((await get(requester)).roundId, current.roundId);
       const replacementURL = origin + "/files/handoff/revised.txt";
-      const replacementText = "Revised quarterly report with corrected totals.\n";
+      const replacementText = "Revised quarterly report with corrected totals.\n".repeat(1500);
       const uploaded = await fetch(replacementURL, {
         method: "PUT", body: replacementText, headers: { Authorization: "Bearer " + agentToken },
         signal: AbortSignal.timeout(5_000),
@@ -205,13 +232,18 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       assert.match(runAgent("replace", replacement.id), /waiting for review/);
       assert.match(runAgent("replace", replacement.id), /waiting for review/);
       assert.notEqual((await get(approver)).roundId, current.roundId);
-      assert.equal((await get(approver)).dutyDisposition, null);
+      const revised = await get(approver);
+      assert.equal(revised.dutyDisposition, "pending");
+      assert.equal(revised.reviewRequest, instruction);
+      assert.equal(revised.thread.filter(turn => turn.action === "replace-report").length, 1);
+      assert(!JSON.stringify(revised.thread).includes("Private opt-out reason"));
       await act(olderApproval, approver, {}, 409);
 
       const finalInvite = await invite();
       const page = await openDuty(finalInvite);
-      await expect(page.getByRole("heading", { name: "Review requested" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Could you take a look?" })).toBeVisible();
       await expect(page.getByText(instruction)).toBeVisible();
+      await expect(page.locator("#preview")).toContainText("Preview unavailable");
       await expect(page).toHaveURL(new URL("/duty-page", address).href);
       assert.equal((await board.browse({ kind: "acceptance", sourceEntryId: report.id })).entries.length, 0);
 
@@ -220,18 +252,19 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       const file = await download;
       assert.equal(file.suggestedFilename(), "report.txt");
       assert.equal(await readFile(await file.path(), "utf8"), replacementText);
+      await page.getByText("Review details").click();
       await expect(page.getByText("SHA-256 " + hash(replacementText))).toBeVisible();
       // Simulate a mutable store by changing the backing file between download and confirmation.
       const path = join(artifacts, hash("handoff"), "revised.txt");
       await writeFile(path, "different bytes");
       await call("/duty/report", finalInvite.token, 502);
-      await page.getByRole("button", { name: "Confirm review" }).click();
+      await page.getByRole("button", { name: "Looks good" }).click();
       await expect(page.getByRole("status")).toContainText("Report changed");
       await expect(page.getByRole("button", { name: "Request changes" })).toBeEnabled();
       await writeFile(path, replacementText);
       const reopened = await openDuty(finalInvite);
-      await reopened.getByLabel("Note").fill("The report matches.");
-      await reopened.getByRole("button", { name: "Confirm review" }).click();
+      await reopened.getByLabel("What do you think?").fill("The report matches.");
+      await reopened.getByRole("button", { name: "Looks good" }).click();
       await expect(reopened.getByRole("heading", { name: "Confirmation recorded" })).toBeVisible();
       await expect(reopened.getByText(/^Receipt /)).toContainText(hash(replacementText));
       const repeat = await browser.newPage();
@@ -285,6 +318,27 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     } finally {
       await browser.close();
     }
+  });
+  await withCoordinator(address.port, async () => {
+    await withInbox([{ url: address.origin, name: "Quarterly report", approver }], async (link, request) => {
+      const { runs: [saved] } = await (await request()).json();
+      assert.equal(saved.status, "completed");
+      assert.deepEqual(saved.actions, []);
+      assert.equal(saved.thread.find(turn => turn.action === "confirm").message, "The report matches.");
+      assert.equal(saved.thread.filter(turn => turn.action === "continue").length, 1);
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage();
+        await page.goto(link.href);
+        const following = page.getByRole("region", { name: "Following" });
+        await expect(following.getByRole("link", { name: "View completed handoff" })).toBeVisible();
+        await expect(following.getByRole("button")).toHaveCount(0);
+        await following.getByText("Earlier replies").click();
+        await expect(following.getByText("The report matches.")).toBeVisible();
+      } finally {
+        await browser.close();
+      }
+    });
   });
   const stoppedPath = join(scratch, "stopped-duty.db");
   const privateReason = "Unavailable for this review";
