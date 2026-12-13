@@ -83,6 +83,7 @@ function boardActivity(run, entryId) {
 }
 
 const turns = {
+  goal: "You", question: "Report agent", answer: "You",
   "request-review": "Report agent",
   "accept-duty": "A reviewer took this on",
   "request-changes": "Reviewer requested changes",
@@ -143,6 +144,13 @@ function card(run, labels, state, kind) {
   if (run.task) inspector.append(node("p", run.task, "hint"));
   if (run.thread?.length) article.append(conversation(run));
   else if (run.reviewRequest) article.append(node("p", run.reviewRequest, "note"));
+  if (run.job) {
+    for (const [index, report] of run.job.reports.entries()) {
+      const version = node("details");
+      version.append(node("summary", "Read report · version " + (index + 1)), node("pre", report.text));
+      article.append(version);
+    }
+  }
   const details = node("dl", null, "facts");
   const fact = (label, value) => {
     if (!value) return;
@@ -223,10 +231,91 @@ function card(run, labels, state, kind) {
   return item;
 }
 
+const compose = get("compose");
+let requestId = crypto.randomUUID();
+compose.oninput = () => { requestId = crypto.randomUUID(); };
+compose.onsubmit = event => {
+  event.preventDefault();
+  void sendWork({ action: "start", id: requestId, goal: get("goal").value.trim(), material: get("material").value });
+};
+
+async function sendWork(body) {
+  if (busy) return;
+  start("Saving your request…");
+  for (const input of compose.elements) input.disabled = true;
+  let outcome;
+  try {
+    const response = await call("/work", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body) });
+    if (!response.ok) outcome = { text: (await response.json()).error, error: true };
+    else {
+      if (body.action === "start") {
+        compose.reset();
+        get("new-request").open = false;
+        requestId = crypto.randomUUID();
+      }
+      outcome = { text: "Request saved." };
+    }
+  } catch {
+    outcome = { text: "Couldn’t confirm the request. Check the inbox before sending again.", error: true };
+  }
+  for (const input of compose.elements) input.disabled = false;
+  await refresh(outcome);
+}
+
+function pendingCard(job) {
+  const item = node("li", null, "card");
+  item.append(node("h3", job.name), node("p", job.error || job.question || "The agent is preparing your report."));
+  const { id, revision, calls } = job;
+  if (job.question) {
+    const form = node("form");
+    const input = node("textarea");
+    input.maxLength = 2000;
+    input.required = true;
+    input.setAttribute("aria-label", "Your answer");
+    form.append(input, node("button", "Send answer", "primary"));
+    form.onsubmit = event => {
+      event.preventDefault();
+      void sendWork({ id, revision, action: "answer", answer: input.value.trim() });
+    };
+    item.append(form);
+  } else if (job.error && job.canRetry) {
+    const retry = node("button", "Try again");
+    retry.onclick = () => sendWork({ id, revision, calls, action: "retry" });
+    item.append(retry);
+  }
+  return item;
+}
+
 let watching;
-function render(runs) {
+function render(snapshot) {
+  const signature = JSON.stringify(snapshot);
+  const { runs, workspace } = snapshot;
+  if (workspace) {
+    if (get("new-request").hidden) {
+      get("new-request").hidden = false;
+      get("new-request").open = workspace.jobs.length === 0;
+      document.querySelector(".wordmark span").textContent = workspace.live ? "Live · OpenAI" : "Offline";
+      document.querySelector("h1").textContent = "Your workspace";
+      document.title = "Linda · Your workspace";
+    }
+    get("mode").textContent = workspace.live ?
+      "Live · Your request, source text and review feedback go to OpenAI. Up to four calls per request." :
+      "Offline · A sample writer collects your notes. No model calls.";
+    const pending = workspace.jobs.filter(job => job.error || !runs.some(run => run.name === job.name));
+    get("pending").hidden = !pending.length;
+    get("pending-items").replaceChildren(...pending.map(pendingCard));
+    for (const run of runs) {
+      run.job = workspace.jobs.find(job => job.name === run.name);
+      if (!run.job || !run.thread) continue;
+      const { goal, clarifications } = run.job;
+      run.thread = [{ action: "goal", message: goal }, ...clarifications.flatMap(({ question, answer }) => [
+        { action: "question", message: question }, { action: "answer", message: answer },
+      ]), ...run.thread];
+    }
+  }
   // Approval and a coordinator restart can both precede a recovery offer.
-  watching = runs;
+  watching = { signature };
   const unavailable = [...new Set(runs.filter(run => run.unavailable).map(run => run.name))];
   const reviews = runs.filter(run => !run.unavailable && run.role === "approver" && run.reviewRequest);
   const human = reviews.filter(run => run.status === "awaiting-confirmation");
@@ -250,7 +339,7 @@ function render(runs) {
     get(queue + "-count").textContent = items.length;
   }
   get("queues").hidden = false;
-  get("human-duties").hidden = !human.length && (operators.length > 0 || following.length > 0);
+  get("human-duties").hidden = !human.length && (!!workspace || operators.length > 0 || following.length > 0);
   get("operator-recovery").hidden = !operators.length;
   for (const entry of Array.from(get("delegation-links").children)) {
     const run = runs.find(run => run.name === entry.dataset.name && run.role === "approver");
@@ -268,14 +357,14 @@ async function checkReplies() {
   try {
     const response = await call("/inbox");
     if (!response.ok) throw new Error();
-    const { runs } = await response.json();
-    if (!idle() || JSON.stringify(previous) === JSON.stringify(runs)) return;
+    const snapshot = await response.json();
+    if (!idle() || previous.signature === JSON.stringify(snapshot)) return;
     if (get("queues").querySelector("details[open], :focus") || get("delegation").querySelector("input:focus")) {
       message("New activity is waiting. Choose Refresh to see it.");
       return;
     }
-    render(runs);
-    message(runs.some(run => run.recovery === "uncertain")
+    render(snapshot);
+    message(snapshot.runs.some(run => run.recovery === "uncertain")
       ? "A handoff needs your attention. Check Activity before retrying."
       : "Your inbox has new activity.");
   } catch {
@@ -299,14 +388,15 @@ async function refresh(outcome) {
     const response = await call("/inbox");
     if ([401, 403].includes(response.status)) {
       refreshError = "Open the original inbox link to connect.";
+      get("new-request").hidden = true;
       get("queues").hidden = true;
       get("unavailable").hidden = true;
       get("delegation").hidden = true;
       try { sessionStorage.removeItem(sessionKey); } catch {}
     }
     if (!response.ok) throw new Error(refreshError);
-    const { runs } = await response.json();
-    render(runs);
+    const snapshot = await response.json();
+    render(snapshot);
     try { sessionStorage.setItem(sessionKey, token); } catch {}
     message(outcome?.text ?? "Updated at " + new Date().toLocaleTimeString(), outcome?.error);
   } catch {

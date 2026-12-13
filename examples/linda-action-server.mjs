@@ -44,12 +44,12 @@ export function lockCoordinator(db) {
 }
 
 export async function serveLindaActions(db, {
-  onDelegate, thread,
+  onDelegate, thread, credentials: auth,
   boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current: readCurrent,
   prepare, apply, publish, publication, report,
 }) {
-  const operator = process.env.LINDA_OPERATOR_TOKEN ?? "";
-  const approver = process.env.LINDA_APPROVER_TOKEN ?? "";
+  const operator = auth?.operator ?? process.env.LINDA_OPERATOR_TOKEN ?? "";
+  const approver = auth?.approver ?? process.env.LINDA_APPROVER_TOKEN ?? "";
   const credentials = [operator, approver, ...(requester === undefined ? [] : [requester])];
   if (!credentials.every(token => tokenFormat.test(token)) || new Set([boardToken, ...credentials]).size !== credentials.length + 1) {
     throw new Error("Set distinct workflow credentials (32–256 URL-safe characters), separate from BOARD_TOKEN.");
@@ -263,6 +263,7 @@ export async function serveLindaActions(db, {
     }
   }).listen(port, "127.0.0.1");
   await once(server, "listening");
+  if (auth) return server;
   console.log("Workflow at http://127.0.0.1:" + server.address().port + "/run");
   await once(server, "close");
 }

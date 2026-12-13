@@ -34,8 +34,9 @@ function resultReport(entry) {
   return { id: entry.id, task: payload.task, uri };
 }
 
-export async function serveFileControls(db, board, boardToken, owner, sourceId, port, details) {
-  const requester = process.env.LINDA_REQUESTER_TOKEN;
+export async function serveFileControls(db, board, boardToken, owner, sourceId, port, details, credentials) {
+  const requester = credentials?.requester ?? process.env.LINDA_REQUESTER_TOKEN;
+  const storage = credentials ? {} : process.env;
   db.exec(`
     CREATE TABLE IF NOT EXISTS file_acceptance (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), id TEXT NOT NULL, board TEXT NOT NULL,
@@ -66,7 +67,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   if (!db.prepare("PRAGMA table_info(file_review_request)").all().some(column => column.name === "disposition")) {
     db.exec("ALTER TABLE file_review_request ADD COLUMN disposition TEXT");
   }
-  const inspect = uri => readReport(uri, board.url, boardToken);
+  const inspect = uri => readReport(uri, board.url, boardToken, false, storage);
   const artifact = run => ({ uri: run.report, sha256: run.sha256 });
   const handoffInput = (run, schema) => JSON.stringify({
     schema, kind: "handoff-ready", title: "Report cleared for handoff", task: run.task,
@@ -97,7 +98,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     return {
       href: "/duty/report", sha256: run.sha256,
       filename: "report" + (/\.[a-z0-9]{1,8}$/i.exec(run.report)?.[0] ?? ""),
-      download: () => verifiedReport(artifact(run), board.url, boardToken),
+      download: () => verifiedReport(artifact(run), board.url, boardToken, storage),
     };
   }
 
@@ -315,7 +316,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
 
   return serveLindaActions(db, {
-    boardToken, requester, port, current, prepare, apply, publish, publication, report, delegatedAction: "confirm",
+    credentials, boardToken, requester, port, current, prepare, apply, publish, publication, report, delegatedAction: "confirm",
     thread(role) {
       if (role === "approver") return thread.all();
       if (role === "requester") return db.prepare(`SELECT action, message FROM file_thread
