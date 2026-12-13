@@ -2,7 +2,7 @@
 
 The [review worker](../examples/pr-review-worker.mjs) claims a PR review job, creates a temporary checkout of the recorded head commit, and posts a result linked to the job. Activity shows the submission, claim, and result. The result includes the reviewed head commit. Review findings stay on Whiteboard for a person to read.
 
-Run the example on a host with Node.js 22 or later, an authenticated `gh` CLI, and an authenticated Codex CLI. Put Node, Git, `gh`, and Codex on the service's `PATH`. Linux hosts with Bubblewrap can also run the supported local Node tests in a network-isolated, read-only checkout. Set `BOARD_URL` to a dedicated board's API URL and `REVIEW_REPOSITORY` to the single `owner/repository` the worker may read. Set `NODE_EXTRA_CA_CERTS` if the board uses a private certificate authority.
+Run the example on a host with Node.js 24 or later, an authenticated `gh` CLI, and an authenticated Codex CLI. Put Node, Git, `gh`, and Codex on the service's `PATH`. Linux hosts with Bubblewrap can also run the supported local Node tests in a network-isolated, read-only checkout. Set `BOARD_URL` to a dedicated board's API URL and `REVIEW_REPOSITORY` to the single `owner/repository` the worker may read. Set `NODE_EXTRA_CA_CERTS` if the board uses a private certificate authority.
 
 Use a token with Post and Take for the worker and a separate Post token for the submitter. Set `BOARD_TOKEN` separately for each process.
 

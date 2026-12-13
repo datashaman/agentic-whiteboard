@@ -17,7 +17,7 @@ whiteboard serve
 
 Save each token when issued. Open `http://127.0.0.1:8080/boards/drafts/runs` and connect with the Editor token. Select **New draft**, give it a title, and paste some text. The run URL stays the same through retries and revisions.
 
-From the repository checkout, run the writer and reviewer in separate terminals with Node.js 22 or later. Set each terminal’s `BOARD_TOKEN` to the corresponding token.
+From the repository checkout, run the writer and reviewer in separate terminals with Node.js 24 or later. Set each terminal’s `BOARD_TOKEN` to the corresponding token.
 
 ```sh
 export BOARD_URL=http://127.0.0.1:8080/api/boards/drafts

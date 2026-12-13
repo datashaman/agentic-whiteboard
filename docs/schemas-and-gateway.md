@@ -48,7 +48,7 @@ nginx -p "$gate_dir/" -c "$gate_config" -g 'daemon off;'
 
 ### Try a file handoff through the Gate
 
-From another shell at the repository root, set `BOARD_TOKEN` to the Review worker token. Run these commands with Node.js 22 or later and the `FILE_STORE_*` variables unset. The worker uses the Gate's built-in file routes.
+From another shell at the repository root, set `BOARD_TOKEN` to the Review worker token. Run these commands with Node.js 24 or later and the `FILE_STORE_*` variables unset. The worker uses the Gate's built-in file routes.
 
 ```sh
 export BOARD_URL='http://127.0.0.1:8090/api/boards/review'

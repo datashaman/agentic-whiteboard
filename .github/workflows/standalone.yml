@@ -16,13 +16,13 @@ jobs:
         os: [linux, darwin, windows]
         arch: [amd64, arm64]
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
       - run: make standalone standalone-linda
         env:
           GOOS: ${{ matrix.os }}
@@ -37,11 +37,11 @@ jobs:
           fi
           tar -czf whiteboard.tar.gz -C dist "whiteboard$suffix"
           tar -czf whiteboard-linda.tar.gz -C dist "whiteboard-linda$suffix"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: whiteboard-${{ matrix.os }}-${{ matrix.arch }}
           path: whiteboard.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: whiteboard-linda-${{ matrix.os }}-${{ matrix.arch }}
           path: whiteboard-linda.tar.gz

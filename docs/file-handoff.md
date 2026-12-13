@@ -56,7 +56,7 @@ Connect with the maintainer token and open **Post entry**, choose **JSON**, and 
 }
 ```
 
-Set `FILE_DEMO_DIR` to the directory printed when starting the local filestore. Then run the [file worker](../examples/file-worker.mjs) from the repository root with Node.js 22 or later.
+Set `FILE_DEMO_DIR` to the directory printed when starting the local filestore. Then run the [file worker](../examples/file-worker.mjs) from the repository root with Node.js 24 or later.
 
 ```sh
 export BOARD_URL='http://127.0.0.1:8080/api/boards/demo'
@@ -184,7 +184,7 @@ The fingerprint proves byte equality. It cannot establish who posted the entry o
 
 ## Restore a standalone board with its coordinators
 
-Run the automated drill with Node.js 22 or later and a bundled Linda executable.
+Run the automated drill with Node.js 24 or later and a bundled Linda executable.
 
 ```sh
 make standalone-linda

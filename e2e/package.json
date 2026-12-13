@@ -2,6 +2,7 @@
   "name": "agentic-whiteboard-e2e",
   "private": true,
   "type": "module",
+  "engines": { "node": ">=24" },
   "scripts": {
     "test": "node run.mjs"
   },

@@ -9,7 +9,7 @@ whiteboard schemas register demo examples/schemas/github-issue-triage.json
 whiteboard access issue demo "GitHub Issues" post
 ```
 
-Set `BOARD_URL` to the board API URL and set `BOARD_TOKEN` to the issued token. Set `GITHUB_REPOSITORY` to `owner/repository` and `GITHUB_WEBHOOK_SECRET` to the secret you will configure on GitHub. Start the listener from this checkout with Node.js 22 or later.
+Set `BOARD_URL` to the board API URL and set `BOARD_TOKEN` to the issued token. Set `GITHUB_REPOSITORY` to `owner/repository` and `GITHUB_WEBHOOK_SECRET` to the secret you will configure on GitHub. Start the listener from this checkout with Node.js 24 or later.
 
 ```sh
 node examples/github-issues-listener.mjs
