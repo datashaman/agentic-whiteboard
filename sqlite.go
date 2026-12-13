@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -184,18 +185,32 @@ func init() {
 		task, _ := args[0].(string)
 		return strings.HasPrefix(task, `"`) && !blank.MatchString(task), nil
 	})
+	// A scan compares many entries against the same pattern. Share one immutable decode.
+	type decodedPattern struct {
+		raw    string
+		fields map[string]json.RawMessage
+	}
+	var last atomic.Pointer[decodedPattern]
 	sqlite.MustRegisterDeterministicScalarFunction("board_matches", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		if args[1] == "{}" {
 			return true, nil
 		}
-		var entry, pattern map[string]json.RawMessage
+		var entry map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(args[0].(string)), &entry); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(args[1].(string)), &pattern); err != nil {
-			return nil, err
+		raw := args[1].(string)
+		pattern := last.Load()
+		if pattern == nil || pattern.raw != raw {
+			pattern = &decodedPattern{raw: raw}
+			if err := json.Unmarshal([]byte(raw), &pattern.fields); err != nil {
+				return nil, err
+			}
+			if len(raw) <= 4096 {
+				last.Store(pattern)
+			}
 		}
-		for k, v := range pattern {
+		for k, v := range pattern.fields {
 			if !bytes.Equal(entry[k], v) {
 				return false, nil
 			}
