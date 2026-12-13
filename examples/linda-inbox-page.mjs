@@ -225,6 +225,13 @@ function disclosureHistory(parent, job) {
   parent.append(history);
 }
 
+function validOffer(offer, labels) {
+  return offer?.method === "POST" && typeof offer.action === "string" && Object.hasOwn(labels, offer.action) &&
+    typeof offer.href === "string" && offer.href.endsWith("/" + offer.action) &&
+    Array.isArray(offer.inputs) && offer.inputs.every(field =>
+      field?.type === "string" && typeof field.name === "string" && field.name.trim() && typeof field.required === "boolean");
+}
+
 function card(run, labels, state, kind) {
   const item = node("li");
   const article = node("article", null, "card");
@@ -342,10 +349,8 @@ function card(run, labels, state, kind) {
   const more = node("details");
   more.append(node("summary", "More options"));
   const alternatives = node("div", null, "controls");
-  for (const offer of run.actions ?? []) {
-    const { action, href, method, inputs } = offer;
-    if (!Object.hasOwn(labels, action) || method !== "POST" || !Array.isArray(inputs) || typeof href !== "string" ||
-        !/^\/inbox\/\d+\/run\/[\da-f-]+\/[a-z-]+$/.test(href) || !href.endsWith("/" + action)) continue;
+  for (const offer of run.actions) {
+    const { action, inputs } = offer;
     const primary = ["challenge", "accommodate", "record-evidence", "agree-duty", "accept-terms", "publish-report", "retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
     let label = action === "delegate" && run.activeDelegation ? "Replace review link" : labels[action];
     if (!negotiating || reopen) {
@@ -558,9 +563,11 @@ function renderTriggers(registry, observer) {
     if (rule.error) item.append(node("p", rule.error));
     if (state === "proposed" && !observer) item.append(node("p", "Approval allows up to 30 local requests over 30 days, including any @files in the goal. Each draft requires review.", "hint"));
     const controls = node("div", null, "controls");
-    for (const offer of rule.actions) {
-      if (offer.method !== "POST" || !Object.hasOwn(labels, offer.action) ||
-          !/^\/triggers\/[a-z0-9-]+\/\d+\/[a-z]+$/.test(offer.href)) continue;
+    for (const offer of Array.isArray(rule.actions) ? rule.actions : []) {
+      if (!validOffer(offer, labels) || !/^\/triggers\/[a-z0-9-]+\/\d+\/[a-z]+$/.test(offer.href) ||
+          offer.href.split("/")[2] !== rule.id) continue;
+      const { inputs } = offer;
+      if (offer.action === "challenge" ? inputs.length !== 1 || inputs[0].name !== "reason" || !inputs[0].required : inputs.length) continue;
       const button = node("button", labels[offer.action], offer.action === "cancel" ? "danger" : "");
       button.onclick = () => {
         if (offer.action === "cancel" && !confirm("Cancel future starts permanently? Existing requests will continue.")) return;
@@ -1051,6 +1058,13 @@ function render(snapshot) {
   // Approval and a coordinator restart can both precede a recovery offer.
   watching = { signature };
   const unavailable = [...new Set(runs.filter(run => run.unavailable).map(run => run.name))];
+  // Check each source before merging requester and reviewer offers on one card.
+  for (const run of runs) {
+    const labels = run.role === "operator" ? recovery : run.role === "observer" ? oversight : duties;
+    run.actions = Array.isArray(run.actions) ? run.actions.filter(offer =>
+      validOffer(offer, labels) && /^\/inbox\/\d+\/run\/[\da-f-]+\/[a-z-]+$/.test(offer.href) &&
+      offer.href.startsWith("/inbox/" + run.sourceIndex + "/")) : [];
+  }
   const reviews = runs.filter(run => !run.unavailable && run.role === "approver" && run.reviewRequest);
   const human = reviews.filter(run => run.status === "awaiting-confirmation");
   for (const request of runs.filter(run => run.role === "requester" && !run.unavailable)) {

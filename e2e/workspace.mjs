@@ -51,6 +51,21 @@ async function restart(oversight = false) {
   return monitor;
 }
 
+async function checkMalformedOffers(snapshot, action, otherPath, label) {
+  const data = await snapshot();
+  const sources = [...data.runs, ...data.workspace.triggers.rules];
+  const { actions } = sources.find(source => source.actions.some(item => item.action === action));
+  const offer = actions.find(item => item.action === action);
+  actions.push(null, { ...offer, method: "GET" }, { ...offer, inputs: [null] },
+    { ...offer, action: "unknown", href: offer.href.replace(action, "unknown") },
+    { ...offer, href: offer.href.replace(action, "cancel") }, { ...offer, href: otherPath });
+  const probe = await browser.newPage();
+  await probe.route("**/inbox", route => route.fulfill({ json: data }));
+  await probe.goto(link.href);
+  await expect(probe.getByRole("button", { name: label, exact: true, includeHidden: true })).toHaveCount(1);
+  await probe.close();
+}
+
 async function checkLateReplies() {
   await stop();
   const token = JSON.parse(execFileSync(file, ["access", "issue", "work", "Independent writer", "read,post,take"], {
@@ -324,6 +339,7 @@ async function checkLateReplies() {
   await registry.locator("#trigger-title").click();
   const rule = registry.locator("li").filter({ hasText: goal });
   await expect(rule).toContainText("board entry " + proposal.id);
+  await checkMalformedOffers(snapshot, "approve", "/triggers/another/0/approve", "Approve trigger");
   await button(rule, "Approve trigger").click();
   await expect(button(rule, "Pause trigger")).toBeVisible();
   const posted = await board.post({ kind: "ledger-ready", goal: "Untrusted goal", material: "Do not copy me" });
@@ -492,6 +508,7 @@ try {
   assert.deepEqual(await inventory(), []);
   assert.equal((await board.browse({ task: goal })).entries.length, 0);
   const publication = async () => (await snapshot()).runs.flatMap(run => run.actions).find(action => action.action === "publish-report");
+  await checkMalformedOffers(snapshot, "publish-report", "/inbox/999/run/abc/publish-report", "Preview publication");
   let publish = await publication();
   const send = reportText => fetch(link.origin + publish.href, {
     method: publish.method, headers: { Authorization: "Bearer " + link.hash.slice(1), "Idempotency-Key": crypto.randomUUID(),
