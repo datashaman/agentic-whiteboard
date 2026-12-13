@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -123,4 +124,31 @@ func TestLocalFiles(t *testing.T) {
 		t.Fatal("list must contain regular files only")
 	}
 	call("GET", "", "wrong", 401)
+}
+
+func TestFilePublishRequiresADurableParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not support syncing directory handles")
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	if err := files.WriteFile(".upload-temp", []byte("draft"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishFile(root, files, ".upload-temp", "draft"); err == nil {
+		t.Fatal("published despite the parent sync failing")
+	}
+	if _, err := files.Stat("draft"); !os.IsNotExist(err) {
+		t.Fatalf("expected no public link, got %v", err)
+	}
 }

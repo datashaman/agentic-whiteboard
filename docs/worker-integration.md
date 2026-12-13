@@ -149,6 +149,30 @@ For an existing PostgreSQL installation, run `whiteboard migrate` before serving
 
 Boards accept untyped entries by default. To require validation for every new Post and Repost, enable **Require a valid schema for every Post** under **Schemas**, or run `whiteboard schemas strict demo on`. A strict board requires the payload's `schema` field to name a built-in schema or a registered schema on that board. Old entries stay readable and takeable. Previously committed requests still replay their original outcome. To repost an old untyped entry, turn strict mode off or post a new copy with a valid schema. Board details report the current policy in `strict`.
 
+### Run the examples on a strict board
+
+Register the schemas for the entries your workflow will post. The Linda build uses board-registered schemas for all of these entries. The standard build already provides built-in schemas for draft, uppercase, and artifact acceptance entries.
+
+| Example | Schema files in `examples/schemas/` |
+| --- | --- |
+| Draft workers or coordinator | `revise-draft-work.json`, `draft-review-work.json`, `draft-review-result.json` |
+| Uppercase worker | `uppercase-work.json`, `uppercase-result.json` |
+| File worker | `uppercase-file-work.json`, `uppercase-file-result.json` |
+| File acceptance coordinator | `artifact-acceptance.json`, `workflow-event.json`, and `handoff-ready.json` for runs with a requester |
+
+For example, to set up the file worker and file acceptance coordinator on a strict Linda board, run these commands from the repository root with the board server's config.
+
+```sh
+for name in uppercase-file-work uppercase-file-result artifact-acceptance workflow-event handoff-ready; do
+  whiteboard-linda schemas register demo "examples/schemas/$name.json" || break
+done
+whiteboard-linda schemas strict demo on
+```
+
+Set the schema ID in each source entry you post. For an `uppercase-file` job on Linda, use `"schema": "board/uppercase-file-work@1"`. The workers check their output schemas before claiming work. Coordinators check their output schemas at startup before serving actions. Restart coordinators after enabling strict mode so they check the new policy. A coordinator can still record a local intervention if the board becomes unreachable after startup.
+
+### Register a schema
+
 With Manage access, open **Schemas** in the browser to inspect definitions or choose **Register schema**. Enter an ID such as `board/bug-report@1` and paste the JSON Schema definition. To change a published schema, register a new version.
 
 If you operate the database, use the same Whiteboard config as the server to register and list schemas from the CLI. Registration reads the same JSON document with `id` and `definition` as the API.

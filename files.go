@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -128,7 +129,7 @@ func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
 			err = closeErr
 		}
 		if err == nil {
-			err = a.publishUpload(r.Context(), access, func() error { return files.Link(tmp, name) })
+			err = a.publishUpload(r.Context(), access, func() error { return publishFile(root, files, tmp, name) })
 		}
 		if errors.Is(err, os.ErrExist) {
 			writeError(w, 409, "file_exists", "file already exists")
@@ -145,6 +146,35 @@ func (a *api) fileHandler(root *os.Root) http.HandlerFunc {
 		}
 		w.WriteHeader(201)
 	}
+}
+
+func publishFile(root, files *os.Root, tmp, name string) error {
+	// Sync the parent even if another upload won the race to create the board directory.
+	if err := syncDirectory(root); err != nil {
+		return err
+	}
+	linkErr := files.Link(tmp, name)
+	if linkErr != nil && !errors.Is(linkErr, os.ErrExist) {
+		return linkErr
+	}
+	// A retry can find a link whose first publication failed to sync.
+	if err := syncDirectory(files); err != nil {
+		return err
+	}
+	return linkErr
+}
+
+func syncDirectory(root *os.Root) error {
+	// Windows does not support flushing directory handles with os.File.Sync.
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func (a *api) publishUpload(ctx context.Context, access boardAccess, publish func() error) error {

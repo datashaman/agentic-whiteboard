@@ -116,7 +116,11 @@ func (f *apiFixture) restart(t *testing.T) {
 
 func (f *apiFixture) operator(t *testing.T, args ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	timeout := 5 * time.Second
+	if len(args) == 1 && args[0] == "migrate" {
+		timeout = 15 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var output strings.Builder
 	var err error

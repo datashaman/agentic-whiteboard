@@ -1,5 +1,6 @@
 import { connectBoard } from "./board-client.mjs";
-import { draftHandoff } from "./draft-review-text.mjs";
+import { draftHandoff, draftOutputSchemas } from "./draft-review-text.mjs";
+import { publicationSchemas } from "./publication-schemas.mjs";
 
 async function run() {
   const [role, option, ...extra] = process.argv.slice(2);
@@ -10,6 +11,8 @@ async function run() {
   const writing = role === "writer";
   const action = writing ? "revise-draft" : "review-draft";
   const board = await connectBoard();
+  const outputSchema = writing ? "draft-review-work" : "draft-review-result";
+  const schemas = await publicationSchemas(board, { [outputSchema]: draftOutputSchemas[outputSchema] });
   const work = await board.take({ pattern: { kind: "work", action }, waitMs: 10_000 });
   if (!work) {
     console.log("No work with action " + JSON.stringify(action) + " on " + board.url + ".");
@@ -19,7 +22,7 @@ async function run() {
     throw new Error("Stopped after taking entry " + work.id + ". Repost that entry from Activity to resume.");
   }
 
-  const payload = draftHandoff(work, writing);
+  const payload = draftHandoff(work, writing, schemas);
   const output = await board.post(payload);
   console.log("Took entry " + work.id + " and posted " + payload.title + " as entry " + output.id + ".");
 }

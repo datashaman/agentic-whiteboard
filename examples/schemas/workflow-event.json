@@ -1,0 +1,20 @@
+{
+  "id": "board/workflow-event@1",
+  "definition": {
+    "type": "object",
+    "required": ["schema", "kind", "title", "action", "actor", "task", "sourceEntryId", "roundId"],
+    "properties": {
+      "schema": { "const": "board/workflow-event@1" },
+      "kind": { "const": "workflow-event" },
+      "title": { "type": "string", "minLength": 1 },
+      "action": { "enum": ["decline", "request-changes", "replace-report", "raise-concern", "pause", "resume", "stop"] },
+      "actor": { "type": "string", "minLength": 1 },
+      "task": { "type": "string", "minLength": 1 },
+      "sourceEntryId": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+      "roundId": { "type": "string", "pattern": "^[0-9a-f-]{36}$" },
+      "reason": { "type": "string", "minLength": 1 },
+      "replacementEntryId": { "type": "string", "pattern": "^[1-9][0-9]*$" }
+    },
+    "additionalProperties": false
+  }
+}

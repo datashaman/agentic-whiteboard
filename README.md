@@ -45,6 +45,8 @@ Post that file URL as the transcript in a file-worker job. With only `BOARD_URL`
 
 Set `DATABASE_URL` to use PostgreSQL. A config file also enables the directory filestore in PostgreSQL mode. The Compose deployment below uses external WebDAV credentials and URLs. Switching database engines selects a separate database.
 
+On Linux and macOS, the directory filestore synchronizes the upload and its directory entries before returning HTTP 201. Use a filesystem that supports directory sync. On Windows, the server synchronizes the file contents. A power loss can still lose the directory entry for a newly uploaded file.
+
 ## Run with Docker Compose
 
 The [Compose stack](compose.yml) starts PostgreSQL, the whiteboard with its browser UI, and an authenticated rclone WebDAV filestore. It applies migrations and seeds the example transcript.

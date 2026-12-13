@@ -14,7 +14,7 @@ const definitions = {
   },
 };
 
-export function serveDraftActions(db, boardToken, port, finishDraft) {
+export function serveDraftActions(db, boardToken, port, finishDraft, schemas) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS draft_decisions (
       result_id TEXT PRIMARY KEY, revision_id TEXT NOT NULL, action TEXT NOT NULL, reason TEXT, actor TEXT
@@ -48,7 +48,7 @@ export function serveDraftActions(db, boardToken, port, finishDraft) {
 
     const previous = parseExactJSON(run.review_input);
     const revision = {
-      ...draftHandoff({ id: revisionEntryId, payload: { ...previous, text: input.text ?? previous.text } }, true),
+      ...draftHandoff({ id: revisionEntryId, payload: { ...previous, text: input.text ?? previous.text } }, true, schemas),
       action: "review-draft-as-coordinator",
     };
     const nextRoundId = randomUUID();

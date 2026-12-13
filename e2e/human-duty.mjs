@@ -39,6 +39,15 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     ...env, BOARD_URL: boardURL, BOARD_TOKEN: boardToken, LINDA_OPERATOR_TOKEN: operator,
     LINDA_APPROVER_TOKEN: approver, LINDA_REQUESTER_TOKEN: requester,
   };
+  cli("schemas", "strict", "handoff", "on");
+  assert.throws(() => execFileSync(process.execPath,
+    [example("linda-file-acceptance"), statePath, report.id, "0"],
+    { cwd: scratch, env: coordinatorEnv, encoding: "utf8", stdio: "pipe", timeout: 5_000 }),
+  error => error.status === 1 && error.stderr.includes("board/workflow-event@1"));
+  for (const name of ["artifact-acceptance", "handoff-ready", "workflow-event", "uppercase-file-result"]) {
+    cli("schemas", "register", "handoff", fileURLToPath(new URL("../examples/schemas/" + name + ".json", import.meta.url)));
+  }
+  const typedResult = { ...report.payload, schema: "board/uppercase-file-result@1", sourceEntryId: report.id };
 
   let address;
   async function withCoordinator(port, work, sourceId = report.id, file = statePath, nodeArgs = []) {
@@ -113,6 +122,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       await expect(original.getByRole("heading", { name: "Invitation declined" })).toBeVisible();
       assert.equal((await get(operator)).disposition, "declined");
       const decline = (await board.history()).events.find(event => event.entry.payload.action === "decline");
+      assert.equal(decline.entry.payload.schema, "board/workflow-event@1");
       assert.equal(decline.entry.payload.reason, undefined);
 
       const concerned = await openDuty(await invite());
@@ -149,7 +159,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       assert.equal((await fetch(copyURL, {
         method: "PUT", body: reportText, headers: { Authorization: "Bearer " + agentToken },
       })).status, 201);
-      const copy = await board.post({ ...report.payload, report: { uri: copyURL, sha256: "0".repeat(64) } });
+      const copy = await board.post({ ...typedResult, report: { uri: copyURL, sha256: "0".repeat(64) } });
       const replace = offer(await get(requester), "replace-report");
       assert.match((await act(replace, requester, { entryId: copy.id }, 400)).error, /identical/);
       assert.equal((await get(requester)).roundId, current.roundId);
@@ -160,7 +170,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
         signal: AbortSignal.timeout(5_000),
       });
       assert.equal(uploaded.status, 201);
-      const replacement = await board.post({ ...report.payload, report: { uri: replacementURL } });
+      const replacement = await board.post({ ...typedResult, report: { uri: replacementURL } });
       assert.match(runAgent("replace", replacement.id), /waiting for review/);
       assert.match(runAgent("replace", replacement.id), /waiting for review/);
       assert.notEqual((await get(approver)).roundId, current.roundId);
@@ -197,6 +207,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       await expect(repeat.getByRole("status")).toContainText("already used");
 
       const [acceptance] = (await board.browse({ kind: "acceptance", sourceEntryId: replacement.id })).entries;
+      assert.equal(acceptance.payload.schema, "board/artifact-acceptance@1");
       assert.equal(acceptance.payload.note, "The report matches.");
       assert.equal(acceptance.payload.report.uri, replacementURL);
       assert.equal(acceptance.payload.report.sha256, hash(replacementText));
@@ -224,6 +235,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       const continued = history.filter(event => event.operation === "post" && event.entry.payload.kind === "handoff-ready");
       assert.equal(accepts.length, 1);
       assert.equal(continued.length, 1);
+      assert.equal(continued[0].entry.payload.schema, "board/handoff-ready@1");
       assert.equal(continued[0].entry.payload.sourceEntryId, acceptance.id);
       const approved = continued[0].entry.payload.report;
       assert.deepEqual(approved, acceptance.payload.report);
@@ -248,7 +260,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     assert.equal((await board.browse({ kind: "acceptance", sourceEntryId: report.id })).entries.length, 0);
   }, report.id, join(scratch, "stopped-duty.db"));
 
-  const raceReport = await board.post({ ...report.payload, task: "stop-race" });
+  const raceReport = await board.post({ ...typedResult, task: "stop-race" });
   const gate = join(scratch, "release-handoff-reply");
   const delayReply = `
     import { access } from "node:fs/promises";
