@@ -1,9 +1,11 @@
-import { Whiteboard } from "../shared/whiteboard.mjs";
-
 async function run() {
-  const [mode, instruction, ...extra] = process.argv.slice(2);
-  if (extra.length || (mode === "request" ? !instruction?.trim() : mode !== "resume" || instruction !== undefined)) {
-    throw new Error("Usage: node examples/linda-report-agent.mjs request <instruction> | resume");
+  const [mode, value, ...extra] = process.argv.slice(2);
+  if (extra.length || !(
+    (mode === "request" && value?.trim()) ||
+    (mode === "replace" && /^[1-9][0-9]*$/.test(value ?? "")) ||
+    (mode === "resume" && value === undefined)
+  )) {
+    throw new Error("Usage: node examples/linda-report-agent.mjs request <instruction> | replace <result-entry-id> | resume");
   }
   const token = process.env.LINDA_REQUESTER_TOKEN;
   if (!token || !process.env.LINDA_ACTION_URL) throw new Error("Set LINDA_ACTION_URL and LINDA_REQUESTER_TOKEN.");
@@ -25,36 +27,44 @@ async function run() {
   }
 
   const state = await call("/run");
+  function act(action, input = {}) {
+    const offer = state.actions.find(item => item.action === action);
+    if (!offer) throw new Error("The coordinator does not offer " + action + " right now.");
+    return call(offer.href, {
+      method: offer.method, body: JSON.stringify(input),
+      headers: { "Content-Type": "application/json", "Idempotency-Key": action + ":" + state.roundId },
+    });
+  }
   if (mode === "request") {
-    if (state.reviewRequest !== instruction) {
-      const offer = state.actions.find(action => action.action === "request-review");
-      if (!offer) throw new Error("A new review request is unavailable for this report.");
-      await call(offer.href, {
-        method: offer.method, body: JSON.stringify({ instruction }),
-        headers: { "Content-Type": "application/json", "Idempotency-Key": "review:" + state.roundId },
-      });
-    }
+    if (state.reviewRequest !== value) await act("request-review", { instruction: value });
     console.log("Review requested for report entry " + state.sourceEntryId + ". Waiting for a person.");
     return;
   }
-
-  if (state.status !== "accepted") {
-    console.log(state.status === "needs-retry" ? "Confirmation is saved. Waiting for publication." : "Waiting for a person to confirm the report.");
+  if (mode === "replace") {
+    if (state.sourceEntryId !== value) await act("replace-report", { entryId: value });
+    console.log("Replacement report entry " + value + " is waiting for review.");
     return;
   }
-  if (!process.env.BOARD_URL || !process.env.BOARD_TOKEN) throw new Error("Set BOARD_URL and BOARD_TOKEN to resume on the board.");
-  const board = new Whiteboard(process.env.BOARD_URL, process.env.BOARD_TOKEN);
-  if (board.url !== state.boardUrl) throw new Error("Use the board URL assigned to this report.");
-  const acceptance = await board.entry(state.acceptanceEntryId);
-  if (acceptance.payload.kind !== "acceptance" || acceptance.payload.sourceEntryId !== state.sourceEntryId ||
-      typeof acceptance.payload.task !== "string") {
-    throw new Error("The acceptance entry does not match the coordinator's report.");
+  switch (state.status) {
+    case "paused":
+    case "stopped":
+      console.log("Run " + state.status + ". " + state.holdReason);
+      return;
+    case "changes-requested":
+      console.log("Changes requested. " + state.changesReason);
+      return;
+    case "needs-retry":
+      console.log("Waiting for the operator to retry publication.");
+      return;
+    case "accepted":
+    case "completed": {
+      const ready = state.handoffEntryId ?? (await act("continue")).handoffEntryId;
+      console.log(ready ? "Report cleared for handoff. Entry " + ready + "." : "The handoff is pending.");
+      return;
+    }
+    default:
+      console.log("Waiting for a person to confirm the report.");
   }
-  const ready = await board.post({
-    kind: "handoff-ready", title: "Report cleared for handoff", task: acceptance.payload.task,
-    sourceEntryId: acceptance.id, report: acceptance.payload.report,
-  }, { key: "handoff-ready:" + acceptance.id });
-  console.log("Report cleared for handoff. Entry " + ready.id + ".");
 }
 
 try {

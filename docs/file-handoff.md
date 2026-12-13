@@ -111,7 +111,7 @@ export BOARD_TOKEN='<file acceptance board token>'
 node examples/linda-file-acceptance.mjs acceptance.db '<file result entry ID>'
 ```
 
-Inspect `http://127.0.0.1:8082/run` with the approver credential. Follow **Delegate**, describe what the participant should inspect, and follow the [one-shot duty instructions](worker-integration.md#delegate-one-duty). Share the report through the filestore or another channel the participant can access. The token grants the **Confirm** action for this file result.
+Inspect `http://127.0.0.1:8082/run` with the approver credential. Follow **Delegate**, describe what the participant should inspect, and follow the [one-shot duty instructions](worker-integration.md#delegate-one-duty). Share the report through the filestore or another channel the participant can access. The token lets the participant choose one response for this file result.
 
 After confirmation, find **Accepted report** in Activity. Its source link returns to the exact file result. If the board couldn’t record the acceptance, the confirmation stays in the coordinator’s database. Use the operator credential to follow **Retry** once the board is available.
 
@@ -133,14 +133,24 @@ node examples/linda-report-agent.mjs request 'Check that the report matches the 
 
 In the approver terminal, read `/run` with the approver credential. Copy the `reviewRequest` instruction and follow the `delegate` offer with that instruction. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. The complete link grants access to that duty for one hour.
 
-The participant opens the page, inspects the report, and selects **Confirm review**. For a report stored in the same board’s built-in file directory, the page can download just that report. For a report stored elsewhere, give the participant access through that filestore. The page displays a confirmation receipt.
+The participant opens the page, inspects the report, and chooses a response. For a report stored in the same board’s built-in file directory, the page can download just that report. For a report stored elsewhere, give the participant access through that filestore. The page displays a receipt after the response.
 
-Back in the agent terminal, give the agent its own board token with Read and Post access. Run the agent again. It reads the coordinator’s acceptance and posts **Report cleared for handoff**, linked to the acceptance in Activity. Running it again with the same board token returns the same entry.
+| Response | What happens next |
+| --- | --- |
+| **Confirm review** | The coordinator records the acceptance and offers **Continue** to the agent. |
+| **Decline invitation** | The invitation closes and the approver can send a new one. The reviewer’s reason is optional and stays in the coordinator database. |
+| **Request changes** | The agent can read the reason and submit a newer result entry for the same task with a new report URL. The coordinator opens a new round and the approver can issue a new invitation. |
+| **Raise a concern** | The run pauses until an operator explicitly resumes or stops it. |
+
+The operator can also follow **Pause**, **Resume**, and **Stop** from the run API. Each action requires a reason and an idempotency key. Pause prevents new handoff work. Stop is terminal and outstanding invitations lose their actions. The coordinator reports a handoff as `outcome-unknown` while a board Post is in flight or if its reply was lost. Check Activity for a handoff already committed before the stop. The operator can use **Sync activity** to publish pending intervention records without starting work.
+
+Back in the agent terminal, run the agent again with its requester credential. After confirmation it follows **Continue**. The coordinator posts **Report cleared for handoff**, linked to the acceptance in Activity. Running the agent again returns the same entry. If the run is paused, stopped, or awaiting changes, the agent reports that state.
 
 ```sh
-export BOARD_URL='http://127.0.0.1:8080/api/boards/demo'
-export BOARD_TOKEN='<agent’s board token>'
 node examples/linda-report-agent.mjs resume
+
+# After posting a revised report to the board, register its result entry.
+node examples/linda-report-agent.mjs replace '<replacement result entry ID>'
 ```
 
 ## Restore the board and filestore together

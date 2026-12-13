@@ -4,9 +4,16 @@ history.replaceState(null, "", location.pathname);
 const status = element("status");
 const details = element("details");
 const form = element("confirmation");
-const confirm = element("confirm");
 const note = element("note");
-let action, download, submitted, key;
+const buttons = element("actions");
+const labels = {
+  confirm: ["Confirm review", "Confirmation recorded", "The agent can continue when the report is cleared."],
+  approve: ["Approve revision", "Confirmation recorded", "Your approval is available to the workflow."],
+  decline: ["Decline invitation", "Invitation declined", "The task can now be reassigned."],
+  "request-changes": ["Request changes", "Changes requested", "The agent can read your reason and submit a replacement."],
+  "raise-concern": ["Raise a concern", "Run paused", "An operator must review the concern before releasing the hold."],
+};
+let actions, download, submission;
 
 function call(path, options = {}) {
   const url = new URL(path, location.origin);
@@ -19,15 +26,22 @@ async function openDuty() {
   const response = await call("/duty");
   if (!response.ok) throw new Error("This review link is expired, already used, or unavailable.");
   const duty = await response.json();
-  [action] = duty.actions;
-  if (!["approve", "confirm"].includes(action?.action) || action.method !== "POST") {
-    throw new Error("This review has no available confirmation.");
-  }
+  actions = duty.actions.filter(action => Object.hasOwn(labels, action.action) && action.method === "POST");
+  if (!actions.length) throw new Error("This review has no available actions.");
 
   element("instruction").textContent = duty.instruction;
   element("expires").textContent = "Link expires " + new Date(duty.expiresAt).toLocaleString() + ".";
-  element("note-field").hidden = !action.inputs.some(input => input.name === "note");
-  if (action.action === "approve") confirm.textContent = "Approve revision";
+  element("note-field").hidden = !actions.some(action => action.inputs.length > 0);
+  element("note-hint").textContent = actions.some(action => action.inputs.some(input => input.required))
+    ? "Add a reason to request changes or raise a concern. If you decline, the reason is optional and stays private." : "Optional.";
+  for (const action of actions) {
+    const button = document.createElement("button");
+    button.type = "submit";
+    button.value = action.action;
+    button.textContent = labels[action.action][0];
+    if (["confirm", "approve"].includes(action.action)) button.className = "primary";
+    buttons.append(button);
+  }
   if (duty.artifact?.filename) {
     download = duty.artifact;
     element("download").hidden = false;
@@ -60,36 +74,44 @@ element("download").onclick = async () => {
 
 form.onsubmit = async event => {
   event.preventDefault();
-  if (confirm.disabled) return;
-  key ??= crypto.randomUUID();
-  submitted ??= note.value.trim() ? { note: note.value.trim() } : {};
-  confirm.disabled = true;
+  const button = event.submitter;
+  if (!button || button.disabled) return;
+  const action = actions.find(item => item.action === button.value);
+  const [field] = action.inputs;
+  const text = note.value.trim();
+  if (field?.required && !text) {
+    status.textContent = "Add a reason before you send this response.";
+    note.focus();
+    return;
+  }
+  submission ??= { key: crypto.randomUUID(), body: field && text ? { [field.name]: text } : {} };
+  for (const control of buttons.children) control.disabled = true;
   note.disabled = true;
-  status.textContent = "Recording your confirmation…";
+  status.textContent = "Recording your response…";
   try {
     const response = await call(action.href, {
       method: action.method,
-      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-      body: JSON.stringify(submitted),
+      headers: { "Content-Type": "application/json", "Idempotency-Key": submission.key },
+      body: JSON.stringify(submission.body),
     });
     if (response.status === 401 || response.status === 409) {
       details.hidden = true;
       status.textContent = "This review link can no longer be used.";
       return;
     }
-    if (!response.ok) throw new Error("Your confirmation could not be recorded.");
+    if (!response.ok) throw new Error("Your response could not be recorded.");
     const { receipt } = await response.json();
     details.hidden = true;
-    element("title").textContent = "Confirmation recorded";
+    element("title").textContent = labels[action.action][1];
     status.textContent = response.status === 202
-      ? "The confirmation is saved. The coordinator will still need to publish it."
-      : "Your confirmation is available to the workflow.";
+      ? "Your response is saved. The coordinator will still need to publish it."
+      : labels[action.action][2];
     element("receipt").textContent = "Receipt " + receipt.roundId;
     element("receipt").hidden = false;
   } catch {
-    status.textContent = "We couldn't confirm the outcome. Try the same confirmation again.";
-    confirm.textContent = "Try confirmation again";
-    confirm.disabled = false;
+    status.textContent = "We couldn't confirm the outcome. Try sending the same response again.";
+    button.textContent = "Try response again";
+    button.disabled = false;
   }
 };
 

@@ -35,7 +35,9 @@ async function readInputs(request, fields) {
   return { body };
 }
 
-export async function serveLindaActions(db, { boardToken, requester, port, definitions, delegatedAction, current, apply, publish, report }) {
+export async function serveLindaActions(db, {
+  boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current, prepare, apply, publish, report,
+}) {
   const operator = process.env.LINDA_OPERATOR_TOKEN ?? "";
   const approver = process.env.LINDA_APPROVER_TOKEN ?? "";
   const credentials = [operator, approver, ...(requester === undefined ? [] : [requester])];
@@ -71,20 +73,25 @@ export async function serveLindaActions(db, { boardToken, requester, port, defin
     if (duty) return { role: "external", label: "external:" + duty.id, duty };
   }
 
+  function canUseDuty(duty, href, name) {
+    return duty.href === href || (dutyAlternatives.includes(name) &&
+      href === duty.href.slice(0, -delegatedAction.length) + name);
+  }
+
   function offers(state, actor) {
-    if (busy) return [];
     const available = state.available.includes(delegatedAction) ? [...state.available, "delegate"] : state.available;
     return available.flatMap(action => {
-      const { role, inputs, keyed } = actions[action];
+      const { role, inputs, keyed, whilePublishing } = actions[action];
+      if (busy && !whilePublishing) return [];
       const href = "/run/" + state.roundId + "/" + action;
-      if (actor.duty ? actor.duty.href !== href || actor.duty.used : actor.role !== role) return [];
+      if (actor.duty ? !canUseDuty(actor.duty, href, action) || actor.duty.used : actor.role !== role) return [];
       return [{ action, href, method: "POST", inputs, ...(keyed && { idempotencyKey: true }) }];
     });
   }
 
   function view(actor) {
     const { available, ...state } = current();
-    return { ...state, ...(busy && { status: "running" }), actions: offers({ ...state, available }, actor) };
+    return { ...state, ...(busy && { publishing: true }), actions: offers({ ...state, available }, actor) };
   }
 
   function atomic(work) {
@@ -138,27 +145,28 @@ export async function serveLindaActions(db, { boardToken, requester, port, defin
         const available = offers(current(), actor);
         if (actor.duty.used) return json(401, unauthorized);
         if (!available.length) return json(409, { error: "This duty is no longer available." });
+        const attachment = typeof report === "function" ? report() : report;
         if (request.url === "/duty/report") {
-          if (!report?.download) return json(404, { error: "No report download is available." });
-          const file = await report.download();
+          if (!attachment?.download) return json(404, { error: "No report download is available." });
+          const file = await attachment.download();
           if (file.status !== 200 || !file.body) {
             await file.body?.cancel();
             return json(502, { error: "The report is unavailable. Ask the person who sent this duty." });
           }
           response.writeHead(200, {
-            "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="' + report.filename + '"',
+            "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="' + attachment.filename + '"',
             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
           });
           return await pipeline(Readable.fromWeb(file.body), response);
         }
-        const artifact = report && { href: report.href, filename: report.filename };
+        const artifact = attachment && { href: attachment.href, filename: attachment.filename };
         return json(200, { instruction: actor.duty.instruction, expiresAt: new Date(actor.duty.expires).toISOString(),
           actions: available, artifact });
       }
       const name = request.method === "POST" && /^\/run\/[\da-f-]+\/([a-z-]+)$/.exec(request.url)?.[1];
       if (!name || !Object.hasOwn(actions, name)) return json(404, { error: "Action not found." });
       const definition = actions[name];
-      if (actor.duty ? request.url !== actor.duty.href : actor.role !== definition.role) {
+      if (actor.duty ? !canUseDuty(actor.duty, request.url, name) : actor.role !== definition.role) {
         return json(403, { error: "This credential cannot perform that action." });
       }
       const key = request.headers["idempotency-key"];
@@ -168,6 +176,13 @@ export async function serveLindaActions(db, { boardToken, requester, port, defin
       const { body, error, status } = await readInputs(request, definition.inputs);
       if (error) return json(status, { error });
       const requestId = digest(JSON.stringify([request.url, Object.entries(body).sort()]));
+      let prepared;
+      if (definition.prepare && !findReceipt.get(identity, key)) {
+        if (!offers(current(), actor).some(offer => offer.href === request.url)) {
+          return json(409, { ...view(actor), error: "That action is no longer available." });
+        }
+        prepared = await prepare(body);
+      }
       const outcome = atomic(() => {
         const caller = actorFor(identity);
         if (!caller) return unauthorized;
@@ -181,10 +196,11 @@ export async function serveLindaActions(db, { boardToken, requester, port, defin
         if (!offers(state, caller).some(offer => offer.href === request.url)) {
           return { status: 409, error: "That action is no longer available." };
         }
+        if (prepared?.error) return prepared;
         if (name === "delegate") return { duty: issueDuty(state.roundId, body.instruction) };
         if (!definition.keyed) return { publish: true };
         const receipt = { action: name, roundId: state.roundId, actor: caller.label,
-          ...apply(name, body, caller.label) };
+          ...apply(name, body, caller.label, prepared) };
         db.prepare("INSERT INTO linda_action_receipts VALUES (?, ?, ?, ?)")
           .run(identity, key, requestId, JSON.stringify(receipt));
         if (caller.duty) db.prepare("UPDATE linda_duties SET used = 1 WHERE digest = ?").run(identity);
@@ -194,10 +210,10 @@ export async function serveLindaActions(db, { boardToken, requester, port, defin
       if (outcome.duty) return json(201, outcome.duty);
 
       let failure = false;
-      if (outcome.publish) {
+      if (outcome.publish && !busy) {
         busy = true;
         try {
-          await publish();
+          await publish(name);
         } catch (error) {
           console.error(error.message);
           failure = true;

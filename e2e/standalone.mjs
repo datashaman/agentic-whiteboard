@@ -245,10 +245,10 @@ async function confirmFile(board, source) {
   let accepted;
   await followActions(async (read, act) => {
     const waiting = await read();
-    const [confirm, delegate] = waiting.actions;
+    const [confirm, delegate] = ["confirm", "delegate"].map(name => waiting.actions.find(action => action.action === name));
     assert.equal(confirm.action, "confirm");
     assert.equal(delegate.action, "delegate");
-    assert.deepEqual((await read(operator)).actions, []);
+    assert.deepEqual((await read(operator)).actions.map(action => action.action), ["pause", "stop"]);
     await act(delegate, { instruction: "Inspect the report." }, 403, operator);
     const expired = await act(delegate, { instruction: "Inspect the report." }, 201);
     const { DatabaseSync } = await import("node:sqlite");
@@ -267,7 +267,8 @@ async function confirmFile(board, source) {
     await read(issued.token, 403);
     const duty = await read(issued.token, 200, issued.href);
     assert.equal(duty.instruction, "Check the report against the draft.");
-    assert.deepEqual(duty.actions, [confirm]);
+    assert.deepEqual(duty.actions.map(action => action.action), ["confirm", "decline", "request-changes", "raise-concern"]);
+    assert.deepEqual(duty.actions[0], confirm);
     await act(delegate, { instruction: "A different duty." }, 403, issued.token);
     const key = randomUUID();
     const input = { note: "The report matches the draft." };
