@@ -18,6 +18,43 @@ For a separate offline workspace, run `node examples/linda-workspace.mjs dist/wh
 4. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
 5. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
 
+### Schedule work or react to an event
+
+Open **Schedules and triggers → Propose a trigger**. Choose when to start, enter the goal and optionally supply fixed notes or reference uploaded files in the goal. Save the proposal and review it before choosing **Approve trigger**. Opening a proposal does nothing. The example worker runs alongside the persistent workspace and checks every five seconds. The Linda server has no scheduler.
+
+- **On a schedule** uses five fields. Minute, hour and weekday accept a number or `*`. The day of month and month must both be `*`. Weekdays run from Sunday (0) through Saturday (6). For example, `0 8 * * 1` in `Africa/Johannesburg` runs on Mondays at 08:00. Set `* * * * *` to try the next minute, then pause it. The worker follows real minutes in the selected time zone. A skipped local minute never fires and a repeated one can fire twice.
+- **When a board entry arrives** matches new Posts on the workspace work board by exact `kind` and optional exact `task`. For example, a webhook adapter can Post a `ledger-ready` entry. The entry signals readiness. Its contents cannot replace the approved instructions. Anyone allowed to Post a match can cause a start. Give adapters a stable idempotency key per delivery. Separate Posts with distinct IDs count as distinct events.
+- **After a report is published** matches an exact published goal. The worker checks the workspace coordinator’s handoff receipt. Approval alone, an uncertain delivery or a handoff posted by another client cannot start the next request. The next run records its parent and starts with its own inputs. A chain skips any rule it has already used.
+
+Approval lasts for **30 starts or 30 days**, whichever comes first. Each run uses local workers and a private draft with its own review and publication decisions. Automated starts never grant access to OpenAI or connected workers. No notes means the writer may ask for more information. **Run history** shows the cause, rule ID, approval time and source entry when available. Search by rule ID to find its runs.
+
+**Pause trigger** prevents future starts. In the separate `--oversight` inbox, **Challenge trigger** pauses a rule and sends the reason to the operator. Observers see the rule ID, schedule or event kind, state, expiry and count. Only the operator can resume or permanently cancel a rule. Resume skips the paused interval and preserves the approval limits. Manage existing runs separately.
+
+During downtime the worker keeps no timers running. On restart an active schedule catches up its latest missed occurrence only. The worker reads unprocessed board history oldest first and skips expired entries, Takes and Reposts. It reuses a stable request ID for each rule and scheduled minute or source entry, including after a lost reply. A failed start pauses the rule for inspection. Resuming starts with future events.
+
+#### Let an agent propose a rule
+
+An agent with Post access to the work board can submit either ordinary entry below. These proposals are visible to board readers, so keep private inputs in the workspace. The operator can decline with **Cancel trigger**. The worker ignores unsupported proposals and reserves internal agent, file transfer and workflow entry kinds.
+
+```json
+{
+  "kind": "schedule",
+  "cron": "0 8 * * 1",
+  "timezone": "Africa/Johannesburg",
+  "post": { "kind": "report-request", "goal": "Prepare the weekly sales report" }
+}
+```
+
+```json
+{
+  "kind": "trigger",
+  "on": { "kind": "ledger-ready", "task": "December" },
+  "post": { "kind": "report-request", "goal": "Review December figures", "material": "Check the closing balance." }
+}
+```
+
+For a follow-up after publication, use `"on": { "kind": "handoff-ready", "task": "Review December figures" }`. The worker accepts only the documented fields. Workspace proposals created in the browser stay local.
+
 ### Find a past run
 
 Open **Run history** in the persistent workspace. Search by request, file, participant or outcome, including **Cancelled**, **Stopped** and **Uncertain**. Each row shows the writer, start time and elapsed duration. Reopen the dialog to refresh its snapshot. Older requests may have undated events and no recorded start time.
@@ -221,7 +258,7 @@ When the review no longer needs a decision, look under **Following**. If you als
 
 ## Challenge a report independently
 
-Run `node examples/linda-workspace.mjs dist/whiteboard-linda --oversight` to open a second, independent inbox. The second link gives its holder oversight of **all current and future reviews in this workspace** until shutdown. Keep the first link and the board token private. Restarting creates fresh links. Open objections survive even if you restart without the flag.
+Run `node examples/linda-workspace.mjs dist/whiteboard-linda --oversight` to open a second, independent inbox. The second link gives its holder oversight of **all current and future reviews and triggers in this workspace** until shutdown. Keep the first link and the board token private. Restarting creates fresh links. Open objections survive even if you restart without the flag.
 
 In the observer inbox, **Following** tracks each request number, entry, fingerprint and status. Compare the SHA-256 fingerprint against an independently obtained copy. The observer gets no draft, goal, attachments or reviewer link. **Raise an objection** requires a reason and evidence. Anyone with access to the review board can see the reason in Activity. Evidence stays in the coordinator database and is visible to the operator and observer.
 

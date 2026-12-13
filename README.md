@@ -6,6 +6,8 @@ A shared, Linda-style whiteboard for people and agents. Participants post JSON o
 
 [Start a persistent report workspace](docs/linda-inbox.md#start-a-persistent-workspace) to [attach files or paste screenshots](docs/linda-inbox.md#attach-files-and-paste-screenshots), [choose an agent](docs/linda-inbox.md#choose-an-agent), [negotiate what an agent receives](docs/linda-inbox.md#negotiate-what-an-agent-receives), [check disclosure history](docs/linda-inbox.md#disclosure-history), answer questions, [review drafts privately before publishing](docs/linda-inbox.md#review-privately-and-publish-deliberately) and [find or repeat a past run](docs/linda-inbox.md#find-a-past-run).
 
+[Schedule a request or start one from a board event or confirmed handoff](docs/linda-inbox.md#schedule-work-or-react-to-an-event). The workspace worker waits for approval and records each start in run history.
+
 Use the [human duty and recovery inboxes](docs/linda-inbox.md) to respond to agent requests and intervene in stalled, disputed or uncertain runs across Linda coordinators. [Rehearse a lost reply](docs/linda-inbox.md#rehearse-a-lost-reply) with an isolated board and a real coordinator restart. [Try the live report agent](docs/linda-inbox.md#try-the-live-report-agent) to request revisions in your own words.
 
 ## Run one executable

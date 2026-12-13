@@ -27,6 +27,41 @@
       <ul id="agents" class="queue-items"></ul>
     </details>
 
+    <details id="triggers" class="card" hidden>
+      <summary id="trigger-title">Schedules and triggers</summary>
+      <p id="trigger-warning" role="status"></p>
+      <ul id="rules" class="queue-items"></ul>
+      <details id="new-rule" hidden>
+        <summary>Propose a trigger</summary>
+        <form id="rule-form">
+          <label for="rule-type">When should a request start?</label>
+          <select id="rule-type">
+            <option value="schedule">On a schedule</option>
+            <option value="event">When a board entry arrives</option>
+            <option value="handoff">After a report is published</option>
+          </select>
+          <div id="rule-schedule">
+            <label for="rule-cron">Schedule in cron format</label>
+            <input id="rule-cron" value="0 8 * * 1">
+            <p class="hint">Minute, hour, * * and weekday. Use 0 for Sunday or * for any value. The default is Monday at 08:00.</p>
+            <label for="rule-zone">Time zone</label><input id="rule-zone">
+          </div>
+          <div id="rule-event" hidden>
+            <label for="rule-kind">Entry kind</label><input id="rule-kind" placeholder="work">
+          </div>
+          <div id="rule-match" hidden>
+            <label id="match-label" for="rule-task">Exact task (optional)</label><input id="rule-task" maxlength="500">
+          </div>
+          <label for="rule-goal">Goal for each new request</label>
+          <textarea id="rule-goal" maxlength="500" required></textarea>
+          <label for="rule-notes">Fixed source notes (optional)</label>
+          <textarea id="rule-notes" maxlength="12000"></textarea>
+          <p class="hint">Only local workers will run. Each draft needs review. Event contents and previous reports stay out of the new request.</p>
+          <button>Save proposal</button>
+        </form>
+      </details>
+    </details>
+
     <details id="new-request" class="card" hidden>
       <summary>New request</summary>
       <form id="compose">
