@@ -319,7 +319,12 @@ try {
     await duty.getByText("More options").click();
     await button(duty, "Suggest different terms").click();
     await dialog.getByLabel("Proposed review instructions").fill("I can check the total only.");
+    await dialog.getByLabel("Prerequisite for review").fill("Accountant verified the figures");
+    const due = new Date(Date.now() + 2 * 3600_000);
+    const local = new Date(due.getTime() - due.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    await dialog.getByLabel("Review deadline").fill(local);
     await button(dialog, "Suggest different terms").click();
+    await expect(duty).toContainText("Due within 24 hours");
     await expect(button(duty, "Agree as requester")).toBeVisible();
     await expect(button(duty, "Prepare my review")).toHaveCount(0);
     await restart();
@@ -327,6 +332,14 @@ try {
     await dialog.getByLabel("Proposed review instructions").fill(agreed);
     await button(dialog, "Make a counteroffer").click();
     await button(duty, "Agree to review").click();
+    await expect(button(page, "Verify prerequisite")).toBeVisible();
+    await expect(button(duty, "Prepare my review")).toHaveCount(0);
+    await restart();
+    await button(page, "Verify prerequisite").click();
+    await expect(dialog).toContainText("Accountant verified the figures");
+    await dialog.getByLabel("Evidence checked").fill("Signed reconciliation received.");
+    await button(dialog, "Verify prerequisite").click();
+    await expect(duty).toContainText("Signed reconciliation received.");
     await expect(button(duty, "Prepare my review")).toBeVisible();
     await expect(button(page, "Preview publication")).toHaveCount(0);
   }

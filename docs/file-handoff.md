@@ -154,7 +154,7 @@ Read `/run` with the approver credential to see the `reviewRequest` instruction 
 | **Delegate** (`delegate`) | Send the `instruction` for the participant. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. |
 | **Escalate duty** (`escalate-duty`) | Send a `reason` to pause the run. An operator can resume or stop it. |
 
-Negotiation, acceptance, decline and escalation require an `Idempotency-Key`. Repeating the same action and inputs with the same key returns the saved receipt. A delegation link grants access to a single response for one hour. While it is usable, `activeDelegation.expiresAt` shows when it expires. Issuing a replacement invitation cancels the previous unused link. The inbox sends the last observed expiry or `none` in `If-Delegation-Expires` when delegating. A mismatch returns HTTP 409 and preserves the current invitation.
+Negotiation, acceptance, decline and escalation require an `Idempotency-Key`. Repeating the same action and inputs with the same key returns the saved receipt. A delegation link grants access to a single response for up to one hour, capped by the review deadline. While it is usable, `activeDelegation.expiresAt` shows when it expires. Issuing a replacement invitation cancels the previous unused link. The inbox sends the last observed expiry or `none` in `If-Delegation-Expires` when delegating. A mismatch returns HTTP 409 and preserves the current invitation.
 
 ### Answer a review proposal
 
@@ -168,7 +168,20 @@ node examples/linda-report-agent.mjs reject '<proposal-id>'
 
 A requester client follows the current `accept-terms`, `counter-terms` or `reject-terms` offer. Only the counteroffer needs a `terms` string. The reviewer answers a counteroffer with `agree-duty`, `propose-terms` or `decline-duty`. Each proposal changes the action URLs. Follow the advertised URLs even when the report round stays the same. A stale decision returns HTTP 409.
 
-The coordinator records the negotiation in SQLite. Agreement sets `reviewRequest` and marks the duty accepted. Delegation must use that exact instruction. The agreement covers this version only and never confirms the report.
+The coordinator records the negotiation in SQLite. Agreement sets `reviewRequest` and marks the duty accepted or conditional. Delegation must use that exact instruction. The agreement covers this version only and never confirms the report.
+
+### Manage conditions and expiry
+
+`request-review` accepts an optional `dueAt` UTC timestamp. The agent CLI accepts the same timestamp after the instruction. Run `resume` for the current ID, prerequisite and deadline. Use a future date for the following examples.
+
+```sh
+node examples/linda-report-agent.mjs request 'Check the totals.' '2030-04-10T15:00:00Z'
+node examples/linda-report-agent.mjs counter '<current-id>' 'Check the totals.' '2030-04-12T15:00:00Z'
+```
+
+Both `propose-terms` and `counter-terms` accept optional `condition` and `dueAt` fields. Omitted fields carry over. After agreement on a prerequisite, the operator follows `record-evidence` with a nonempty `evidence` string and an idempotency key. An expired duty requires a new future deadline and agreement. The coordinator checks the deadline when offering and committing actions. Restarting does not extend it.
+
+Renegotiation invalidates existing invitations and requires fresh evidence. A rejected change to an accepted duty leaves the terms `unresolved`. Follow the new offers to reach agreement or stop. The [inbox walkthrough](linda-inbox.md#set-a-prerequisite-or-deadline) covers reminders and operator escalation.
 
 ### Respond to a review link
 
