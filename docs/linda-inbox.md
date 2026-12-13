@@ -17,9 +17,52 @@ For a separate offline workspace, run `node examples/linda-workspace.mjs dist/wh
 3. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
 4. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
 
+### Attach files and paste screenshots
+
+Open **New request**. Choose files, drop them onto the form, or paste a screenshot while the form has focus. To turn copied text into a file, click **Paste as file** and paste. Ordinary text pastes into the goal or source material as usual. A paste over 500 characters in the goal becomes a text file automatically.
+
+Uploads go straight to the workspace board and insert an `@filename` into your goal. Spaces in filenames become underscores. You can edit the goal, for example **Compare @sales.csv with @budget.csv and explain the difference.** Only names in the goal select files. Remove a reference to leave it out of the request. Under **Reuse a file**, select an earlier workspace upload and choose **Preview** or **Add to goal**. A different file with the same name needs a new name.
+
+Use up to five files per request. UTF-8 CSV, TXT and Markdown share a 12,000-byte limit with pasted source material. PNG and JPEG images share a separate 5 MiB limit. The offline writer includes text and lists images. The live report writer sends referenced text and images to OpenAI when drafting or revising. The table checker only reads simple text tables. For several files, ask for an independent check and put each total on its own line, such as `Total @sales.csv: 3.10`.
+
+Each request pins its filenames, board URLs and SHA-256 hashes. Built-in agents fetch and verify their own copies. Use the workspace card to preview the sources. Each report includes the filenames and hashes for review and handoff. A one-shot reviewer sees the report, which may quote source content. The link grants no additional access to the file library.
+
+### Choose an agent
+
+Open **Meet the agents** for capabilities and availability. Under **Who should take this?**, invite a particular agent or choose **Any available match**. A named request waits for that agent. Open requests prefer an available table checker for totals or repeated labels in two-column data, otherwise an available report writer. The chosen agent stays with the request through clarification and revisions.
+
+Try **Total the payments and flag repeated labels** with this source material.
+
+```csv
+Account,Amount
+Alice,1.20
+Alice,2.15
+Bob,-0.25
+```
+
+The local table checker totals all three rows to 3.10 and flags Alice. It accepts a header and simple comma-separated labels and amounts with up to two decimal places. It asks for missing rows and declines unsupported input, such as a paragraph of prose. The refusal leaves the decision with you. Use **Reassign** to invite another agent.
+
+While waiting for a first draft, open **Manage request** to pause, resume, reassign or cancel. A paused question survives restart. Reassignment retains previous answers and closes any unanswered question. Cancellation is final. A late reply from an interrupted turn cannot become a report, though an external call already sent may still incur a charge. Once the first draft has been saved for publication, the coordinator controls review and recovery.
+
+### Check a draft before review
+
+Select **Ask the table checker to verify the total independently** with the sample above. A report writer drafts first. The local checker receives the source rows in a separate invitation, without the draft or feedback. The workspace compares the count against a single line such as `Total: 3.10`. The offline writer simply assembles notes, so you can try a goal ending with a separate line reading `Total: 4.00` to see a disagreement.
+
+Each version includes its own finding in the inbox, review preview and delivered report. Missing or ambiguous totals and unreadable tables are marked as unchecked. Agreement covers the total only. You decide whether to request changes or approve. The workspace saves the draft before the local check so that retrying that check does not spend another writer attempt.
+
+### Connect another trusted worker
+
+[serveAgent](../examples/linda-agents.mjs) takes a Whiteboard client with Read, Post and Take access, a profile, an async response function and an abort signal. Give each worker a unique stable `agent` ID, a `name`, a `description` and a `capability` of `report` or `table`. Return `{ report, instruction }` for a draft, `{ report: "", instruction: question }` for clarification before drafting, or `{ refusal: reason }` to decline. See the independent worker in [the workspace test](../e2e/workspace.mjs).
+
+For requests with attachments, the invitation includes `context.files` with names, board URIs, sizes and SHA-256 hashes. Use [withSources](../examples/linda-attachments.mjs) with your own board credentials to verify the files before responding. It supplies text in `context.files` and passes images as a third argument.
+
+Workers Post ordinary `agent-available` entries every 30 seconds with a 75-second expiry. The workspace checks the board every five seconds and uses the newest advertisement per ID. Busy means the workspace has assigned an active turn. A worker Takes an `agent-invitation` for its current instance and Posts an `agent-response` with the matching turn ID. The workspace waits up to 60 seconds. Assignment, refusal and human decisions are saved in workspace SQLite. Worker discovery adds no special board types.
+
+Only grant worker credentials to trusted participants. Board permissions apply to the entire board, including source material, invitations and replies. Agent names and capabilities are self-reported. Assignment routes work and provides no access isolation.
+
 ### Privacy and limits
 
-Keep the terminal, private links and workspace directory private. Anyone with the inbox link can act as reviewer and operator and start requests. Live mode sends the goal, supplied text, clarification answers, previous draft and review feedback to OpenAI. Use only material you can share. Check the output yourself before approving. Each request has a four-call budget across restarts, including clarifications, revisions and interrupted calls. An interrupted generation requires an explicit retry. Source text is limited to 12,000 bytes and the model context to 32 KiB.
+Keep the terminal, private links and workspace directory private. Anyone with the inbox link can act as reviewer and operator and start requests. The live report agent sends the goal, supplied text, clarification answers, previous draft and review feedback to OpenAI. Use only material you can share. Check the output yourself before approving. Each request has a four-attempt budget across restarts, including clarifications, refusals, revisions and interrupted calls. An interrupted generation requires an explicit retry. Source text is limited to 12,000 bytes and the model context to 32 KiB.
 
 ### Storage
 

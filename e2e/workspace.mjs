@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { Whiteboard } from "../shared/whiteboard.mjs";
 import { chromium, expect } from "@playwright/test";
 
 const file = resolve(process.argv[2]);
@@ -17,7 +18,7 @@ const browser = await chromium.launch({ env: browserEnv });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const timeout = live ? 60_000 : 15_000;
-let child, step;
+let child, step, link;
 async function stop() {
   if (!child || child.exitCode !== null || child.signalCode) return;
   const done = once(child, "exit");
@@ -33,10 +34,91 @@ async function restart() {
   const lines = createInterface({ input: child.stdout });
   const [line] = await once(lines, "line", { signal: AbortSignal.timeout(10_000) });
   lines.close();
-  const link = new URL(line.split(" ").at(-1));
+  link = new URL(line.split(" ").at(-1));
   assert.equal((await fetch(link.origin + "/work", { method: "POST" })).status, 401);
   await page.goto(link.href);
   await expect(page.getByText("New request", { exact: true }).first()).toBeVisible();
+}
+
+async function checkLateReplies() {
+  await stop();
+  const token = JSON.parse(execFileSync(file, ["access", "issue", "work", "Independent writer", "read,post,take"], {
+    cwd: join(cwd, ".whiteboard/workspace/offline"), encoding: "utf8", env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+  })).token;
+  await restart();
+  const headers = { Authorization: "Bearer " + link.hash.slice(1) };
+  const snapshot = () => fetch(link.origin + "/inbox", { headers }).then(response => response.json());
+  const submit = body => fetch(link.origin + "/work", { method: "POST", headers, body: JSON.stringify(body) });
+  const board = new Whiteboard((await snapshot()).runs[0].boardUrl, token);
+  const instance = crypto.randomUUID();
+  await board.post({ kind: "agent-available", agent: "independent", instance, capability: "report",
+    name: "Independent writer", description: "Writes sample reports." }, { expiresAt: new Date(Date.now() + 60_000).toISOString() });
+  await expect.poll(async () => (await snapshot()).workspace.agents.some(agent => agent.id === "independent"), { timeout }).toBe(true);
+  for (const action of ["assign", "cancel"]) {
+    step = "ignoring a late reply after " + action;
+    const id = crypto.randomUUID();
+    const goal = "Delayed " + action;
+    const job = async () => (await snapshot()).workspace.jobs.find(item => item.id === id);
+    assert.equal((await submit({ action: "start", id, goal, material: "New data", agent: "independent" })).status, 202);
+    const invitation = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
+    assert.equal(invitation.payload.context.task, goal);
+    const decision = { action, id, agent: "writer", revision: (await job()).revision };
+    assert.equal((await submit(decision)).status, 202);
+    assert.equal((await submit(decision)).status, 409);
+    await board.post({ kind: "agent-response", turn: invitation.payload.turn, instance,
+      answer: { report: "Obsolete", instruction: "Please review." } });
+    if (action === "assign") {
+      await expect.poll(async () => (await job()).reports.length, { timeout }).toBe(1);
+      assert.match((await job()).reports[0].text, /New data/);
+    } else {
+      assert.equal((await job()).hold, "cancelled");
+    }
+    assert.equal((await board.browse({ kind: "result", task: goal })).entries.length, action === "assign" ? 1 : 0);
+  }
+  step = "reusing an uploaded source";
+  assert.equal((await submit({ action: "start", id: crypto.randomUUID(), goal: "Check @missing.csv", material: "" })).status, 400);
+  step = "comparing a writer’s draft with an independent count";
+  await page.locator("#new-request summary").click();
+  await page.getByLabel(/What would you like/).fill("Verify the payments");
+  await page.locator("#saved-file").selectOption("sales.csv");
+  await button(page, "Add to goal").click();
+  await expect(page.locator("#goal")).toHaveValue("Verify the payments @sales.csv");
+  await page.getByLabel(/verify the total independently/).check();
+  await page.locator("#agent").selectOption("independent");
+  await button(page, "Start request").click();
+  const invitation = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
+  assert.match(invitation.payload.context.format, /Total:/);
+  const [fileRef] = invitation.payload.context.files;
+  assert.equal(fileRef.name, "sales.csv");
+  assert.match(fileRef.sha256, /^[a-f0-9]{64}$/);
+  await board.post({ kind: "agent-response", turn: invitation.payload.turn, instance,
+    answer: { report: "Payments\nTotal: 4.00", instruction: "Please review." } });
+  const item = page.locator("article").filter({ hasText: "Verify the payments" });
+  const warning = "Totals differ. The draft says 4.00. The table adds up to 3.10.";
+  await expect(item.locator(".note").filter({ hasText: warning })).toBeVisible({ timeout });
+  await restart();
+  await item.getByText("Read report · version 1").click({ timeout });
+  await expect(item.locator("pre")).toContainText(warning);
+  await expect(item.locator("pre")).toContainText("Repeated labels: 1");
+  step = "correcting a disputed total after restart";
+  await button(item, "Prepare my review").click({ timeout });
+  const review = await browser.newPage();
+  const linkToReview = page.getByRole("link", { name: "Open review" });
+  await review.goto(await linkToReview.getAttribute("href"));
+  await expect(review.locator("#preview")).toContainText(warning);
+  await expect(review.locator("#preview")).toContainText(fileRef.sha256);
+  await review.getByLabel("What do you think?").fill("Count the refund too.");
+  await button(review, "Request changes").click();
+  await expect(review.getByText("Changes requested")).toBeVisible();
+  const revision = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
+  assert.deepEqual(revision.payload.context.files, [fileRef]);
+  assert.equal(revision.payload.context.previousReport, "Payments\nTotal: 4.00");
+  await board.post({ kind: "agent-response", turn: revision.payload.turn, instance,
+    answer: { report: "Payments\nTotal: 3.10", instruction: "Please check the correction." } });
+  await page.bringToFront();
+  await expect(item.locator(".note").filter({ hasText: "Totals agree at 3.10" })).toBeVisible({ timeout });
+  await expect(item.locator(".note").filter({ hasText: warning })).toHaveCount(0);
+  await expect(item.locator("pre").first()).toContainText(warning);
 }
 try {
   step = "opening a new workspace";
@@ -46,6 +128,15 @@ try {
   await button(page, "Start request").click();
   step = "waiting for clarification";
   await expect(page.getByLabel("Your answer")).toBeVisible({ timeout });
+  if (!live) {
+    step = "pausing before a draft exists";
+    await page.getByText("Manage request").click();
+    await button(page, "Pause").click();
+    await expect(button(page, "Resume")).toBeVisible();
+    await restart();
+    await button(page, "Resume").click();
+    await expect(page.getByLabel("Your answer")).toBeVisible();
+  }
   step = "restoring the question";
   await restart();
   await page.getByLabel("Your answer").fill("North 12, South 18. These are all the regions. Please draft now.");
@@ -82,19 +173,102 @@ try {
   await restart();
   await expect(page.locator(".tag", { hasText: "Completed" })).toBeVisible();
   await page.getByText("Read report · version 1").click();
-  await expect(page.locator("pre").first()).toContainText(live ? "30" : "North 12");
+  await expect(page.locator("article pre").first()).toContainText(live ? "30" : "North 12");
   if (!live) {
     await page.getByText("Read report · version 2").click();
-    await expect(page.locator("pre").last()).toContainText("Check the northern figure.");
+    await expect(page.locator("article pre").last()).toContainText("Check the northern figure.");
     step = "starting another request alongside completed work";
     await page.locator("#new-request summary").click();
+    await page.getByText("Meet the agents").click();
+    await expect(page.locator("#agents")).toContainText("Table checker");
+    await expect(page.locator("#agents")).toContainText("Report agent");
+    await page.getByLabel("Who should take this?").selectOption("table");
     await page.getByLabel(/What would you like/).fill("Summarise expenses");
     await page.getByLabel(/Source material/).fill("Travel 11, Hosting 23");
     await button(page, "Start request").click();
+    step = "reassigning a refusal";
+    await expect(page.getByText(/Table checker declined/)).toBeVisible({ timeout });
+    await restart();
+    await page.getByLabel("Reassign to").selectOption("writer");
+    await button(page, "Reassign").click();
     await expect(button(page, "Prepare my review")).toBeVisible({ timeout });
     await expect(page.locator(".tag", { hasText: "Completed" })).toBeVisible();
+    step = "checking a table with repeated labels";
+    await page.locator("#new-request summary").click();
+    await page.getByLabel(/What would you like/).fill("Total the payments");
+    const data = "Account,Amount\nAlice,1.20\nAlice,2.15\nBob,-0.25";
+    await page.locator("#upload").setInputFiles({ name: "sales.csv", mimeType: "text/csv", buffer: Buffer.from(data) });
+    await expect(page.locator("#goal")).toHaveValue("Total the payments @sales.csv");
+    await button(page, "Preview").click();
+    await expect(page.locator("#file-content")).toHaveText(data);
+    await button(page, "Close preview").click();
+    await page.locator("#upload").setInputFiles({ name: "sales.csv", mimeType: "text/csv", buffer: Buffer.from("replacement") });
+    await expect(page.locator("#file-status")).toContainText("different content");
+    await button(page, "Start request").click();
+    const table = page.locator("article").filter({ hasText: "Total the payments" });
+    await table.getByText("Read report · version 1").click({ timeout });
+    await expect(table.locator("pre")).toContainText("Total (all rows): 3.10");
+    await expect(table.locator("pre")).toContainText("Repeated labels: Alice");
+    await expect(table.locator(".turn-heading")).toContainText(["You", "Table checker"]);
+    step = "cancelling a request";
+    await page.locator("#new-request summary").click();
+    await page.getByLabel(/What would you like/).fill("Drop this request");
+    await button(page, "Start request").click();
+    await expect(page.getByLabel("Your answer")).toBeVisible({ timeout });
+    await page.getByText("Manage request").click();
+    page.once("dialog", dialog => dialog.accept());
+    await button(page, "Cancel request").click();
+    await expect(page.getByText("Cancelled requests")).toBeVisible();
+    await restart();
+    await page.getByText("Cancelled requests").click();
+    await expect(page.getByText("You cancelled this request.")).toBeVisible();
+    await page.getByText("Cancelled requests").click();
   }
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (!live) {
+    step = "dropping and comparing two files";
+    await page.locator("#new-request summary").click();
+    await page.locator("#goal").fill("Compare @sales.csv with");
+    const transfer = await page.evaluateHandle(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(["Name,Amount\nBudget,4.00"], "budget.csv", { type: "text/csv" }));
+      return data;
+    });
+    await page.locator("#drop-files").dispatchEvent("drop", { dataTransfer: transfer });
+    await expect(page.locator("#goal")).toHaveValue("Compare @sales.csv with @budget.csv");
+    await page.getByLabel(/verify the total independently/).check();
+    await button(page, "Start request").click();
+    const comparison = page.locator("article").filter({ hasText: "Compare @sales.csv" });
+    await expect(comparison.locator(".note").filter({ hasText: /sales.csv .*3\.10.*budget.csv .*4\.00/s })).toBeVisible({ timeout });
+    await comparison.getByText("Read report · version 1").click();
+    await expect(comparison.locator("pre")).toContainText("Budget,4.00");
+    await expect(comparison.locator("pre")).toContainText("Alice,1.20");
+    step = "pasting a screenshot and text as attachments";
+    await page.locator("#new-request summary").click();
+    await page.locator("#goal").fill("Explain");
+    await page.evaluate(async () => {
+      const data = new DataTransfer();
+      const image = await new Promise(resolve => document.createElement("canvas").toBlob(resolve));
+      data.items.add(new File([image], "image.png", { type: "image/png" }));
+      document.querySelector("#goal").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await expect(page.locator("#goal")).toHaveValue(/^Explain @paste-[a-f0-9]+\.png$/);
+    await button(page, "Preview").click();
+    await expect.poll(() => page.locator("#file-image").evaluate(image => image.naturalWidth)).toBe(300);
+    await button(page, "Close preview").click();
+    await page.locator("#paste-file").evaluate(field => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "Clipboard notes");
+      field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await expect(page.locator("#goal")).toHaveValue(/\.png @paste-[a-f0-9]+\.txt$/);
+    await button(page, "Start request").click();
+    const pasted = page.locator("article").filter({ hasText: "Explain @paste-" });
+    await pasted.getByText("Read report · version 1").click({ timeout });
+    await expect(pasted.locator("pre")).toContainText("Clipboard notes");
+    await expect(pasted.locator("pre")).toContainText("Offline mode cannot interpret images.");
+    await checkLateReplies();
+  }
   console.log("Workspace retained the question, invitation, report and completed handoff across restarts.");
 } catch (error) {
   console.error("Workspace test failed while " + step + " (" + error.name + ").");

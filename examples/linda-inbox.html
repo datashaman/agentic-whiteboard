@@ -19,13 +19,36 @@
     </header>
     <p id="status" role="status" tabindex="-1">Opening inbox…</p>
 
+    <details id="directory" hidden>
+      <summary>Meet the agents</summary>
+      <ul id="agents" class="queue-items"></ul>
+    </details>
+
     <details id="new-request" class="card" hidden>
       <summary>New request</summary>
       <form id="compose">
         <label for="goal">What would you like the report agent to do?</label>
         <textarea id="goal" rows="2" maxlength="500" required placeholder="Summarise sales by region and flag unusual changes."></textarea>
+        <div id="drop-files">
+          <label for="upload">Attach files or drop them here</label>
+          <input id="upload" type="file" multiple accept=".csv,.txt,.md,.png,.jpg,.jpeg">
+          <input id="paste-file" type="text" aria-label="Paste as file" placeholder="Paste as file · text or screenshot" autocomplete="off">
+          <p class="hint">Paste screenshots anywhere in this form. Up to five files, 5 MiB of PNG or JPEG images and 12,000 bytes of UTF-8 CSV, text or Markdown. Uploads stay on the board.</p>
+          <div id="library" hidden>
+            <label for="saved-file">Reuse a file</label>
+            <select id="saved-file"></select>
+            <div class="controls">
+              <button type="button" id="insert-file">Add to goal</button>
+              <button type="button" id="preview-file">Preview</button>
+            </div>
+          </div>
+          <p id="file-status" role="status"></p>
+        </div>
         <label for="material">Source material (optional)</label>
         <textarea id="material" rows="3" maxlength="12000" placeholder="Paste figures, CSV or notes here"></textarea>
+        <label for="agent">Who should take this?</label>
+        <select id="agent"></select>
+        <label class="check-total"><input type="checkbox" id="independent"> Ask the table checker to verify the total independently</label>
         <p id="mode" class="hint"></p>
         <div class="controls"><button class="primary">Start request</button></div>
       </form>
@@ -68,6 +91,10 @@
         <p class="empty" id="recovery-empty">Nothing needs your attention.</p>
         <ul class="queue-items" id="recovery-items" role="list"></ul>
       </section>
+      <details id="cancelled" hidden>
+        <summary>Cancelled requests</summary>
+        <ul id="cancelled-items" class="queue-items"></ul>
+      </details>
       <section id="following" class="queue" aria-labelledby="following-title" hidden>
         <header><h2 id="following-title">Following</h2></header>
         <ul class="queue-items" id="following-items" role="list"></ul>
@@ -86,6 +113,13 @@
         <button type="submit" id="submit-action"></button>
       </div>
     </form>
+  </dialog>
+  <dialog id="file-dialog" aria-labelledby="file-title">
+    <h2 id="file-title"></h2>
+    <p id="file-digest"></p>
+    <img id="file-image" hidden alt="Attached image preview">
+    <pre id="file-content"></pre>
+    <button id="close-file" type="button">Close preview</button>
   </dialog>
 </body>
 </html>

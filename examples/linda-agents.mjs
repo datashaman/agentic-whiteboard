@@ -1,0 +1,115 @@
+import { randomUUID } from "node:crypto";
+
+const expires = seconds => new Date(Date.now() + seconds * 1000).toISOString();
+
+// An invitation addresses one incarnation of an agent. A restart must not pick up old work.
+export async function serveAgent(board, profile, respond, signal) {
+  const instance = randomUUID();
+  const advertise = () => board.post({ ...profile, kind: "agent-available", instance }, { expiresAt: expires(75), signal });
+  await advertise();
+  const timer = setInterval(() => advertise().catch(() => {}), 30_000);
+  async function listen() {
+    try {
+      while (!signal.aborted) {
+        const entry = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 10_000 }, { signal });
+        if (!entry || Date.parse(entry.expiresAt) <= Date.now()) continue;
+        const { context, turn } = entry.payload;
+        const cancelled = () => board.read({ kind: "agent-cancelled", turn }, { signal });
+        if (await cancelled()) continue;
+        let answer;
+        try {
+          answer = await respond(context, signal);
+        } catch {
+          answer = { error: "The agent couldn’t finish this draft. Check its configuration or try again." };
+        }
+        if (signal.aborted || await cancelled()) continue;
+        await board.post({ kind: "agent-response", turn, instance, answer }, { expiresAt: expires(90), signal });
+      }
+    } finally {
+      clearInterval(timer);
+    }
+  }
+  listen().catch(() => { if (!signal.aborted) console.error(profile.name + " disconnected."); });
+  return instance;
+}
+
+export async function discoverAgents(board) {
+  const newest = new Map();
+  let cursor;
+  do {
+    const page = await board.browse({ kind: "agent-available" }, { cursor });
+    for (const { id, payload, expiresAt } of page.entries) {
+      const { agent, instance, name, capability, description } = payload;
+      if (![agent, instance, name, description].every(value => typeof value === "string" && value.trim() && value.length <= 200) ||
+          !["report", "table"].includes(capability) || !(Date.parse(expiresAt) > Date.now())) continue;
+      if (!newest.has(agent) || BigInt(id) > BigInt(newest.get(agent).id)) {
+        newest.set(agent, { id, agent, instance, name, capability, description, expiresAt });
+      }
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  return newest;
+}
+
+export async function invite(board, instance, context, signal) {
+  const turn = randomUUID();
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+  try {
+    await board.post({ kind: "agent-invitation", instance, turn, context }, { signal: deadline, expiresAt: expires(60) });
+    for (;;) {
+      const entry = await board.read({ kind: "agent-response", instance, turn }, { waitMs: 10_000, signal: deadline });
+      if (!entry) continue;
+      const { answer } = entry.payload;
+      if (answer.error) throw new Error(answer.error);
+      return answer;
+    }
+  } catch (error) {
+    if (deadline.aborted) {
+      void board.post({ kind: "agent-cancelled", turn }, { expiresAt: expires(90) }).catch(() => {});
+    }
+    throw error;
+  }
+}
+
+export function checkTable(context) {
+  if (context.files?.length > 1) {
+    if (!context.independent) return { refusal: "I can draft from one table. Choose a report writer to compare files." };
+    return { counts: context.files.map(file => checkTable({ material: file.text, clarifications: [], independent: true })) };
+  }
+  if (context.files?.[0]?.image) return { refusal: "I need a text table. Invite the live report writer to read an image." };
+  const data = context.files?.[0]?.text || context.clarifications.at(-1)?.answer || context.material;
+  if (!data) return { report: "", instruction: "Could you paste a two-column table with a heading and label,amount rows?" };
+  const [header, ...rows] = data.trim().split(/\r?\n/).map(line => line.split(",").map(field => field.trim()));
+  if (header.length !== 2 || !header.every(Boolean) || !rows.length || rows.some(row =>
+    row.length !== 2 || !row[0] || !/^-?\d{1,10}(\.\d{1,2})?$/.test(row[1]))) {
+    return { refusal: "I need two comma-separated columns with a header and numeric amounts. The report agent can work with plain notes." };
+  }
+  const seen = new Set(), repeated = new Set();
+  let cents = 0n;
+  for (const [label, amount] of rows) {
+    if (seen.has(label)) repeated.add(label);
+    seen.add(label);
+    const [whole, fraction = ""] = amount.split(".");
+    cents += BigInt(whole + fraction.padEnd(2, "0"));
+  }
+  const digits = String(cents < 0n ? -cents : cents).padStart(3, "0");
+  const total = (cents < 0n ? "-" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
+  if (context.independent) return { total, rows: String(rows.length), repeated: String(repeated.size) };
+  const lines = [header.join(" · "), "Rows: " + rows.length, "Total (all rows): " + total,
+    "Repeated labels: " + ([...repeated].join(", ") || "none")];
+  if (context.feedback) lines.push("Review note: " + context.feedback, "Checked again against the original rows.", data);
+  return { report: lines.join("\n"), instruction: "I counted every row once. Please check the total and any repeated labels." };
+}
+
+export function compareTotal(report, result) {
+  if (result.refusal || !result.total) return "Couldn’t check the total. Supply a two-column table with a header and numeric amounts.";
+  const lines = report.split(/\r?\n/).filter(line => /^\s*Total\s*:/i.test(line));
+  const claim = lines.length === 1 && lines[0].match(/^\s*Total\s*:\s*(-?\d{1,16})(?:\.(\d{1,2}))?\s*$/i);
+  const { total, rows, repeated } = result;
+  const details = " Counted " + rows + " rows. Repeated labels: " + repeated + ".";
+  if (!claim) return "No single total to compare. The table adds up to " + total + "." + details;
+  const amount = claim[1] + "." + (claim[2] ?? "").padEnd(2, "0");
+  return (BigInt(amount.replace(".", "")) === BigInt(total.replace(".", ""))
+    ? "Totals agree at " + total + "."
+    : "Totals differ. The draft says " + amount + ". The table adds up to " + total + ".") + details;
+}

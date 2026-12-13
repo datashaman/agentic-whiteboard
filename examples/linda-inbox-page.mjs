@@ -105,7 +105,10 @@ function conversation(run) {
   run.thread.forEach(({ action, at, message, sourceEntryId }, index) => {
     const turn = node("div", null, "turn");
     const heading = node("div", null, "turn-heading");
-    heading.append(node("strong", turns[action] ?? "Workflow update"));
+    const who = run.job?.agentName;
+    const label = who && ["request-review", "question", "replace-report"].includes(action)
+      ? who + (action === "replace-report" ? " · Revised report" : "") : turns[action];
+    heading.append(node("strong", label ?? "Workflow update"));
     if (at) {
       const date = new Date(at);
       const time = node("time", date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
@@ -141,10 +144,14 @@ function card(run, labels, state, kind) {
   article.append(head);
   const inspector = node("details");
   inspector.append(node("summary", "Inspect run"));
+  for (const event of run.job?.events ?? []) inspector.append(node("p", event, "hint"));
   if (run.task) inspector.append(node("p", run.task, "hint"));
   if (run.thread?.length) article.append(conversation(run));
   else if (run.reviewRequest) article.append(node("p", run.reviewRequest, "note"));
   if (run.job) {
+    for (const file of run.job.files ?? []) article.append(previewButton(file));
+    const latest = run.job.reports.at(-1);
+    if (latest?.check) article.append(node("p", "Table checker · " + latest.check, "note"));
     for (const [index, report] of run.job.reports.entries()) {
       const version = node("details");
       version.append(node("summary", "Read report · version " + (index + 1)), node("pre", report.text));
@@ -231,12 +238,123 @@ function card(run, labels, state, kind) {
   return item;
 }
 
+function previewButton(file) {
+  const button = node("button", "Preview @" + file.name);
+  button.type = "button";
+  button.onclick = () => preview(file);
+  return button;
+}
+
+async function preview(file) {
+  get("file-title").textContent = "@" + file.name;
+  get("file-digest").textContent = file.size + " bytes · SHA-256 " + file.sha256;
+  const content = get("file-content");
+  const picture = get("file-image");
+  picture.hidden = true;
+  picture.removeAttribute("src");
+  content.textContent = "Checking file…";
+  const dialog = get("file-dialog");
+  dialog.showModal();
+  const controller = new AbortController();
+  dialog.onclose = () => controller.abort();
+  try {
+    const response = await call("/work", { method: "POST", signal: controller.signal,
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "preview", name: file.name }) });
+    if (!response.ok) throw new Error();
+    const { text, image } = await response.json();
+    if (controller.signal.aborted) return;
+    content.textContent = text ?? "";
+    if (image) {
+      picture.src = image;
+      picture.hidden = false;
+    }
+  } catch {
+    if (!controller.signal.aborted) content.textContent = "Couldn’t verify this file. Check the original upload.";
+  }
+}
+get("close-file").onclick = () => get("file-dialog").close();
+
+function addReference(name) {
+  const goal = get("goal");
+  const value = (goal.value.trimEnd() + " @" + name).trimStart();
+  if (value.length > goal.maxLength) throw new Error("Shorten your goal to add @" + name + ".");
+  goal.value = value;
+  goal.dispatchEvent(new Event("input", { bubbles: true }));
+  get("file-status").textContent = "Remove an @filename from the goal to leave it out of this request.";
+}
+
+function library(files) {
+  const select = get("saved-file");
+  const current = select.value;
+  get("library").hidden = !files.length;
+  select.replaceChildren(...files.map(file => new Option("@" + file.name + " · " + file.size + " bytes", file.name)));
+  if (files.some(file => file.name === current)) select.value = current;
+  get("preview-file").onclick = () => preview(files[select.selectedIndex]);
+  get("insert-file").onclick = () => {
+    try { addReference(select.value); }
+    catch (error) { get("file-status").textContent = error.message; }
+  };
+}
+
+async function uploadFiles(files) {
+  if (busy || !files.length) return;
+  start("Uploading files…");
+  for (const input of compose.elements) input.disabled = true;
+  let last;
+  try {
+    for (const file of files) {
+      if (file.size > 5 * 1024 * 1024) throw new Error("Choose a file up to 5 MiB.");
+      const name = file.name.replace(/\s+/g, "_");
+      const response = await call("/attachments/" + encodeURIComponent(name), { method: "PUT", body: file });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      last = result.name;
+      addReference(result.name);
+    }
+  } catch (error) {
+    get("file-status").textContent = error.message;
+  } finally {
+    get("upload").value = "";
+    await refresh();
+    if (last) get("saved-file").value = last;
+    for (const input of compose.elements) input.disabled = false;
+  }
+}
+
 const compose = get("compose");
+get("upload").onchange = event => uploadFiles([...event.target.files]);
+compose.onpaste = event => {
+  const clipboard = event.clipboardData;
+  const files = [...clipboard.files];
+  const text = clipboard.getData("text/plain");
+  const pasted = extension => "paste-" + crypto.randomUUID().slice(0, 8) + "." + extension;
+  if (files.length) {
+    event.preventDefault();
+    void uploadFiles(files.map(file => {
+      if (!file.name || /^(image|screenshot)\.(png|jpe?g)$/i.test(file.name)) {
+        return new File([file], pasted(file.type === "image/jpeg" ? "jpg" : "png"), { type: file.type });
+      }
+      return file;
+    }));
+  } else if (text && (event.target === get("paste-file") || event.target === get("goal") && text.length > 500)) {
+    event.preventDefault();
+    void uploadFiles([new File([text], pasted("txt"), { type: "text/plain" })]);
+  }
+};
+compose.ondragover = event => {
+  if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+};
+compose.ondrop = event => {
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  void uploadFiles([...event.dataTransfer.files]);
+};
 let requestId = crypto.randomUUID();
 compose.oninput = () => { requestId = crypto.randomUUID(); };
 compose.onsubmit = event => {
   event.preventDefault();
-  void sendWork({ action: "start", id: requestId, goal: get("goal").value.trim(), material: get("material").value });
+  void sendWork({ action: "start", id: requestId, agent: get("agent").value,
+    independent: get("independent").checked, goal: get("goal").value.trim(), material: get("material").value });
 };
 
 async function sendWork(body) {
@@ -251,6 +369,7 @@ async function sendWork(body) {
     else {
       if (body.action === "start") {
         compose.reset();
+        get("file-status").textContent = "";
         get("new-request").open = false;
         requestId = crypto.randomUUID();
       }
@@ -263,11 +382,25 @@ async function sendWork(body) {
   await refresh(outcome);
 }
 
-function pendingCard(job) {
+function choices(select, agents) {
+  const current = select.value;
+  const options = agents.map(agent => new Option(agent.name + " · " + agent.status, agent.id));
+  select.replaceChildren(new Option("Any available match", ""), ...options);
+  if (current && !agents.some(agent => agent.id === current)) select.add(new Option("Offline agent", current));
+  select.value = current;
+}
+
+function pendingCard(job, agents) {
   const item = node("li", null, "card");
-  item.append(node("h3", job.name), node("p", job.error || job.question || "The agent is preparing your report."));
-  const { id, revision, calls } = job;
-  if (job.question) {
+  const { id, revision, calls, controls, hold, agentName } = job;
+  const waiting = agentName ? "Waiting for " + agentName + "." : "Waiting for a matching agent.";
+  const summary = hold === "cancelled" ? "You cancelled this request." :
+    hold === "paused" ? "Work is paused. Resume when you’re ready." :
+    job.refusal || job.error || job.question || (job.checking ? "The table checker is checking the figures." : job.writing ? agentName + " is writing." : waiting);
+  item.append(node("h3", job.name), node("p", summary));
+  for (const file of job.files ?? []) item.append(previewButton(file));
+  if (job.refusal) item.append(node("p", agentName + " declined. You can invite someone else.", "hint"));
+  if (job.question && !hold) {
     const form = node("form");
     const input = node("textarea");
     input.maxLength = 2000;
@@ -279,10 +412,38 @@ function pendingCard(job) {
       void sendWork({ id, revision, action: "answer", answer: input.value.trim() });
     };
     item.append(form);
-  } else if (job.error && job.canRetry) {
+  } else if (!hold && job.error && job.canRetry) {
     const retry = node("button", "Try again");
     retry.onclick = () => sendWork({ id, revision, calls, action: "retry" });
     item.append(retry);
+  }
+  if (controls.length) {
+    const options = node("details");
+    options.open = !!hold || !!job.refusal;
+    options.append(node("summary", "Manage request"));
+    if (controls.includes("assign")) {
+      const row = node("div", null, "controls");
+      const select = node("select");
+      select.setAttribute("aria-label", "Reassign to");
+      choices(select, agents.filter(agent => agent.id !== job.agent && (!job.independent || agent.capability === "report")));
+      const assign = node("button", "Reassign");
+      assign.onclick = () => sendWork({ id, revision, action: "assign", agent: select.value });
+      row.append(select, assign);
+      options.append(row);
+    }
+    const row = node("div", null, "controls");
+    for (const action of controls.filter(item => item !== "assign")) {
+      const label = { pause: "Pause", resume: "Resume", cancel: "Cancel request" }[action];
+      const button = node("button", label, action === "cancel" ? "danger" : "");
+      button.onclick = () => {
+        if (action !== "cancel" || confirm("Cancel this request? You won’t be able to resume it.")) {
+          void sendWork({ id, revision, action });
+        }
+      };
+      row.append(button);
+    }
+    options.append(row);
+    item.append(options);
   }
   return item;
 }
@@ -299,12 +460,34 @@ function render(snapshot) {
       document.querySelector("h1").textContent = "Your workspace";
       document.title = "Linda · Your workspace";
     }
+    library(workspace.files);
+    get("directory").hidden = false;
+    get("agents").replaceChildren(...workspace.agents.map(agent => {
+      const item = node("li", null, "card");
+      const header = node("header");
+      header.append(node("strong", agent.name), node("span", agent.status, "tag"));
+      item.append(header, node("p", agent.description, "hint"));
+      return item;
+    }));
+    const updateChoices = () => {
+      const writers = workspace.agents.filter(agent => !get("independent").checked || agent.capability === "report");
+      const select = get("agent");
+      if (get("independent").checked && workspace.agents.some(agent => agent.id === select.value && agent.capability === "table")) {
+        select.value = "";
+      }
+      choices(select, writers);
+    };
+    get("independent").onchange = updateChoices;
+    updateChoices();
     get("mode").textContent = workspace.live ?
-      "Live · Your request, source text and review feedback go to OpenAI. Up to four calls per request." :
-      "Offline · A sample writer collects your notes. No model calls.";
-    const pending = workspace.jobs.filter(job => job.error || !runs.some(run => run.name === job.name));
+      "The report agent sends referenced files, images, text and feedback to OpenAI when you start. The table checker works locally. Four attempts per request." :
+      "Offline · The report agent collects notes and cannot read images. The table checker calculates totals locally.";
+    const cancelled = workspace.jobs.filter(job => job.hold === "cancelled");
+    get("cancelled").hidden = !cancelled.length;
+    get("cancelled-items").replaceChildren(...cancelled.map(job => pendingCard(job, workspace.agents)));
+    const pending = workspace.jobs.filter(job => job.hold !== "cancelled" && (job.error || !runs.some(run => run.name === job.name)));
     get("pending").hidden = !pending.length;
-    get("pending-items").replaceChildren(...pending.map(pendingCard));
+    get("pending-items").replaceChildren(...pending.map(job => pendingCard(job, workspace.agents)));
     for (const run of runs) {
       run.job = workspace.jobs.find(job => job.name === run.name);
       if (!run.job || !run.thread) continue;
@@ -359,7 +542,7 @@ async function checkReplies() {
     if (!response.ok) throw new Error();
     const snapshot = await response.json();
     if (!idle() || previous.signature === JSON.stringify(snapshot)) return;
-    if (get("queues").querySelector("details[open], :focus") || get("delegation").querySelector("input:focus")) {
+    if (get("queues").querySelector("details[open]:not(#pending details), :focus") || get("delegation").querySelector("input:focus")) {
       message("New activity is waiting. Choose Refresh to see it.");
       return;
     }
@@ -388,6 +571,7 @@ async function refresh(outcome) {
     const response = await call("/inbox");
     if ([401, 403].includes(response.status)) {
       refreshError = "Open the original inbox link to connect.";
+      get("directory").hidden = true;
       get("new-request").hidden = true;
       get("queues").hidden = true;
       get("unavailable").hidden = true;

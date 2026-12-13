@@ -116,3 +116,20 @@ summary { width: fit-content; padding-block: .55rem; cursor: pointer; color: var
 #compose label:first-child { font-size: 1.2rem; }
 #compose textarea, #pending textarea { margin-block: .5rem 1rem; }
 .card pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: var(--wall); }
+
+#directory { margin-bottom: 1rem; }
+select { font: inherit; color: inherit; background: var(--paper); padding: .6rem; border: 1px solid var(--edge); border-radius: .45rem; width: 100%; min-width: 0; }
+#compose select { margin-block: .5rem 1rem; }
+#pending .controls select { flex: 1 1 12rem; }
+#pending .controls button { max-width: 100%; }
+
+.check-total { display: flex; align-items: center; gap: .6rem; }
+.check-total input { width: 1.1rem; min-height: 1.1rem; flex-shrink: 0; }
+
+#drop-files { border: 1px dashed var(--accent); border-radius: .6rem; padding: .8rem; margin-block-end: 1rem; }
+#upload { min-width: 0; border: 0; padding-inline: 0; background: transparent; }
+#library { margin-block-start: .8rem; }
+#library .controls { margin: 0; }
+#file-status:not(:empty) { margin-top: .6rem; color: var(--accent-dark); }
+#file-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+#file-image { max-width: 100%; max-height: 60vh; }
