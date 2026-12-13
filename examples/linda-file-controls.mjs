@@ -8,6 +8,9 @@ const decision = (role, inputs = [], options = {}) => ({ role, inputs, keyed: tr
 const operator = inputs => decision("operator", inputs, { whilePublishing: true });
 const controls = {
   "request-review": decision("requester", [field("instruction", true)], { publish: false }),
+  "accept-duty": decision("approver", [], { publish: false }),
+  "decline-duty": decision("approver", [field("reason")]),
+  "escalate-duty": decision("approver", [field("reason", true)]),
   confirm: decision("approver", [field("note")], { prepare: true }),
   decline: decision("external", [field("reason")]),
   "request-changes": decision("approver", [field("reason", true)]),
@@ -40,7 +43,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       sha256 TEXT NOT NULL, confirmation TEXT, acceptance_id TEXT
     );
     CREATE TABLE IF NOT EXISTS file_review_request (
-      id TEXT PRIMARY KEY, instruction TEXT NOT NULL
+      id TEXT PRIMARY KEY, instruction TEXT NOT NULL, disposition TEXT
     );
     CREATE TABLE IF NOT EXISTS file_controls (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), original_source TEXT NOT NULL, hold TEXT, reason TEXT,
@@ -56,6 +59,9 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
   if (!db.prepare("PRAGMA table_info(file_controls)").all().some(column => column.name === "handoff_input")) {
     db.exec("ALTER TABLE file_controls ADD COLUMN handoff_input TEXT");
+  }
+  if (!db.prepare("PRAGMA table_info(file_review_request)").all().some(column => column.name === "disposition")) {
+    db.exec("ALTER TABLE file_review_request ADD COLUMN disposition TEXT");
   }
   const inspect = uri => readReport(uri, board.url, boardToken);
   const artifact = run => ({ uri: run.report, sha256: run.sha256 });
@@ -92,7 +98,8 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     };
   }
 
-  const reviewRequest = db.prepare("SELECT instruction FROM file_review_request WHERE id = ?");
+  const reviewRequest = db.prepare("SELECT instruction, disposition FROM file_review_request WHERE id = ?");
+  const setDutyDisposition = db.prepare("UPDATE file_review_request SET disposition = ? WHERE id = ?");
   const clearDisposition = () => db.exec("UPDATE file_controls SET disposition = NULL WHERE singleton = 1");
   const eventEntry = db.prepare("SELECT board_entry_id FROM file_control_events WHERE id = ?");
   const outstandingEvent = db.prepare("SELECT id, payload FROM file_control_events WHERE board_entry_id IS NULL ORDER BY rowid LIMIT 1");
@@ -101,11 +108,17 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   // While paused, the latest intervention is the pause or concern that opened this hold.
   const lastIntervention = db.prepare("SELECT id FROM file_control_events ORDER BY rowid DESC LIMIT 1");
 
-  function current() {
+  function current(dutyExpiration) {
     const run = readRun.get();
     const state = readControls.get();
     const request = reviewRequest.get(run.id);
+    const expires = dutyExpiration(run.id);
+    const expired = expires !== undefined && expires <= Date.now();
+    const disposition = request?.disposition ?? (expires ? "delegated" : state.disposition ?? "pending");
+    const dutyDisposition = !request || run.confirmation || state.changes ? null :
+      disposition === "delegated" && expired ? "expired" : disposition;
     const complete = state.handoff_entry_id || (!requester && run.acceptance_id);
+    const activityPending = Boolean(outstandingEvent.get());
     const available = [];
     if (!state.hold && !complete) {
       if (state.changes) available.push("replace-report");
@@ -114,17 +127,22 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       else {
         available.push("confirm", "decline", "request-changes", "raise-concern");
         if (requester && !request) available.push("request-review");
+        if (dutyDisposition === "pending") available.push("accept-duty", "decline-duty");
+        if (request) available.push("escalate-duty");
       }
       available.push("pause", "stop");
     } else if (state.hold === "paused") available.push("resume", "stop");
-    if (outstandingEvent.get()) available.push("sync-activity");
+    if (activityPending) available.push("sync-activity");
 
     return {
-      roundId: run.id, report: artifact(run), boardUrl: run.board, sourceEntryId: run.source_id, acceptanceEntryId: run.acceptance_id,
+      roundId: run.id, task: run.task, report: artifact(run), boardUrl: run.board, sourceEntryId: run.source_id,
+      acceptanceEntryId: run.acceptance_id,
       handoffEntryId: state.handoff_entry_id,
       handoff: state.handoff_entry_id ? "published" : state.handoff_started ? "outcome-unknown" :
         state.handoff_requested ? "pending" : "not-started",
       reviewRequest: request?.instruction, disposition: state.disposition,
+      dutyDisposition, activityPending,
+      activeDelegation: expires && !expired && available.includes("confirm") ? { expiresAt: new Date(expires).toISOString() } : null,
       replacementEntryId: run.source_id !== state.original_source ? run.source_id : undefined,
       holdReason: state.reason, changesReason: state.changes,
       status: state.hold ?? (state.changes ? "changes-requested" : state.handoff_entry_id ? "completed" :
@@ -164,7 +182,11 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     const run = readRun.get();
     const receipt = { sourceEntryId: run.source_id };
     if (action === "request-review") {
-      db.prepare("INSERT INTO file_review_request VALUES (?, ?)").run(run.id, input.instruction);
+      db.prepare("INSERT INTO file_review_request (id, instruction) VALUES (?, ?)").run(run.id, input.instruction);
+      return receipt;
+    }
+    if (action === "accept-duty") {
+      setDutyDisposition.run("accepted", run.id);
       return receipt;
     }
     if (action === "confirm") {
@@ -181,8 +203,11 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         .run(handoffInput(run, schemas["handoff-ready"]));
       return receipt;
     }
+    if (action === "decline-duty") action = "decline";
+    if (action === "escalate-duty") action = "raise-concern";
     switch (action) {
       case "decline":
+        setDutyDisposition.run("declined", run.id);
         db.exec("UPDATE file_controls SET disposition = 'declined' WHERE singleton = 1");
         break;
       case "request-changes":
@@ -197,6 +222,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       case "raise-concern":
       case "pause":
       case "stop":
+        if (action === "raise-concern") setDutyDisposition.run("escalated", run.id);
         db.prepare("UPDATE file_controls SET hold = ?, reason = ? WHERE singleton = 1")
           .run(action === "stop" ? "stopped" : "paused", input.reason);
         break;
@@ -268,6 +294,9 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     boardToken, requester, port, current, prepare, apply, publish, publication, report, delegatedAction: "confirm",
     dutyAlternatives: ["decline", "request-changes", "raise-concern"],
     definitions: { ...controls, "replace-report": decision(requester ? "requester" : "approver", [field("entryId", true)], { prepare: true }) },
-    onDelegate: clearDisposition,
+    onDelegate: () => {
+      setDutyDisposition.run("delegated", readRun.get().id);
+      clearDisposition();
+    },
   });
 }

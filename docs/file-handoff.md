@@ -144,7 +144,16 @@ export LINDA_ACTION_URL='http://127.0.0.1:8082'
 node examples/linda-report-agent.mjs request 'Check that the report matches the draft.'
 ```
 
-In the approver terminal, read `/run` with the approver credential. Copy the `reviewRequest` instruction and follow the `delegate` offer with that instruction. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. The complete link grants access to that duty for one hour.
+Read `/run` with the approver credential to see the `reviewRequest` instruction and the current `dutyDisposition`. Follow the offers in that response.
+
+| Response | What happens next |
+| --- | --- |
+| **Accept duty** (`accept-duty`) | The coordinator records that the approver took responsibility. The report still awaits a separate confirmation. |
+| **Decline duty** (`decline-duty`) | The coordinator records the decline. An optional `reason` stays in the coordinator database. The approver can issue another invitation. |
+| **Delegate** (`delegate`) | Send the `instruction` for the participant. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. |
+| **Escalate duty** (`escalate-duty`) | Send a `reason` to pause the run. An operator can resume or stop it. |
+
+Accept, decline and escalate require an `Idempotency-Key`. Repeating the same action and inputs with the same key returns the saved receipt. A delegation link grants access to a single response for one hour. While it is usable, `activeDelegation.expiresAt` shows when it expires. Issuing a replacement invitation cancels the previous unused link.
 
 The participant opens the page, inspects the report, and chooses a response. The page displays the SHA-256 fingerprint and downloads only bytes that match it. The page displays a receipt after the response. Repeating the same action with the same idempotency key and inputs returns the saved decision while the duty token is valid. HTTP 202 means its board entry is still pending. After publication, HTTP 200 includes the `acceptanceEntryId` for confirmation or the `eventEntryId` for another duty response. Use the operator’s Retry or Sync activity offer to finish a pending publication.
 
