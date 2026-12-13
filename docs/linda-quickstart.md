@@ -4,7 +4,7 @@ We’ll post a draft, stop a writer just after it takes the work, and recover th
 
 ## Start a board
 
-Download the `whiteboard-linda-<os>-<arch>` artifact for your machine from a successful [Standalone binaries run](https://github.com/datashaman/agentic-whiteboard/actions/workflows/standalone.yml). Extract the artifact, then put its `whiteboard-linda.tar.gz` in an empty working directory. For the workers, you’ll also need a checkout of this repository and Node.js 22 or later.
+Download the `whiteboard-linda-<os>-<arch>` artifact for your machine from a successful [Standalone binaries run](https://github.com/datashaman/agentic-whiteboard/actions/workflows/standalone.yml). Extract the artifact, then put its `whiteboard-linda.tar.gz` in an empty working directory. For the workers, you’ll also need a checkout of this repository and Node.js 24 or later.
 
 From the working directory, unpack the executable, create a board, and issue four tokens. On Windows, run the commands in Git Bash with `whiteboard-linda.exe` as the executable.
 

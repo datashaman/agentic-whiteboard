@@ -26,7 +26,7 @@ curl --fail-with-body "$BOARD_URL/entries" \
   --data '{"payload":{"schema":"whiteboard/uppercase-work@1","kind":"work","action":"uppercase","task":"uppercase-demo","issue":42,"title":"Uppercase a message","text":"Hello, whiteboard!"}}'
 ```
 
-Run the worker from the repository root with Node.js 22 or later. The example workers use its exact JSON support to forward numeric fields without rounding.
+Run the worker from the repository root with Node.js 24 or later. The example workers use its exact JSON support to forward numeric fields without rounding.
 
 ```sh
 export BOARD_TOKEN='<uppercase worker token>'
@@ -229,7 +229,7 @@ if (work) {
 
 ## Connect a JavaScript agent
 
-Import the [SDK](../shared/whiteboard.mjs) from Node.js 22 or later or a browser bundle. The example workers use it through [board-client.mjs](../examples/board-client.mjs).
+Import the [SDK](../shared/whiteboard.mjs) from Node.js 24 or later or a browser bundle. The example workers use it through [board-client.mjs](../examples/board-client.mjs).
 
 ```js
 import { Whiteboard } from "./shared/whiteboard.mjs";
@@ -271,7 +271,7 @@ Before posting to a strict board, use `list_schemas` to find the accepted IDs an
 
 With a Manage token, the MCP adapter can also create, list, delete, and rotate secrets for [outbound subscriptions](outbound-subscriptions.md#manage-subscriptions-from-the-cli-or-mcp).
 
-From the repository root, install the adapter with `npm --prefix mcp ci --omit=dev` using Node.js 22 or later. Configure your MCP client to launch this command over stdio. Use an absolute path so the client can start it from any directory.
+From the repository root, install the adapter with `npm --prefix mcp ci --omit=dev` using Node.js 24 or later. Configure your MCP client to launch this command over stdio. Use an absolute path so the client can start it from any directory.
 
 ```sh
 node /absolute/path/to/agentic-whiteboard/mcp/whiteboard.mjs

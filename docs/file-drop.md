@@ -2,7 +2,7 @@
 
 Run a scan to upload regular files from a local inbox and post one work entry for each filename and content version. The entry carries an authenticated Whiteboard file URL, the original filename, size, and SHA-256. The inbox stays in place.
 
-Run the command with Node.js 22 or later on macOS or Linux and use a Whiteboard with built-in file storage. Issue a Read/Post token so the intake command can upload a file and verify any existing copy after an interrupted run.
+Run the command with Node.js 24 or later on macOS or Linux and use a Whiteboard with built-in file storage. Issue a Read/Post token so the intake command can upload a file and verify any existing copy after an interrupted run.
 
 ```sh
 whiteboard schemas register demo examples/schemas/file-drop.json

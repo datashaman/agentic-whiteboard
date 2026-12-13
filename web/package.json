@@ -2,6 +2,7 @@
   "name": "agentic-whiteboard-web",
   "private": true,
   "type": "module",
+  "engines": { "node": ">=24" },
   "scripts": {
     "build": "npm run typecheck && node build.mjs",
     "test": "node --test board-view.test.mjs fields.test.mjs ../shared/whiteboard.test.mjs ../adapters/github-issues.test.mjs ../examples/github-review-event.test.mjs ../examples/pr-review-checkout.test.mjs ../examples/publication-schemas.test.mjs",

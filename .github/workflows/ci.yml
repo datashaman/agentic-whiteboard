@@ -41,17 +41,17 @@ jobs:
     env:
       TEST_DATABASE_URL: &database postgresql://whiteboard:whiteboard@127.0.0.1:5432/whiteboard_test?sslmode=disable
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           # Keep race-instrumented dependencies separate from release builds.
           cache-dependency-path: |
             go.mod
             go.sum
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
       - name: Vet Go packages
         if: matrix.profile == 'standard'
         run: go vet ./...
@@ -64,14 +64,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - &node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: |
             web/package-lock.json
@@ -87,7 +87,7 @@ jobs:
           go build -o dist/server .
           CGO_ENABLED=0 go build -tags bundled -o dist/whiteboard .
           CGO_ENABLED=0 go build -tags bundled,linda -o dist/whiteboard-linda .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: test-build
           path: |
@@ -113,10 +113,10 @@ jobs:
     services:
       postgres: *postgres
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - *node
       - &download
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: test-build
       - name: Install browser and file handoff dependencies
@@ -140,7 +140,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - *node
       - *download
       - name: Test bundled standalone handoffs and restore

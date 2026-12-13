@@ -51,7 +51,7 @@ The server sends JSON with `board`, `deliveryId`, and `entry`. The `entry` conta
 
 Respond with 2xx after durably accepting the delivery. Use `deliveryId` as the deduplication key. One entry can match several subscriptions and each gets its own delivery ID. Retries keep the same ID.
 
-The [example receiver](../examples/outbound-webhook-receiver.mjs) uses Node.js 22 or later and stores verified requests in a local SQLite inbox. A duplicate receives the same 204 response without adding another inbox row. Run it behind your public HTTPS reverse proxy and consume its `inbox` table from your relay.
+The [example receiver](../examples/outbound-webhook-receiver.mjs) uses Node.js 24 or later and stores verified requests in a local SQLite inbox. A duplicate receives the same 204 response without adding another inbox row. Run it behind your public HTTPS reverse proxy and consume its `inbox` table from your relay.
 
 ```sh
 WHITEBOARD_WEBHOOK_SECRET="$SUBSCRIPTION_SECRET" node examples/outbound-webhook-receiver.mjs

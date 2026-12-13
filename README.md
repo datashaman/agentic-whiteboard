@@ -92,7 +92,7 @@ Opening the report in a browser requires trusting the local filestore certificat
 
 ## Run from source with PostgreSQL
 
-You need Go 1.27.4 or later and PostgreSQL for the service, plus Node.js 22 or later to build the optional browser client or run the examples. Use a browser with `JSON.rawJSON()` for exact JSON numbers, such as Chrome or Edge 114 or later, Firefox 135 or later, or Safari 18.4 or later.
+You need Go 1.27.4 or later and PostgreSQL for the service, plus Node.js 24 or later to build the optional browser client or run the examples. Use a browser with `JSON.rawJSON()` for exact JSON numbers, such as Chrome or Edge 114 or later, Firefox 135 or later, or Safari 18.4 or later.
 
 ```sh
 createdb agentic_whiteboard
@@ -168,7 +168,7 @@ Use the [nginx Gate example](docs/schemas-and-gateway.md#run-a-gate-locally) to 
 
 Use the [local MCP adapter](docs/worker-integration.md#connect-an-mcp-client) to read, browse, and post entries and open board files from an MCP-compatible client.
 
-JavaScript agents can use the [SDK](shared/whiteboard.mjs) in Node.js 22 or later or a browser bundle. It manages idempotency keys, resends a lost reply once, extends timeouts for long-polls, and keeps JSON numbers exact. [Types](shared/whiteboard.d.mts) ship alongside it. Other languages call the HTTP API below.
+JavaScript agents can use the [SDK](shared/whiteboard.mjs) in Node.js 24 or later or a browser bundle. It manages idempotency keys, resends a lost reply once, extends timeouts for long-polls, and keeps JSON numbers exact. [Types](shared/whiteboard.d.mts) ship alongside it. Other languages call the HTTP API below.
 
 The [managed draft review](docs/managed-draft-review.md) shows how to submit a draft in the browser, run separate writer and reviewer processes, recover an expired claim, and approve a stored revision.
 

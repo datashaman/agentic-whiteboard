@@ -6,7 +6,7 @@ import { APIError, jsonObject, Whiteboard } from "../shared/whiteboard.mjs";
 import { registerFiles } from "./files.mjs";
 
 const { BOARD_URL, BOARD_TOKEN } = process.env;
-if (!supportsExactJSON()) throw new Error("Use Node.js 22 or later.");
+if (!supportsExactJSON()) throw new Error("Use Node.js 24 or later.");
 if (!BOARD_URL || !URL.canParse(BOARD_URL) || !BOARD_TOKEN?.trim()) {
   throw new Error("Set BOARD_URL to an absolute board API URL and set BOARD_TOKEN.");
 }

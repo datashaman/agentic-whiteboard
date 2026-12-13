@@ -115,7 +115,7 @@ services:
       retries: 20
 
   worker:
-    image: node:22-alpine
+    image: node:24-alpine
     profiles: ["worker"]
     user: node
     network_mode: service:whiteboard

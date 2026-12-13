@@ -1,4 +1,4 @@
-// JavaScript client for the whiteboard API. Runs unchanged in browsers and Node.js 22 or later.
+// JavaScript client for the whiteboard API. Runs unchanged in browsers and Node.js 24 or later.
 // Types live in whiteboard.d.mts.
 import { parseExactJSON } from './exact-json.mjs';
 
@@ -26,7 +26,7 @@ export function jsonObject(input) {
   return input.trim();
 }
 
-const unsupported = 'This runtime cannot preserve exact JSON numbers. Use Node.js 22 or later, or update your browser.';
+const unsupported = 'This runtime cannot preserve exact JSON numbers. Use Node.js 24 or later, or update your browser.';
 
 function checkedURL(url) {
   let parsed;

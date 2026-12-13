@@ -7,7 +7,7 @@ whiteboard schemas register demo examples/schemas/linear-issue-triage.json
 whiteboard access issue demo "Linear triage" post
 ```
 
-With Node.js 22 or later, set `BOARD_URL` to the board API URL and `BOARD_TOKEN` to the issued token. Set `LINEAR_TEAM_ID` and `LINEAR_LABEL_ID` to the UUIDs of the team and triage label, and `LINEAR_WEBHOOK_SECRET` to the webhook's signing secret.
+With Node.js 24 or later, set `BOARD_URL` to the board API URL and `BOARD_TOKEN` to the issued token. Set `LINEAR_TEAM_ID` and `LINEAR_LABEL_ID` to the UUIDs of the team and triage label, and `LINEAR_WEBHOOK_SECRET` to the webhook's signing secret.
 
 ```sh
 node examples/linear-listener.mjs
