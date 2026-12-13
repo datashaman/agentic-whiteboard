@@ -18,7 +18,7 @@ export async function serveAgent(board, profile, respond, signal) {
         if (await cancelled()) continue;
         let answer;
         try {
-          answer = await respond(context, signal);
+          answer = await respond(context, signal, turn);
         } catch {
           answer = { error: "The agent couldn’t finish this draft. Check its configuration or try again." };
         }
@@ -51,8 +51,7 @@ export async function discoverAgents(board) {
   return newest;
 }
 
-export async function invite(board, instance, context, signal) {
-  const turn = randomUUID();
+export async function invite(board, instance, context, signal, turn = randomUUID()) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
   try {
     await board.post({ kind: "agent-invitation", instance, turn, context }, { signal: deadline, expiresAt: expires(60) });

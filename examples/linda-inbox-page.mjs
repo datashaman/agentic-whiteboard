@@ -166,6 +166,10 @@ function card(run, labels, state, kind) {
   else if (run.reviewRequest) article.append(node("p", run.reviewRequest, "note"));
   if (run.job) {
     for (const file of run.job.files ?? []) article.append(previewButton(file));
+    if (run.job.permission && !["completed", "stopped"].includes(run.status) &&
+        (run.status === "changes-requested" || ["once", "request"].includes(run.job.permission.scope))) {
+      article.append(permissionPanel(run.job));
+    }
     const latest = run.job.reports.at(-1);
     if (run.job.dispute && run.status === "changes-requested" && !run.publishing) article.append(disagreement(run.job));
     if (latest?.check && !run.job.dialogue) article.append(node("p", "Table checker · " + latest.check, "note"));
@@ -371,7 +375,7 @@ compose.oninput = () => { requestId = crypto.randomUUID(); };
 compose.onsubmit = event => {
   event.preventDefault();
   void sendWork({ action: "start", id: requestId, agent: get("agent").value,
-    independent: get("independent").checked, goal: get("goal").value.trim(), material: get("material").value });
+    localOnly: get("local-only").checked, independent: get("independent").checked, goal: get("goal").value.trim(), material: get("material").value });
 };
 
 async function sendWork(body) {
@@ -407,6 +411,37 @@ function choices(select, agents) {
   select.value = current;
 }
 
+function permissionPanel(job) {
+  const { scope, label } = job.permission;
+  const panel = node("section", null, "permission");
+  const row = node("div", null, "controls");
+  function choice(action, text) {
+    const button = node("button", text);
+    button.type = "button";
+    button.onclick = () => sendWork({ id: job.id, revision: job.revision, action });
+    row.append(button);
+  }
+  if (scope === "ask") {
+    const purpose = job.reports.length || job.dispute ? "revise the report" : "draft the report";
+    panel.append(node("strong", "May I share this with " + label + " to " + purpose + "?"));
+    panel.append(node("p", "This includes your goal, source text, answers, earlier draft and feedback when available."));
+    if (job.files?.length) panel.append(node("p", "Files and their contents · " + job.files.map(file => "@" + file.name).join(", ")));
+    panel.append(node("p", "Request access covers later answers and revisions with this recipient. You can revoke it.", "hint"));
+    choice("once", "Allow once");
+    choice("request", "Allow for this request");
+    choice("deny", "Don’t share");
+  } else if (scope === "denied") {
+    panel.append(node("strong", "Sharing with " + label + " was declined. Work is on hold."));
+    choice("reconsider", "Reconsider");
+  } else {
+    panel.append(node("p", "Sharing with " + label + (scope === "once" ? " for one attempt." : " for this request.")));
+    panel.append(node("p", "Revoking prevents future sends. It cannot recall data already sent.", "hint"));
+    choice("revoke", "Revoke permission");
+  }
+  panel.append(row);
+  return panel;
+}
+
 function disagreement(job) {
   const form = node("form", null, "disagreement");
   const draft = node("details");
@@ -434,12 +469,18 @@ function disagreement(job) {
 function pendingCard(job, agents) {
   const item = node("li", null, "card");
   const { id, revision, calls, controls, hold, agentName } = job;
-  const waiting = agentName ? "Waiting for " + agentName + "." : "Waiting for a matching agent.";
+  const waiting = ["ask", "denied"].includes(job.permission?.scope) ? "Waiting for your decision." : agentName ? "Waiting for " + agentName + "." : "Waiting for a matching agent.";
   const summary = hold === "cancelled" ? "You cancelled this request." :
     hold === "paused" ? "Work is paused. Resume when you’re ready." :
     job.refusal || job.error || job.question || (job.dispute ? "The totals disagree." : job.checking ? "The table checker is checking the figures." : job.writing ? agentName + " is writing." : waiting);
   item.append(node("h3", job.name), node("p", summary));
   for (const file of job.files ?? []) item.append(previewButton(file));
+  if (job.permission && (!hold || ["once", "request"].includes(job.permission.scope))) item.append(permissionPanel(job));
+  if (job.events?.length) {
+    const history = node("details");
+    history.append(node("summary", "Request history"), ...job.events.map(event => node("p", event, "hint")));
+    item.append(history);
+  }
   if (job.dialogue?.length) item.append(conversation({ job, thread: sharedThread(job) }));
   if (job.dispute && !hold) item.append(disagreement(job));
   if (job.refusal) item.append(node("p", agentName + " declined. You can invite someone else.", "hint"));
@@ -468,7 +509,7 @@ function pendingCard(job, agents) {
       const row = node("div", null, "controls");
       const select = node("select");
       select.setAttribute("aria-label", "Reassign to");
-      choices(select, agents.filter(agent => agent.id !== job.agent && (!job.independent || agent.capability === "report")));
+      choices(select, agents.filter(agent => agent.id !== job.agent && (!job.localOnly || agent.local) && (!job.independent || agent.capability === "report")));
       const assign = node("button", "Reassign");
       assign.onclick = () => sendWork({ id, revision, action: "assign", agent: select.value });
       row.append(select, assign);
@@ -513,18 +554,19 @@ function render(snapshot) {
       return item;
     }));
     const updateChoices = () => {
-      const writers = workspace.agents.filter(agent => !get("independent").checked || agent.capability === "report");
+      const writers = workspace.agents.filter(agent => (!get("local-only").checked || agent.local) &&
+        (!get("independent").checked || agent.capability === "report"));
       const select = get("agent");
-      if (get("independent").checked && workspace.agents.some(agent => agent.id === select.value && agent.capability === "table")) {
+      if (workspace.agents.some(agent => agent.id === select.value && !writers.includes(agent))) {
         select.value = "";
       }
       choices(select, writers);
     };
-    get("independent").onchange = updateChoices;
+    get("independent").onchange = get("local-only").onchange = updateChoices;
     updateChoices();
-    get("mode").textContent = workspace.live ?
-      "The report agent sends referenced files, images, text and feedback to OpenAI when you start. The table checker works locally. Four attempts per request." :
-      "Offline · The report agent collects notes and cannot read images. The table checker calculates totals locally.";
+    get("mode").textContent = (workspace.live ? "The live report agent asks before sending to OpenAI. " :
+      "The offline report agent collects notes and cannot read images. ") +
+      "Connected workers require consent. Anyone with board read access can already read board files and entries.";
     const cancelled = workspace.jobs.filter(job => job.hold === "cancelled");
     get("cancelled").hidden = !cancelled.length;
     get("cancelled-items").replaceChildren(...cancelled.map(job => pendingCard(job, workspace.agents)));

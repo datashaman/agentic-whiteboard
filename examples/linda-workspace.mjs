@@ -15,6 +15,7 @@ import { writeReport } from "./linda-report-worker.mjs";
 import { requesterClient } from "./linda-requester.mjs";
 import { checkTable, compareTotals, consultingWriter, totalFormat, discoverAgents, invite, serveAgent } from "./linda-agents.mjs";
 import { attachments, imageLimit, references, readSource, sourcesNote, withSources } from "./linda-attachments.mjs";
+import { destination, permits, liveTurns } from "./linda-permissions.mjs";
 import { openAIReport } from "./openai-report.mjs";
 
 const [binary, ...args] = process.argv.slice(2);
@@ -118,14 +119,28 @@ function status(agent) {
   return occupied.has(agent.agent) ? "busy" : "available";
 }
 
+const authorizedTurns = liveTurns();
+const recipient = agent => destination(agent, { writer: writerInstance, offline: offlineInstance, table: tableInstance, live });
+
+function canSend(job, agent) {
+  const target = recipient(agent);
+  if (job.localOnly && target) throw new Error("This request is limited to local workers. Choose a local agent.");
+  if (permits(job.permission, target)) return true;
+  job.permission = { ...target, scope: "ask" };
+  job.version++;
+  save(job);
+  return false;
+}
+
 function chooseAgent(job) {
   if (job.agent) return agents.get(job.agent);
-  const candidates = [...agents.values()].filter(agent => status(agent) === "available");
+  const candidates = [...agents.values()].filter(agent => status(agent) === "available" && (!job.localOnly || !recipient(agent)));
   if (!job.independent && /total|sum\b|repeat|duplicate/i.test(job.goal) && (job.files?.length === 1 && /\.csv$/i.test(job.files[0].name) || !job.files?.length && /^[^,\n]+,[^,\n]+\r?\n/.test(job.material))) {
     const checker = candidates.find(agent => agent.capability === "table");
     if (checker) return checker;
   }
-  return candidates.find(agent => agent.capability === "report");
+  return candidates.find(agent => agent.agent === (job.localOnly && live ? "offline" : "writer") && agent.capability === "report")
+    ?? candidates.find(agent => agent.capability === "report");
 }
 
 async function advance(job, signal) {
@@ -158,6 +173,7 @@ async function advance(job, signal) {
       job.agent = agent.agent;
       save(job);
     }
+    if (!canSend(job, agent)) return;
     const request = await human.post({ kind: "report-request", task: job.goal, material: job.material,
       clarifications: job.clarifications, agent: job.agent, ...(job.files?.length && { files: job.files }) }, { key: job.id + ":assignment:" + job.version + ":" + turn, signal });
     signal.throwIfAborted();
@@ -174,6 +190,7 @@ async function draft(job, round, signal, requester) {
   if (job.independent && agent && (agent.capability !== "report" || agent.instance === tableInstance || agent.agent === "table")) {
     throw new Error("Choose a separate report writer.");
   }
+  if (agent && !canSend(job, agent)) return;
   if (agent) occupied.set(agent.agent, job.id);
   try {
     await produce(job, round, agent, signal, requester);
@@ -192,11 +209,21 @@ async function produce(job, round, agent, signal, requester) {
   const key = job.pending?.round === round ? job.pending.key : randomUUID();
   const write = async context => {
     if (job.calls >= 4) throw new Error("This request has reached its four-call limit.");
+    signal.throwIfAborted();
+    const target = recipient(agent);
+    if (target) {
+      if (!permits(job.permission, target)) throw new Error("Permission changed. Try again.");
+      const once = job.permission.scope === "once";
+      if (once) delete job.permission;
+      job.events.push("Attempt " + (job.calls + 1) + " to " + target.label + (once ? " used one-time consent." : " used request consent."));
+    }
     job.calls++;
     // Persist before the network call. Restarting must not silently buy another generation.
     job.error = "Writing was interrupted. Try again to start another draft.";
     save(job);
-    const answer = await invite(human, agent.instance, context, signal);
+    const turn = randomUUID();
+    const send = () => invite(human, agent.instance, context, signal, turn);
+    const answer = target?.key === "openai" ? await authorizedTurns.send(turn, context, signal, send) : await send();
     signal.throwIfAborted();
     if (typeof answer.refusal === "string" && answer.refusal.trim()) {
       if (job.source) throw new Error(answer.refusal);
@@ -304,6 +331,7 @@ async function produce(job, round, agent, signal, requester) {
 
 const running = new Map();
 async function tick(job) {
+  if (["ask", "denied"].includes(job.permission?.scope)) return;
   if (running.has(job.id) || job.dispute || job.error || job.question || job.refusal || job.hold || stopping.signal.aborted) return;
   const controller = new AbortController();
   running.set(job.id, controller);
@@ -326,10 +354,10 @@ function earlyControls(job) {
 
 function view() {
   return { live, files, agents: [...agents.values()].map(agent => ({
-    id: agent.agent, capability: agent.capability, name: agent.name, description: agent.description, status: status(agent),
+    local: !recipient(agent), id: agent.agent, capability: agent.capability, name: agent.name, description: agent.description, status: status(agent),
   })), jobs: jobs.map(job => ({
     id: job.id, name: job.name, files: job.files, goal: job.goal, clarifications: job.clarifications,
-    dialogue: job.dialogue, dispute: job.dispute?.output.report,
+    localOnly: job.localOnly, permission: job.permission, dialogue: job.dialogue, dispute: job.dispute?.output.report,
     question: job.question, error: running.has(job.id) ? undefined : job.error,
     calls: job.calls, canRetry: job.calls < 4 || !!job.pending || !!job.unchecked, reports: job.reports, revision: job.version,
     independent: job.independent, checking: !!job.unchecked,
@@ -354,6 +382,8 @@ async function submit(input, json) {
   if (independent && target && agents.get(target).capability !== "report") {
     return json(400, { error: "Choose a report writer for an independent check." });
   }
+  const localOnly = input.action === "start" ? input.localOnly === true : job?.localOnly;
+  if (localOnly && target && recipient(agents.get(target))) return json(400, { error: "Choose a local agent." });
   if (input.action === "start") {
     if (!valid(input.goal) || !input.goal.trim() || input.goal.length > 500 ||
         !valid(input.material) || Buffer.byteLength(input.material) > 12000) {
@@ -368,19 +398,29 @@ async function submit(input, json) {
     if (selected.reduce((sum, file) => sum + (file.image ? file.size : 0), 0) > imageLimit) {
       return json(400, { error: "Use up to 5 MiB of images per request." });
     }
-    if (job) return job.goal === input.goal && job.material === input.material && job.invited === target && !!job.independent === independent
+    if (job) return job.goal === input.goal && job.material === input.material && job.invited === target && !!job.localOnly === localOnly && !!job.independent === independent
       ? json(200, { id: job.id }) : json(409, { error: "This request ID is already in use." });
     job = { id: input.id, name: "#" + (jobs.length + 1) + " " + (input.goal.length > 80 ? input.goal.slice(0, 79) + "…" : input.goal),
-      version: 0, independent, files: selected, invited: target, agent: target, events: [],
+      version: 0, localOnly, independent, files: selected, invited: target, agent: target, events: [],
       goal: input.goal, material: input.material, calls: 0, clarifications: [], reports: [],
       credentials: { requester: secret(), approver: secret(), operator: secret() } };
     jobs.push(job);
   } else {
     if (!job || input.revision !== job.version || job.hold === "cancelled") return json(409, { error: "Refresh this request." });
-    if (earlyControls(job).includes(input.action)) {
+    const permission = job.permission;
+    if (input.action === "revoke" && ["once", "request"].includes(permission?.scope)) {
+      job.events.push("You revoked permission for " + permission.label + ".");
+      delete job.permission;
+      // Stop an outstanding dispatch, but let cached drafts finish local checks and publication.
+      if (running.has(job.id) && !job.pending && !job.unchecked && occupied.get(job.agent) === job.id) {
+        running.get(job.id).abort();
+        job.error = "Permission revoked. A call already sent may still finish. Retry to ask again.";
+      }
+    } else if (earlyControls(job).includes(input.action)) {
       running.get(job.id)?.abort();
       if (running.has(job.id)) delete job.error;
       if (["assign", "cancel"].includes(input.action)) {
+        delete job.permission;
         delete job.unchecked;
         delete job.dispute;
         delete job.correction;
@@ -396,7 +436,20 @@ async function submit(input, json) {
         job.events.push("You " + (job.hold ?? "resumed") + " the request.");
       }
     } else if (running.has(job.id) || job.hold) return json(409, { error: "Refresh this request." });
-    else if (job.dispute && ["revise", "keep"].includes(input.action)) {
+    else if (permission?.scope === "ask" && ["once", "request", "deny"].includes(input.action)) {
+      const agent = agents.get(job.agent);
+      if (input.action !== "deny" && (!agent || recipient(agent)?.key !== permission.key || status(agent) === "offline")) {
+        delete job.permission;
+        job.version++;
+        save(job);
+        return json(409, { error: "The worker changed or went offline. Refresh to check the new request." });
+      }
+      permission.scope = input.action === "deny" ? "denied" : input.action;
+      const choice = { once: " for one attempt.", request: " for this request, including revisions.", deny: "." };
+      job.events.push((input.action === "deny" ? "You refused disclosure to " : "You allowed disclosure to ") + permission.label + choice[input.action]);
+    } else if (permission?.scope === "denied" && input.action === "reconsider") {
+      delete job.permission;
+    } else if (job.dispute && ["revise", "keep"].includes(input.action)) {
       const { round, output, check } = job.dispute;
       if (job.source) {
         const run = await (await connect(job)).read();
@@ -438,10 +491,16 @@ for (;;) {
   }
 }
 const agentBoard = token => new Whiteboard(boardURL, token);
-await serveAgent(agentBoard(settings.workers.writer), {
+const writer = withSources(boardURL, settings.workers.writer, consultingWriter(live
+  ? (...args) => openAIReport(process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL)(...args) : offline));
+const writerInstance = await serveAgent(agentBoard(settings.workers.writer), {
   agent: "writer", name: "Report agent", capability: "report",
   description: live ? "Drafts and revises reports using OpenAI." : "Assembles notes and review comments offline.",
-}, withSources(boardURL, settings.workers.writer, consultingWriter(live ? (...args) => openAIReport(process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL)(...args) : offline)), stopping.signal);
+}, live ? authorizedTurns.receive(writer) : writer, stopping.signal);
+const offlineInstance = live ? await serveAgent(agentBoard(settings.workers.writer), {
+  agent: "offline", name: "Offline writer", capability: "report",
+  description: "Assembles notes and review comments locally without sending to OpenAI.",
+}, withSources(boardURL, settings.workers.writer, consultingWriter(offline)), stopping.signal) : null;
 const tableInstance = await serveAgent(agentBoard(settings.workers.table), {
   agent: "table", name: "Table checker", capability: "table",
   description: "Totals two-column CSV and flags repeated labels locally.",

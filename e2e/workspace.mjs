@@ -60,7 +60,17 @@ async function checkLateReplies() {
     const goal = "Delayed " + action;
     const job = async () => (await snapshot()).workspace.jobs.find(item => item.id === id);
     assert.equal((await submit({ action: "start", id, goal, material: "New data", agent: "independent" })).status, 202);
+    const prompt = await job();
+    assert.equal(prompt.calls, 0);
+    assert.equal(prompt.permission.scope, "ask");
+    assert.equal((await board.browse({ kind: "agent-invitation", instance })).entries.length, 0);
+    assert.equal((await submit({ action: "deny", id, revision: prompt.revision })).status, 202);
+    assert.equal((await submit({ action: "once", id, revision: prompt.revision })).status, 409);
+    assert.equal((await job()).permission.scope, "denied");
+    assert.equal((await submit({ action: "reconsider", id, revision: (await job()).revision })).status, 202);
+    assert.equal((await submit({ action: "once", id, revision: (await job()).revision })).status, 202);
     const invitation = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
+    assert.equal((await job()).permission, undefined);
     assert.equal(invitation.payload.context.task, goal);
     const decision = { action, id, agent: "writer", revision: (await job()).revision };
     assert.equal((await submit(decision)).status, 202);
@@ -75,6 +85,8 @@ async function checkLateReplies() {
     }
     assert.equal((await board.browse({ kind: "result", task: goal })).entries.length, action === "assign" ? 1 : 0);
   }
+  step = "enforcing local-only assignment";
+  assert.equal((await submit({ action: "start", id: crypto.randomUUID(), goal: "Local", material: "", localOnly: true, agent: "independent" })).status, 400);
   step = "reusing an uploaded source";
   assert.equal((await submit({ action: "start", id: crypto.randomUUID(), goal: "Check @missing.csv", material: "" })).status, 400);
   step = "comparing a writer’s draft with an independent count";
@@ -85,6 +97,8 @@ async function checkLateReplies() {
   await expect(page.locator("#goal")).toHaveValue("Verify the payments @sales.csv");
   await page.locator("#agent").selectOption("independent");
   await button(page, "Start request").click();
+  await expect(page.locator(".permission").filter({ hasText: "@sales.csv" })).toBeVisible({ timeout });
+  await button(page, "Allow for this request").click();
   const invitation = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
   assert.equal(invitation.payload.context.format, undefined);
   const [fileRef] = invitation.payload.context.files;
@@ -107,6 +121,8 @@ async function checkLateReplies() {
   await expect(item.locator("pre")).toContainText(warning);
   await expect(item.locator("pre")).toContainText("Repeated labels: 1");
   step = "correcting a disputed total after restart";
+  await button(item, "Revoke permission").click({ timeout });
+  await expect(button(item, "Revoke permission")).toHaveCount(0);
   await button(item, "Prepare my review").click({ timeout });
   const review = await browser.newPage();
   const linkToReview = page.getByRole("link", { name: "Open review" });
@@ -116,6 +132,10 @@ async function checkLateReplies() {
   await review.getByLabel("What do you think?").fill("Count the refund too.");
   await button(review, "Request changes").click();
   await expect(review.getByText("Changes requested")).toBeVisible();
+  await page.bringToFront();
+  await expect(button(item, "Allow once")).toBeVisible({ timeout });
+  assert.equal((await board.browse({ kind: "agent-invitation", instance })).entries.length, 0);
+  await button(item, "Allow once").click();
   const revision = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
   assert.deepEqual(revision.payload.context.files, [fileRef]);
   assert.equal(revision.payload.context.previousReport, "Payments\nTotal: 4.00");
@@ -126,6 +146,7 @@ async function checkLateReplies() {
   await restart();
   await item.getByLabel("Correction for the writer").fill("Include all three rows.");
   await button(item, "Ask for a correction").click();
+  await button(item, "Allow once").click({ timeout });
   const correction = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
   assert.equal(correction.payload.context.previousReport, "Payments\nTotal: 3.50");
   assert.equal(correction.payload.context.feedback, "Include all three rows.");
@@ -145,6 +166,7 @@ try {
   const goal = "Summarise sales by region from the figures I provide and show the total.";
   await page.getByLabel(/What would you like/).fill(goal);
   await button(page, "Start request").click();
+  if (live) await button(page, "Allow for this request").click({ timeout });
   step = "waiting for clarification";
   await expect(page.getByLabel("Your answer")).toBeVisible({ timeout });
   if (!live) {
@@ -206,7 +228,7 @@ try {
     await page.getByLabel(/Source material/).fill("Travel 11, Hosting 23");
     await button(page, "Start request").click();
     step = "reassigning a refusal";
-    await expect(page.getByText(/Table checker declined/)).toBeVisible({ timeout });
+    await expect(page.getByText(/Table checker declined. You can invite/)).toBeVisible({ timeout });
     await restart();
     await page.getByLabel("Reassign to").selectOption("writer");
     await button(page, "Reassign").click();
@@ -240,7 +262,7 @@ try {
     await expect(page.getByText("Cancelled requests")).toBeVisible();
     await restart();
     await page.getByText("Cancelled requests").click();
-    await expect(page.getByText("You cancelled this request.")).toBeVisible();
+    await expect(page.getByText("You cancelled this request.").filter({ visible: true })).toBeVisible();
     await page.getByText("Cancelled requests").click();
   }
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

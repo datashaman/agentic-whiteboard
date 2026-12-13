@@ -137,3 +137,5 @@ select { font: inherit; color: inherit; background: var(--paper); padding: .6rem
 .disagreement { background: var(--amber-wash); padding: 1rem; border-radius: .6rem; margin-block: .75rem; }
 .disagreement button { margin: .4rem .4rem .4rem 0; }
 .disagreement details { margin-block: .65rem; }
+.permission { background: var(--accent-wash); padding: 1rem; border-radius: .6rem; margin-block: .75rem; overflow-wrap: anywhere; }
+.permission p { margin: .45rem 0; }

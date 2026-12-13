@@ -13,9 +13,22 @@ node --env-file=.env.local examples/linda-workspace.mjs dist/whiteboard-linda --
 For a separate offline workspace, run `node examples/linda-workspace.mjs dist/whiteboard-linda`. The offline writer collects notes and records revision requests verbatim. It makes no model calls.
 
 1. Open the **Private inbox** link printed in the terminal. Describe a goal such as “Compare sales by region and flag duplicate transaction IDs.” Paste text or CSV into **Source material** and choose **Start request**. Each request has its own review thread.
-2. If the agent needs more information, answer its question in **In progress**. Once ready, choose **Prepare my review** and **Open review**. Request changes or confirm. The agent follows the coordinator’s handoff offer after confirmation. This workspace runs without a deliberate interruption.
+2. Respond to any sharing request. If the agent needs more information, answer its question in **In progress**. Once ready, choose **Prepare my review** and **Open review**. Request changes or confirm. The agent follows the coordinator’s handoff offer after confirmation. This workspace runs without a deliberate interruption.
 3. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
 4. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
+
+### Control what the workspace sends
+
+Select **Only use built-in local agents for this request** to restrict assignment and reassignment to the offline writer and the local table checker. Both are available in live mode too. Otherwise, the workspace asks before inviting a connected worker or sending a draft request to OpenAI. The prompt identifies the recipient and lists the referenced files. Preview them before deciding.
+
+- **Allow once** covers one attempt. Clarifications, retries and revisions require fresh consent. A failed or interrupted attempt consumes the grant.
+- **Allow for this request** covers the same recipient and pinned files, including later answers, drafts, corrections and review feedback. The grant survives a workspace restart. A replacement worker instance or reassignment needs a new decision.
+- **Don’t share** leaves the work on hold without spending an attempt. Choose **Reconsider** to see the question again. Before the first report, you can also reassign or cancel.
+- **Revoke permission** stops future sends under the grant. Data already sent cannot be recalled. The next attempt needs new consent.
+
+Open **Request history** before publication or **Inspect run** afterwards to see decisions and which permission each external attempt used. Consent to share never approves a report.
+
+**Board access is separate.** Uploads go onto the board immediately. Anyone with board read access can read entries and files even when you select local agents or refuse a send. Only give board access to trusted participants. The workspace cannot control how another worker uses data it can already read.
 
 ### Attach files and paste screenshots
 
@@ -23,7 +36,7 @@ Open **New request**. Choose files, drop them onto the form, or paste a screensh
 
 Uploads go straight to the workspace board and insert an `@filename` into your goal. Spaces in filenames become underscores. You can edit the goal, for example **Compare @sales.csv with @budget.csv and explain the difference.** Only names in the goal select files. Remove a reference to leave it out of the request. Under **Reuse a file**, select an earlier workspace upload and choose **Preview** or **Add to goal**. A different file with the same name needs a new name.
 
-Use up to five files per request. UTF-8 CSV, TXT and Markdown share a 12,000-byte limit with pasted source material. PNG and JPEG images share a separate 5 MiB limit. The offline writer includes text and lists images. The live report writer sends referenced text and images to OpenAI when drafting or revising. The table checker only reads simple text tables. For several files, ask for an independent check and put each total on its own line, such as `Total @sales.csv: 3.10`.
+Use up to five files per request. UTF-8 CSV, TXT and Markdown share a 12,000-byte limit with pasted source material. PNG and JPEG images share a separate 5 MiB limit. The offline writer includes text and lists images. With consent, the live report writer sends referenced text and images to OpenAI when drafting or revising. The table checker only reads simple text tables. For several files, ask for an independent check and put each total on its own line, such as `Total @sales.csv: 3.10`.
 
 Each request pins its filenames, board URLs and SHA-256 hashes. Built-in agents fetch and verify their own copies. Use the workspace card to preview the sources. Each report includes the filenames and hashes for review and handoff. A one-shot reviewer sees the report, which may quote source content. The link grants no additional access to the file library.
 
