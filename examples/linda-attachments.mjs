@@ -27,10 +27,15 @@ export function attachments(settings, db, boardURL) {
     return Buffer.from(data);
   }
   function read(file) {
+    if (file.content !== undefined) return readSource(file, boardURL, settings.human);
     return file.local ? decodeSource(file, bytesFor(file)) : readSource(file, boardURL, settings.human);
   }
   async function contents(selected) {
     return Promise.all(selected.map(async file => {
+      if (file.content !== undefined) {
+        await read(file);
+        return file.content;
+      }
       const bytes = file.local ? bytesFor(file) : await verifiedReport(file, boardURL, settings.human, {});
       return bytes.toString("base64");
     }));
