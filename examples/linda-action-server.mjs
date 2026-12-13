@@ -34,6 +34,7 @@ async function readInputs(request, fields) {
 }
 
 export async function serveLindaActions(db, {
+  onDelegate,
   boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current, prepare, apply, publish, report,
 }) {
   const operator = process.env.LINDA_OPERATOR_TOKEN ?? "";
@@ -194,7 +195,11 @@ export async function serveLindaActions(db, {
           return { status: 409, error: "That action is no longer available." };
         }
         if (prepared?.error) return prepared;
-        if (name === "delegate") return { duty: issueDuty(state.roundId, body.instruction) };
+        if (name === "delegate") {
+          const duty = issueDuty(state.roundId, body.instruction);
+          onDelegate?.();
+          return { duty };
+        }
         if (!definition.keyed) return { publish: true };
         const receipt = { action: name, roundId: state.roundId, actor: caller.label,
           ...apply(name, body, caller.label, prepared) };

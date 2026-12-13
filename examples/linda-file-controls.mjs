@@ -81,6 +81,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
 
   const reviewRequest = db.prepare("SELECT instruction FROM file_review_request WHERE id = ?");
+  const clearDisposition = () => db.exec("UPDATE file_controls SET disposition = NULL WHERE singleton = 1");
   const outstandingEvent = db.prepare("SELECT id, payload FROM file_control_events WHERE board_entry_id IS NULL ORDER BY rowid LIMIT 1");
   const pending = (run, state) => (run.confirmation && !run.acceptance_id) || (state.handoff_requested && !state.handoff_entry_id);
 
@@ -111,6 +112,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       handoff: state.handoff_entry_id ? "published" : state.handoff_started ? "outcome-unknown" :
         state.handoff_requested ? "pending" : "not-started",
       reviewRequest: request?.instruction, disposition: state.disposition,
+      replacementEntryId: run.source_id !== state.original_source ? run.source_id : undefined,
       holdReason: state.reason, changesReason: state.changes,
       status: state.hold ?? (state.changes ? "changes-requested" : state.handoff_entry_id ? "completed" :
         pending(run, state) ? "needs-retry" : run.acceptance_id ? "accepted" : "awaiting-confirmation"),
@@ -158,6 +160,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         task: run.task, sourceEntryId: run.source_id, report: artifact(run), acceptedBy: actor, note: input.note,
       };
       db.prepare("UPDATE file_acceptance SET confirmation = ? WHERE singleton = 1").run(JSON.stringify(payload));
+      clearDisposition();
       return { ...receipt, sha256: run.sha256 };
     }
     if (action === "continue") {
@@ -234,5 +237,6 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     boardToken, requester, port, current, prepare, apply, publish, report, delegatedAction: "confirm",
     dutyAlternatives: ["decline", "request-changes", "raise-concern"],
     definitions: { ...controls, "replace-report": decision(requester ? "requester" : "approver", [field("entryId", true)], { prepare: true }) },
+    onDelegate: clearDisposition,
   });
 }

@@ -164,6 +164,10 @@ async function recoverCoordinator(origin) {
   });
   dropReply("/take");
   assert.equal(await client.read({ action: "revise-draft" }), null);
+  dropReply("/entries", "work");
+  const reviewer = new Whiteboard(board, JSON.parse(cli("access", "issue", "coordinated", "Reviewer", "take,post")).token);
+  assert.equal(await reviewer.take({ pattern: { kind: "work", action: "review-draft" } }), null);
+  assert.equal((await client.read({ kind: "work", action: "review-draft-as-coordinator" })).payload.sourceEntryId, draft.id);
   dropReply("/entries", "result");
   const { entries } = await client.browse({ kind: "result" });
   assert.equal(entries.length, 1);
@@ -210,6 +214,7 @@ async function recoverCoordinator(origin) {
     await act(requestChanges, { ...changes, reason: "Different input" }, 409, approver, key);
     assert.notEqual(revised.roundId, reviewed.roundId);
     const updated = await client.entry(revised.revisionEntryId);
+    assert.equal(updated.payload.action, "review-draft-as-coordinator");
     assert.equal(updated.payload.text, "The final wording is ready.");
     assert.equal(updated.payload.sourceEntryId, revision.id);
     assert.equal(numberText(updated.payload.issue), issue);

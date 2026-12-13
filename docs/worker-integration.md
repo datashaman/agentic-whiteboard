@@ -83,7 +83,7 @@ BOARD_TOKEN="$DRAFT_REVIEWER_TOKEN" node examples/draft-review-worker.mjs review
 
 The writer cleans up the sentence and posts it as work for the reviewer. The reviewer checks capitalization and punctuation and posts feedback as a result. Both roles use deterministic text rules and run with Node.js and their board tokens. Refresh **Tasks** to see the card under **Result posted**. In **Activity**, the revision and the review each carry the ID of the entry that worker took.
 
-The writer declares `"schema": "whiteboard/draft-review-work@1"` in its review job. On Post, the board checks that `kind` is `work`, `action` is `review-draft`, and `task` and `text` are nonblank strings. `sourceEntryId` is optional. A declared schema lives in the payload and can be used in an ordinary matching pattern. String schema IDs under `whiteboard/` are reserved for built-in schemas, and an unknown ID in that namespace returns HTTP 400. Untyped jobs can still be posted and reviewed. See the [draft-review schema](../schemas/draft-review-work-v1.json).
+The writer declares `"schema": "whiteboard/draft-review-work@1"` in its review job. On Post, the board checks that `kind` is `work`, `action` is `review-draft` or `review-draft-as-coordinator`, and `task` and `text` are nonblank strings. `sourceEntryId` is optional. A declared schema lives in the payload and can be used in an ordinary matching pattern. String schema IDs under `whiteboard/` are reserved for built-in schemas, and an unknown ID in that namespace returns HTTP 400. Untyped jobs can still be posted and reviewed. See the [draft-review schema](../schemas/draft-review-work-v1.json).
 
 The reviewer posts `whiteboard/draft-review-result@1` with an entry ID and feedback. The uppercase worker posts `whiteboard/uppercase-result@1` with an entry ID and the transformed text. See the [built-in schema definitions](../schemas/).
 
@@ -100,7 +100,7 @@ BOARD_TOKEN='<Coordinator token>' node examples/linda-draft-coordinator.mjs draf
 
 The coordinator prints the result entry ID. If it stops during the run, repeat the command with the same database path, board URL, and token. The coordinator saves each outgoing payload and the identity it uses for retries in its own SQLite database before sending a request. It can recover a Take whose reply was lost and retry a result Post without making a duplicate. Use a new database file for a new draft.
 
-This example processes one draft per database file. Keep the draft available for the coordinator and run it on its own board so other workers don’t take the review work. A process supervisor can restart it after a crash.
+This example processes one draft per database file. Keep the queued `revise-draft` job available for the coordinator. It posts revisions with the action `review-draft-as-coordinator` and takes them by entry ID. The standalone reviewer listens for `review-draft` jobs. Rounds saved by an older coordinator replay their original action so the board can recognize previously submitted requests. A process supervisor can restart the coordinator after a crash.
 
 ### Follow the coordinator’s actions
 

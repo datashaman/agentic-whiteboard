@@ -6,7 +6,7 @@
   "properties": {
     "schema": { "const": "whiteboard/draft-review-work@1" },
     "kind": { "const": "work" },
-    "action": { "const": "review-draft" },
+    "action": { "enum": ["review-draft", "review-draft-as-coordinator"] },
     "task": { "$ref": "#/$defs/nonblank" },
     "text": { "$ref": "#/$defs/nonblank" },
     "sourceEntryId": { "$ref": "#/$defs/nonblank" }

@@ -29,20 +29,24 @@ async function run() {
   const state = await call("/run");
   function act(action, input = {}) {
     const offer = state.actions.find(item => item.action === action);
-    if (!offer) throw new Error("The coordinator does not offer " + action + " right now.");
+    if (!offer) throw new Error("The coordinator does not offer " + action + " while the run is " + state.status + ".");
     return call(offer.href, {
       method: offer.method, body: JSON.stringify(input),
       headers: { "Content-Type": "application/json", "Idempotency-Key": action + ":" + state.roundId },
     });
   }
   if (mode === "request") {
-    if (state.reviewRequest !== value) await act("request-review", { instruction: value });
-    console.log("Review requested for report entry " + state.sourceEntryId + ". Waiting for a person.");
+    const current = state.status === "awaiting-confirmation" && state.reviewRequest === value
+      ? state : await act("request-review", { instruction: value });
+    console.log("Review requested for report entry " + current.sourceEntryId +
+      (current.status === "awaiting-confirmation" ? ". Waiting for a person." : ". Run status is " + current.status + "."));
     return;
   }
   if (mode === "replace") {
-    if (state.sourceEntryId !== value) await act("replace-report", { entryId: value });
-    console.log("Replacement report entry " + value + " is waiting for review.");
+    const current = state.status === "awaiting-confirmation" && state.replacementEntryId === value
+      ? state : await act("replace-report", { entryId: value });
+    console.log("Replacement report entry " + value +
+      (current.status === "awaiting-confirmation" ? " is waiting for review." : " registered. Run status is " + current.status + "."));
     return;
   }
   switch (state.status) {
