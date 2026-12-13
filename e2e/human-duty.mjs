@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { Whiteboard } from "../shared/whiteboard.mjs";
@@ -90,15 +91,36 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
 
   const instruction = "Check that the report matches the quarterly draft.";
   const invite = async () => act(offer(await get(approver), "delegate"), approver, { instruction }, 201);
-  const invitation = await withCoordinator("0", async () => {
+  const acceptKey = randomUUID();
+  const dutyAcceptance = await withCoordinator("0", async () => {
     const before = await call("/run", requester, 200);
     assert.deepEqual(before.actions.map(action => action.action), ["request-review"]);
+    assert.equal(offer(await get(approver), "accept-duty"), undefined);
     agentRejects(/does not offer replace-report/, "replace", report.id);
     assert.match(runAgent("request", instruction), /Waiting for a person/);
     assert.match(runAgent("request", instruction), /Waiting for a person/);
     assert.match(runAgent("resume"), /Waiting for a person/);
     const review = await call("/run", approver, 200);
     assert.equal(review.reviewRequest, instruction);
+    assert.equal(review.dutyDisposition, "pending");
+    const accept = offer(review, "accept-duty");
+    const decline = offer(review, "decline-duty");
+    await act(accept, requester, {}, 403);
+    await act(accept, operator, {}, 403);
+    const accepted = await act(accept, approver, {}, 200, acceptKey);
+    assert.equal(accepted.dutyDisposition, "accepted");
+    assert.equal(accepted.status, "awaiting-confirmation");
+    assert.equal(accepted.acceptanceEntryId, null);
+    assert.equal(offer(await get(requester), "continue"), undefined);
+    assert.equal((await board.browse({ kind: "acceptance", sourceEntryId: report.id })).entries.length, 0);
+    await act(decline, approver, { reason: "Stale" }, 409);
+    return { accept, receipt: accepted.receipt };
+  });
+  const invitation = await withCoordinator(address.port, async () => {
+    const review = await get(approver);
+    assert.equal(review.dutyDisposition, "accepted");
+    assert.deepEqual((await act(dutyAcceptance.accept, approver, {}, 200, acceptKey)).receipt, dutyAcceptance.receipt);
+    await act(dutyAcceptance.accept, approver, {}, 409);
     const [confirm, delegate] = [offer(review, "confirm"), offer(review, "delegate")];
     await call(confirm.href, requester, 403, { method: "POST" });
     await call(delegate.href, requester, 403, { method: "POST", body: { instruction } });
@@ -106,6 +128,12 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
   });
 
   await withCoordinator(address.port, async () => {
+    const delegated = await get(approver);
+    assert.equal(delegated.dutyDisposition, "delegated");
+    assert.deepEqual(delegated.activeDelegation, { expiresAt: invitation.expiresAt });
+    const external = await call("/duty", invitation.token, 200);
+    assert.deepEqual(external.actions.map(action => action.action), ["confirm", "decline", "request-changes", "raise-concern"]);
+    await act(offer(delegated, "escalate-duty"), invitation.token, { reason: "Out of scope" }, 403);
     await call("/duty/report", requester, 403);
     await call("/duty/report?path=secret.txt", invitation.token, 404);
     const browser = await chromium.launch();
@@ -121,6 +149,8 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       await original.getByRole("button", { name: "Decline invitation" }).click();
       await expect(original.getByRole("heading", { name: "Invitation declined" })).toBeVisible();
       assert.equal((await get(operator)).disposition, "declined");
+      assert.equal((await get(operator)).dutyDisposition, "declined");
+      assert.equal((await get(operator)).activeDelegation, null);
       const decline = (await board.history()).events.find(event => event.entry.payload.action === "decline");
       assert.equal(decline.entry.payload.schema, "board/workflow-event@1");
       assert.equal(decline.entry.payload.reason, undefined);
@@ -174,6 +204,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       assert.match(runAgent("replace", replacement.id), /waiting for review/);
       assert.match(runAgent("replace", replacement.id), /waiting for review/);
       assert.notEqual((await get(approver)).roundId, current.roundId);
+      assert.equal((await get(approver)).dutyDisposition, null);
       await act(olderApproval, approver, {}, 409);
 
       const finalInvite = await invite();
@@ -212,6 +243,8 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       assert.equal(acceptance.payload.report.uri, replacementURL);
       assert.equal(acceptance.payload.report.sha256, hash(replacementText));
       const offeredContinue = offer(await get(requester), "continue");
+      assert.equal((await get(approver)).dutyDisposition, null);
+      assert.equal((await get(approver)).activeDelegation, null);
       const paused = await act(offer(await get(operator), "pause"), operator, { reason: "Wait for the release window." });
       await act(offeredContinue, requester, {}, 409);
       agentRejects(/run is paused/, "replace", replacement.id);
@@ -247,8 +280,44 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       await browser.close();
     }
   });
-  await withCoordinator("0", async () => {
+  const stoppedPath = join(scratch, "stopped-duty.db");
+  const privateReason = "Unavailable for this review";
+  const expiredInvite = await withCoordinator("0", async () => {
     assert.match(runAgent("request", instruction), /Waiting for a person/);
+    const pending = await get(approver);
+    const decline = offer(pending, "decline-duty");
+    const key = randomUUID();
+    const declined = await act(decline, approver, { reason: privateReason }, 200, key);
+    assert.equal(declined.dutyDisposition, "declined");
+    assert.ok(!JSON.stringify(declined).includes(privateReason));
+    assert.deepEqual((await act(decline, approver, { reason: privateReason }, 200, key)).receipt, declined.receipt);
+    await act(decline, approver, { reason: "Another reason" }, 409, key);
+    const event = (await board.history()).events.find(event => event.entry.id === declined.receipt.eventEntryId);
+    assert.equal(event.entry.payload.action, "decline");
+    assert.equal(event.entry.payload.reason, undefined);
+    const escalate = offer(await get(approver), "escalate-duty");
+    await act(escalate, approver, {}, 400);
+    const held = await act(escalate, approver, { reason: "The owner must check the approval policy." });
+    assert.equal(held.dutyDisposition, "escalated");
+    assert.equal(held.status, "paused");
+    assert.equal(held.holdReason, "The owner must check the approval policy.");
+    await act(escalate, approver, { reason: "Stale" }, 409);
+    await act(offer(await get(operator), "resume"), operator, { reason: "The owner checked the policy." });
+    return invite();
+  }, report.id, stoppedPath);
+  const stoppedDatabase = new DatabaseSync(stoppedPath, { readOnly: true });
+  try {
+    assert.equal(stoppedDatabase.prepare("SELECT private_reason FROM file_control_events WHERE private_reason IS NOT NULL")
+      .get().private_reason, privateReason);
+  } finally {
+    stoppedDatabase.close();
+  }
+  const futureClock = "const now = Date.now; Date.now = () => now() + 3_600_001;";
+  await withCoordinator(address.port, async () => {
+    const expired = await get(approver);
+    assert.equal(expired.dutyDisposition, "expired");
+    assert.equal(expired.activeDelegation, null);
+    await call("/duty", expiredInvite.token, 401);
     const issued = await invite();
     const [confirmation] = (await call("/duty", issued.token, 200)).actions;
     const stopped = await act(offer(await get(operator), "stop"), operator, { reason: "The report is no longer needed." });
@@ -258,7 +327,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     agentRejects(/run is stopped/, "request", instruction);
     assert.match(runAgent("resume"), /Run stopped/);
     assert.equal((await board.browse({ kind: "acceptance", sourceEntryId: report.id })).entries.length, 0);
-  }, report.id, join(scratch, "stopped-duty.db"));
+  }, report.id, stoppedPath, ["--import", "data:text/javascript," + encodeURIComponent(futureClock)]);
 
   const raceReport = await board.post({ ...typedResult, task: "stop-race" });
   const gate = join(scratch, "release-handoff-reply");

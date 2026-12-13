@@ -45,7 +45,8 @@ export function lockCoordinator(db) {
 
 export async function serveLindaActions(db, {
   onDelegate,
-  boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current, prepare, apply, publish, publication, report,
+  boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current: readCurrent,
+  prepare, apply, publish, publication, report,
 }) {
   const operator = process.env.LINDA_OPERATOR_TOKEN ?? "";
   const approver = process.env.LINDA_APPROVER_TOKEN ?? "";
@@ -70,6 +71,9 @@ export async function serveLindaActions(db, {
     );
   `);
   const findDuty = db.prepare("SELECT * FROM linda_duties WHERE digest = ? AND expires > ?");
+  const unusedDuty = db.prepare("SELECT expires FROM linda_duties WHERE href = ? AND used = 0");
+  const dutyHref = roundId => "/run/" + roundId + "/" + delegatedAction;
+  const current = () => readCurrent(roundId => unusedDuty.get(dutyHref(roundId))?.expires);
   const findReceipt = db.prepare("SELECT request, receipt FROM linda_action_receipts WHERE digest = ? AND key = ?");
   let busy = false;
 
@@ -117,7 +121,7 @@ export async function serveLindaActions(db, {
 
   function issueDuty(roundId, instruction) {
     const secret = randomBytes(32).toString("base64url");
-    const href = "/run/" + roundId + "/" + delegatedAction;
+    const href = dutyHref(roundId);
     const now = Date.now();
     const expires = now + 60 * 60 * 1000;
     db.prepare("DELETE FROM linda_action_receipts WHERE digest IN (SELECT digest FROM linda_duties WHERE expires <= ?)").run(now);
