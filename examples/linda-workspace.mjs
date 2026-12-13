@@ -21,7 +21,8 @@ import { openAIReport } from "./openai-report.mjs";
 
 const [binary, ...args] = process.argv.slice(2);
 const live = args.includes("--live");
-if (!binary || args.some(arg => arg !== "--live")) throw new Error("Usage: node examples/linda-workspace.mjs dist/whiteboard-linda [--live]");
+const oversight = args.includes("--oversight");
+if (!binary || args.some(arg => !["--live", "--oversight"].includes(arg))) throw new Error("Usage: node examples/linda-workspace.mjs dist/whiteboard-linda [--live] [--oversight]");
 if (live && !process.env.OPENAI_API_KEY) throw new Error("Live mode needs OPENAI_API_KEY.");
 process.umask(0o077);
 const folder = resolve(".whiteboard/workspace", live ? "live" : "offline");
@@ -81,6 +82,7 @@ process.once("SIGTERM", stop);
 process.on("exit", () => service.kill());
 service.once("exit", () => process.exit(stopping.signal.aborted ? 0 : 1));
 const sources = [];
+const observers = [];
 const clients = new Map();
 
 async function connect(job) {
@@ -91,11 +93,13 @@ async function connect(job) {
     const board = job.privateDrafts ? drafts : coordinator;
     const token = job.privateDrafts ? settings.drafts.token : settings.coordinator;
     const owner = createHash("sha256").update(token).digest("hex");
+    const observer = oversight ? secret() : undefined;
     const server = await serveFileControls(state, board, token, owner, job.source,
-      job.port ?? 0, await board.details(), job.credentials, { board: coordinator, token: settings.coordinator });
+      job.port ?? 0, await board.details(), { ...job.credentials, observer }, { board: coordinator, token: settings.coordinator });
     job.port = server.address().port;
     save(job);
     const url = "http://127.0.0.1:" + job.port;
+    if (observer) observers.push(...inboxSources([{ name: job.name.split(" ")[0], url, observer }]));
     sources.push(...inboxSources([{ name: job.name, url, ...job.credentials }]));
     const client = requesterClient(url, job.credentials.requester);
     clients.set(job.id, client);
@@ -116,7 +120,7 @@ function offline(context) {
     const report = context.previousReport.replace(/^[ \t]*Total:[^\n]*$/im, correction);
     if (report !== context.previousReport) return { report, instruction: "I used the total you supplied. Please check the revision." };
   }
-  const notes = (context.conversation ?? []).filter(turn => turn.action === "request-changes");
+  const notes = (context.conversation ?? []).filter(turn => turn.action === "request-changes" || turn.action === "accommodate");
   return {
     report: [context.task, data, ...notes.map(turn => "Review note: " + turn.message)].join("\n\n"),
     instruction: "I assembled the supplied notes in offline mode. Could you check the report?",
@@ -685,4 +689,8 @@ for (const job of jobs) {
 }
 await serveInbox(sources, { view, submit, upload });
 console.log("Private read-only token for board Activity " + settings.observer);
+if (oversight) {
+  console.log("Independent observer · all workspace reviews");
+  await serveInbox(observers);
+}
 setInterval(() => jobs.forEach(tick), 1000);

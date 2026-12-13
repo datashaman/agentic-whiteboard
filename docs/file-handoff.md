@@ -207,6 +207,14 @@ node examples/linda-report-agent.mjs replace '<replacement result entry ID>' 'I 
 
 The replacement opens a new round in the [same review thread](linda-inbox.md#follow-a-review-thread). The optional final argument supplies the next review instruction. Omit it to reuse the prior request. Each round needs its own review link.
 
+### Configure independent oversight
+
+Set `LINDA_OBSERVER_TOKEN` to a distinct secret such as `$(openssl rand -hex 32)` before starting the file coordinator. Supply only this role as `observer` in a [separate inbox](linda-inbox.md#open-a-private-inbox), or have a checker poll `GET /run` with that bearer token. It receives the round and source IDs, SHA-256 fingerprint, status, handoff state, latest objection and current action offers. Reading the report requires separate access.
+
+Follow the advertised method, URL and required inputs with a fresh idempotency key per decision. Replay the same request and key after a lost reply. Refresh after a stale offer. The observer can use `challenge` with `reason` and `evidence` during review or after confirmation before handoff. Only set `LINDA_OBSERVER_VETO=1` if this observer may permanently stop the run with `veto`. Neither action can undo a handoff already authorised.
+
+While `challenged`, the operator can `dismiss`, `accommodate` by requesting a new version, `uphold` to end the run, or `stop`. Each requires a reason. Activity uses the existing workflow-event verbs and records the specific decision in the title. Keep secrets out of reasons. Evidence remains local. A failed Activity post leaves the decision in force and offers `sync-activity`.
+
 ### Verify the reviewed bytes
 
 Each review round starts by reading the actual report and saving its SHA-256 fingerprint. Reports must be a single file of at most 64 MiB directly inside the configured directory. The coordinator rejects redirects, URL credentials, queries and fragments. Keep the same storage configuration on restart. Older coordinator databases lack proof of what was reviewed. Retain them for history and start a fresh review in a new database.

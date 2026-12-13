@@ -614,5 +614,79 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       assert.ok(runs[0].actions.every(action => action.action === "sync-activity"));
     });
   }, raceReport.id, join(scratch, "failed-send.db"), ["--import", "data:text/javascript," + encodeURIComponent(failFirst)]);
+  const observer = secret();
+  coordinatorEnv.LINDA_OBSERVER_TOKEN = observer;
+  const oversightPath = join(scratch, "oversight.db");
+  const objection = { reason: "Missing calculation", evidence: "Private calculation sheet 123" };
+  const challengeKey = randomUUID();
+  const suspended = await withCoordinator("0", async () => {
+    runAgent("request", instruction);
+    const link = await invite();
+    const before = await get(observer);
+    assert.deepEqual(before.actions.map(item => item.action), ["challenge"]);
+    assert.equal(before.sha256, hash(reportText));
+    for (const field of ["report", "thread", "reviewRequest", "boardUrl", "task"]) assert(!Object.hasOwn(before, field));
+    const challenge = offer(before, "challenge");
+    const confirm = offer(await get(approver), "confirm");
+    await act(confirm, observer, {}, 403);
+    await act(challenge, approver, objection, 403);
+    await act(challenge, observer, { reason: objection.reason }, 400);
+    const held = await act(challenge, observer, objection, 200, challengeKey);
+    assert.equal(held.status, "challenged");
+    assert.equal(held.actions.length, 0);
+    const event = await board.entry(held.receipt.eventEntryId);
+    assert.equal(event.payload.actor, "observer");
+    assert(!JSON.stringify(event).includes(objection.evidence));
+    assert(!JSON.stringify(await get(requester)).includes(objection.evidence));
+    return { link, confirm, challenge, receipt: held.receipt };
+  }, report.id, oversightPath);
+  await withCoordinator("0", async () => {
+    assert.deepEqual((await act(suspended.challenge, observer, objection, 200, challengeKey)).receipt, suspended.receipt);
+    const held = await get(operator);
+    assert.equal(held.objection.evidence, objection.evidence);
+    assert.equal(offer(held, "resume"), undefined);
+    assert.deepEqual((await get(approver)).actions, []);
+    await call("/duty/report", suspended.link.token, 409);
+    await act(offer(held, "dismiss"), observer, { reason: "Ignore" }, 403);
+    await act(offer(held, "dismiss"), operator, { reason: "Verified against the ledger" });
+    await call("/duty", suspended.link.token, 409);
+    await act(suspended.confirm, approver, {}, 409);
+    await act(suspended.challenge, observer, objection, 409);
+    await act(offer(await get(approver), "confirm"), approver, {});
+    const proceed = offer(await get(requester), "continue");
+    await act(offer(await get(observer), "challenge"), observer, objection);
+    await act(proceed, requester, {}, 409);
+    await act(offer(held, "dismiss"), operator, { reason: "Stale" }, 409);
+    const stopped = await act(offer(await get(operator), "uphold"), operator, { reason: "Do not release" });
+    assert.equal(stopped.status, "stopped");
+    assert.equal(stopped.objection.resolution, "uphold");
+    assert.equal(stopped.handoff, "not-started");
+    assert.deepEqual((await get(requester)).actions, []);
+  }, report.id, oversightPath);
+  coordinatorEnv.LINDA_OBSERVER_VETO = "1";
+  await withCoordinator("0", async () => {
+    await withInbox([{ name: "Audit", url: address.origin, observer }], async (link, request) => {
+      const [watch] = (await (await request()).json()).runs;
+      assert.deepEqual(watch.actions.map(item => item.action), ["challenge", "veto"]);
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage();
+        await page.goto(link.href);
+        await page.locator("#following").getByText("More options").click();
+        await page.getByRole("button", { name: "Veto this report" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByLabel("Reason").fill(objection.reason);
+        await dialog.getByLabel("Evidence checked").fill(objection.evidence);
+        await dialog.getByRole("button", { name: "Veto this report" }).click();
+        await expect(page.locator("#following")).toContainText("Stopped");
+        assert.deepEqual((await get(operator)).actions, []);
+      } finally {
+        await browser.close();
+      }
+    });
+  }, report.id, join(scratch, "veto.db"));
+  delete coordinatorEnv.LINDA_OBSERVER_TOKEN;
+  delete coordinatorEnv.LINDA_OBSERVER_VETO;
+
   console.log("Human duty responses and operator holds fenced stale offers. Stop preserved the known outcome of a handoff already in flight.");
 }

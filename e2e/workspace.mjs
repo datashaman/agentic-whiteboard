@@ -27,9 +27,9 @@ async function stop() {
   child.kill();
   await done;
 }
-async function restart() {
+async function restart(oversight = false) {
   await stop();
-  child = spawn(process.execPath, [script, file, ...(live ? ["--live"] : [])], {
+  child = spawn(process.execPath, [script, file, ...(live ? ["--live"] : []), ...(oversight ? ["--oversight"] : [])], {
     cwd, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...(live && { OPENAI_API_KEY }) },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -37,11 +37,17 @@ async function restart() {
   const output = lines[Symbol.asyncIterator]();
   const line = (await output.next()).value;
   observer = (await output.next()).value.split(" ").at(-1);
+  let monitor;
+  if (oversight) {
+    assert.match((await output.next()).value, /Independent observer/);
+    monitor = (await output.next()).value.split(" ").at(-1);
+  }
   lines.close();
   link = new URL(line.split(" ").at(-1));
   assert.equal((await fetch(link.origin + "/work", { method: "POST" })).status, 401);
   await page.goto(link.href);
   await expect(page.getByText("New request", { exact: true }).first()).toBeVisible();
+  return monitor;
 }
 
 async function checkLateReplies() {
@@ -389,11 +395,12 @@ try {
   await expect(review.getByText("Confirmation recorded")).toBeVisible();
   assert.equal((await fetch(duty.origin + "/duty/report", { headers: dutyHeaders })).status, 401);
   step = "checking private confirmation across restart";
-  await restart();
+  const monitor = await restart(!live);
   await expect(button(page, "Preview publication")).toBeVisible({ timeout });
   assert.deepEqual(await inventory(), []);
   assert.equal((await board.browse({ task: goal })).entries.length, 0);
-  const publish = (await snapshot()).runs.flatMap(run => run.actions).find(action => action.action === "publish-report");
+  const publication = async () => (await snapshot()).runs.flatMap(run => run.actions).find(action => action.action === "publish-report");
+  let publish = await publication();
   const send = reportText => fetch(link.origin + publish.href, {
     method: publish.method, headers: { Authorization: "Bearer " + link.hash.slice(1), "Idempotency-Key": crypto.randomUUID(),
       "Content-Type": "application/json" }, body: JSON.stringify({ reportText }),
@@ -401,7 +408,31 @@ try {
   assert.equal((await send("changed preview")).status, 409);
   await button(page, "Preview publication").click();
   assert.equal(await page.locator("#action-fields pre").textContent(), approved);
-  await page.locator("#cancel-action").click();
+  if (monitor) {
+    step = "challenging a private report while its publication preview is open";
+    const watch = await browser.newPage();
+    await watch.goto(monitor);
+    await expect(watch.locator("#following")).toContainText(before.report.sha256);
+    await expect(watch.locator("body")).not.toContainText(goal);
+    await button(watch, "Raise an objection").click();
+    const dialog = watch.getByRole("dialog");
+    await dialog.getByLabel("Reason").fill("Confirm the source.");
+    await dialog.getByLabel("Evidence checked").fill("Source reference 51.");
+    await button(dialog, "Raise an objection").click();
+    await expect(watch.locator("#following")).toContainText("Suspended for review");
+    await watch.close();
+    await button(page, "Publish to board").click();
+    const attention = page.locator("#operator-recovery");
+    await expect(attention).toContainText("Source reference 51.");
+    await expect(button(page, "Preview publication")).toHaveCount(0);
+    await attention.getByText("More options").click();
+    await button(attention, "Dismiss objection").click();
+    await page.getByRole("dialog").getByLabel("Reason").fill("I verified the source.");
+    await button(page.getByRole("dialog"), "Dismiss objection").click();
+    await expect(button(page, "Preview publication")).toBeVisible();
+    assert.equal((await send(approved)).status, 409);
+    publish = await publication();
+  } else await page.locator("#cancel-action").click();
   assert.deepEqual(await inventory(), []);
   step = "losing the publication reply after the operator confirms";
   let publicationStatus;

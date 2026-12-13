@@ -23,7 +23,11 @@ const duties = {
   delegate: "Ask someone else",
   "escalate-duty": "Ask an operator to step in",
 };
+const oversight = { challenge: "Raise an objection", veto: "Veto this report" };
 const recovery = {
+  accommodate: "Ask for a revision",
+  dismiss: "Dismiss objection",
+  uphold: "Uphold and stop",
   "record-evidence": "Verify prerequisite",
   "publish-report": "Preview publication",
   retry: "Retry",
@@ -33,6 +37,11 @@ const recovery = {
   stop: "Stop run",
 };
 const explanations = {
+  challenge: "This suspends review and handoff. Your reason goes to board Activity. Only the operator and observer see the evidence.",
+  veto: "This permanently stops the run. Your reason goes to board Activity. Only the operator and observer see the evidence.",
+  accommodate: "Tell the writer what to change. This goes to board Activity and the writer. The new report needs a fresh review.",
+  dismiss: "Explain in board Activity why work can continue. This won’t send the report.",
+  uphold: "This permanently stops the run. Explain why in board Activity.",
   "record-evidence": "Only proceed if the prerequisite is met. Record what you checked. The report still requires review.",
   "propose-terms": "Write the complete review instructions you can agree to. The requester must agree before review can start.",
   "counter-terms": "You’re answering as the requester. Write the complete review instructions for the reviewer to consider.",
@@ -48,9 +57,9 @@ const dutyStates = {
 const runStates = {
   "awaiting-confirmation": "Awaiting review", "awaiting-approval": "Awaiting approval",
   "needs-retry": "Needs retry", "changes-requested": "Changes requested",
-  paused: "Paused", stopped: "Stopped", completed: "Completed", accepted: "Report accepted", approved: "Approved",
+  challenged: "Suspended for review", paused: "Paused", stopped: "Stopped", completed: "Completed", accepted: "Report accepted", approved: "Approved",
 };
-const recoveryStates = { uncertain: "Uncertain", overdue: "Review overdue", condition: "Verification needed", disputed: "Disputed", stalled: "Stalled", ready: "Ready to publish" };
+const recoveryStates = { uncertain: "Uncertain", challenged: "Objection raised", overdue: "Review overdue", condition: "Verification needed", disputed: "Disputed", stalled: "Stalled", ready: "Ready to publish" };
 const refreshButton = get("refresh");
 const actionDialog = get("action-dialog");
 const actionForm = get("action-form");
@@ -107,6 +116,11 @@ const turns = {
   "replace-report": "Report agent · Revised report",
   decline: "A reviewer declined",
   "raise-concern": "Reviewer raised a concern",
+  challenge: "Observer challenged the report",
+  veto: "Observer vetoed the report",
+  accommodate: "Operator requested a revision",
+  dismiss: "Operator dismissed the objection",
+  uphold: "Operator upheld the objection",
   pause: "Operator paused work",
   resume: "Operator resumed work",
   stop: "Operator stopped work",
@@ -218,6 +232,16 @@ function card(run, labels, state, kind) {
   const inspector = node("details");
   inspector.append(node("summary", "Inspect run"));
   for (const event of run.job?.events ?? []) inspector.append(node("p", event, "hint"));
+  if (run.sha256) article.append(node("p", "Report SHA-256 · " + run.sha256, "hint"));
+  if (run.objection) {
+    const { reason, evidence, resolution, rationale, sourceEntryId } = run.objection;
+    const panel = node(resolution ? "details" : "div");
+    if (resolution) panel.append(node("summary", "Last objection · entry " + sourceEntryId));
+    panel.append(node("p", reason, "note"), node("p", "Evidence · " + evidence, "hint"));
+    if (resolution) panel.append(node("p", turns[resolution] + " · " + rationale, "hint"));
+    article.append(panel);
+  }
+  if (run.status === "challenged") article.append(node("p", "Review and handoff are suspended until an operator resolves the objection.", "hint"));
   if (run.task) inspector.append(node("p", run.task, "hint"));
   if (run.thread?.length) article.append(conversation(run));
   else if (run.reviewRequest) article.append(node("p", run.reviewRequest, "note"));
@@ -266,7 +290,7 @@ function card(run, labels, state, kind) {
   if (run.activityPending || run.actions?.some(action => action.action === "sync-activity")) {
     article.append(node("p", "An intervention is saved locally and still needs to be published to Activity.", "hint"));
   }
-  if (!run.thread?.length && kind !== "duty" && (run.holdReason || run.changesReason)) {
+  if (run.status !== "challenged" && !run.thread?.length && kind !== "duty" && (run.holdReason || run.changesReason)) {
     article.append(node("p", run.holdReason || run.changesReason, "note"));
   }
   if (kind !== "duty" && run.terms?.status !== "unresolved" && (run.dutyDisposition === "declined" || run.disposition === "declined")) {
@@ -319,13 +343,13 @@ function card(run, labels, state, kind) {
     const { action, href, method, inputs } = offer;
     if (!Object.hasOwn(labels, action) || method !== "POST" || !Array.isArray(inputs) || typeof href !== "string" ||
         !/^\/inbox\/\d+\/run\/[\da-f-]+\/[a-z-]+$/.test(href) || !href.endsWith("/" + action)) continue;
-    const primary = ["record-evidence", "agree-duty", "accept-terms", "publish-report", "retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
+    const primary = ["challenge", "accommodate", "record-evidence", "agree-duty", "accept-terms", "publish-report", "retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
     let label = action === "delegate" && run.activeDelegation ? "Replace review link" : labels[action];
     if (!negotiating || reopen) {
       if (action === "counter-terms") label = "Revise as requester";
       if (action === "propose-terms" && run.dutyDisposition !== "pending") label = "Renegotiate review";
     }
-    const button = node("button", label, primary ? "primary" : action === "stop" ? "danger" : "");
+    const button = node("button", label, primary ? "primary" : ["stop", "veto", "uphold"].includes(action) ? "danger" : "");
     button.type = "button";
     button.onclick = () => choose({ run, offer, label });
     (primary || ((negotiating || reopen) && ["counter-terms", "propose-terms"].includes(action)) ? controls : alternatives).append(button);
@@ -799,8 +823,9 @@ function render(snapshot) {
   const sameRun = (a, b) => a.name === b.name && a.roundId === b.roundId && a.status === b.status;
   const following = reviews.filter(run => run.status !== "awaiting-confirmation" &&
     !operators.some(operator => sameRun(operator, run)));
+  following.push(...runs.filter(run => run.role === "observer" && !run.unavailable));
   get("following").hidden = !following.length;
-  get("following-items").replaceChildren(...following.map(run => card(run, {}, runStates[run.status], "following")));
+  get("following-items").replaceChildren(...following.map(run => card(run, oversight, runStates[run.status], "following")));
   const priority = Object.keys(recoveryStates);
   operators.sort((a, b) => priority.indexOf(a.recovery) - priority.indexOf(b.recovery));
   get("unavailable-list").replaceChildren(...unavailable.map(name => node("li", name)));
@@ -947,7 +972,7 @@ function choose(choice) {
   }));
   const button = get("submit-action");
   button.textContent = label;
-  button.className = offer.action === "stop" ? "danger" : "primary";
+  button.className = ["stop", "veto", "uphold"].includes(offer.action) ? "danger" : "primary";
   actionDialog.showModal();
 }
 
@@ -1031,6 +1056,11 @@ async function submit(choice, body) {
       outcome = { text: "Action saved. Publication is still pending." };
     } else {
       const replies = {
+        challenge: "Work is suspended for an operator to review.",
+        veto: "The report was vetoed. Work has stopped.",
+        accommodate: "A new report and fresh review are required.",
+        dismiss: "Objection dismissed. Work can continue.",
+        uphold: "Objection upheld. Work has stopped.",
         "record-evidence": "Prerequisite verified. The report still needs review.",
         "propose-terms": "Proposal sent to the requester.",
         "counter-terms": "Counteroffer sent to the reviewer.",

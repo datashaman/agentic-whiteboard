@@ -8,7 +8,13 @@ const field = (name, required = false) => ({ name, type: "string", required });
 const decision = (role, inputs = [], options = {}) => ({ role, inputs, keyed: true, publish: true, ...options });
 const operator = inputs => decision("operator", inputs, { whilePublishing: true });
 const termsFields = [field("terms", true), field("condition"), field("dueAt")];
+const objectionFields = [field("reason", true), field("evidence", true)];
 const controls = {
+  challenge: decision("observer", objectionFields),
+  veto: decision("observer", objectionFields),
+  dismiss: decision("operator", [field("reason", true)]),
+  accommodate: decision("operator", [field("reason", true)]),
+  uphold: decision("operator", [field("reason", true)]),
   "request-review": decision("requester", [field("instruction", true), field("dueAt")], { publish: false }),
   "propose-terms": decision("approver", termsFields, { publish: false }),
   "counter-terms": decision("requester", termsFields, { publish: false }),
@@ -46,6 +52,8 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   const privateDraft = destination && destination.board.url !== board.url;
   let copying;
   const requester = credentials?.requester ?? process.env.LINDA_REQUESTER_TOKEN;
+  const observer = credentials ? credentials.observer : process.env.LINDA_OBSERVER_TOKEN;
+  const canVeto = credentials ? credentials.canVeto : process.env.LINDA_OBSERVER_VETO === "1";
   const storage = credentials ? {} : process.env;
   db.exec(`
     CREATE TABLE IF NOT EXISTS file_acceptance (
@@ -63,6 +71,10 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), original_source TEXT NOT NULL, hold TEXT, reason TEXT,
       changes TEXT, disposition TEXT, handoff_requested INTEGER NOT NULL DEFAULT 0,
       handoff_started INTEGER NOT NULL DEFAULT 0, handoff_entry_id TEXT, handoff_input TEXT
+    );
+    CREATE TABLE IF NOT EXISTS file_objections (
+      id TEXT PRIMARY KEY, sourceEntryId TEXT NOT NULL, reason TEXT NOT NULL, evidence TEXT NOT NULL,
+      resolution TEXT, rationale TEXT
     );
     CREATE TABLE IF NOT EXISTS file_control_events (
       id TEXT PRIMARY KEY, payload TEXT NOT NULL, private_reason TEXT, board_entry_id TEXT
@@ -133,12 +145,17 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   // While paused, the latest intervention is the pause or concern that opened this hold.
   const lastIntervention = db.prepare("SELECT id FROM file_control_events ORDER BY rowid DESC LIMIT 1");
 
-  function current(dutyExpiration) {
+  const latestObjection = db.prepare("SELECT * FROM file_objections ORDER BY rowid DESC LIMIT 1");
+
+  function current(dutyExpiration, role) {
     const run = readRun.get();
     const state = readControls.get();
     const request = reviewRequest.get(run.id);
     const terms = JSON.parse(request?.terms ?? "null");
-    const scope = terms?.id ?? run.id;
+    const objection = latestObjection.get();
+    // A dismissed challenge must never revive the old URLs or delegated link.
+    const base = terms?.id ?? run.id;
+    const scope = objection ? createHash("sha256").update(base + objection.id + (objection.resolution ?? "")).digest("hex") : base;
     const expires = dutyExpiration(scope);
     const expired = expires !== undefined && expires <= Date.now();
     const disposition = request?.disposition ?? (expires ? "delegated" : state.disposition ?? "pending");
@@ -156,27 +173,41 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         available.push(...reviewOffers(terms, dutyDisposition, deadline));
         if (requester && !request) available.push("request-review");
       }
+      if (observer && !state.changes && !pending(run, state)) {
+        available.push("challenge");
+        if (canVeto) available.push("veto");
+      }
       available.push("pause", "stop");
+    } else if (state.hold === "challenged") {
+      available.push("dismiss", "accommodate", "uphold", "stop");
+      if (observer && canVeto) available.push("veto");
     } else if (state.hold === "paused") available.push("resume", "stop");
     if (activityPending) available.push("sync-activity");
 
+    const summary = {
+      roundId: run.id, sourceEntryId: run.source_id,
+      ...(objection && (role === "observer" || role === "operator") && { objection }),
+      handoff: state.handoff_entry_id ? "published" : state.handoff_started ? "outcome-unknown" :
+        state.handoff_requested ? "pending" : "not-started",
+      status: state.hold ?? (state.changes ? "changes-requested" : state.handoff_entry_id ? "completed" :
+        pending(run, state) ? "needs-retry" : run.acceptance_id ? "accepted" : "awaiting-confirmation"),
+      actionScope: state.hold === "paused" ? lastIntervention.get().id : scope,
+      available,
+    };
+    if (role === "observer") {
+      return { ...summary, sha256: run.sha256 };
+    }
     return {
-      roundId: run.id, task: run.task, report: artifact(run), boardUrl: run.board, sourceEntryId: run.source_id,
       ...(destination && { publicationBoard: destination.board.url, privateDraft }),
       acceptanceEntryId: run.acceptance_id,
       handoffEntryId: state.handoff_entry_id,
-      handoff: state.handoff_entry_id ? "published" : state.handoff_started ? "outcome-unknown" :
-        state.handoff_requested ? "pending" : "not-started",
+      ...summary, task: run.task, report: artifact(run), boardUrl: run.board,
       reviewRequest: terms?.status === "agreed" ? terms.text : request?.instruction,
       ...(terms && { terms }), disposition: state.disposition,
       dutyDisposition, deadline, activityPending,
       activeDelegation: expires && !expired && available.includes("confirm") ? { expiresAt: new Date(expires).toISOString() } : null,
       replacementEntryId: run.source_id !== state.original_source ? run.source_id : undefined,
       holdReason: state.reason, changesReason: state.changes,
-      status: state.hold ?? (state.changes ? "changes-requested" : state.handoff_entry_id ? "completed" :
-        pending(run, state) ? "needs-retry" : run.acceptance_id ? "accepted" : "awaiting-confirmation"),
-      actionScope: state.hold === "paused" ? lastIntervention.get().id : scope,
-      available,
     };
   }
 
@@ -272,6 +303,16 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         .run(handoffInput(run, schemas["handoff-ready"]));
       return receipt;
     }
+    const challenged = readControls.get().hold === "challenged";
+    if (action === "challenge" || (action === "veto" && !challenged)) {
+      db.prepare("INSERT INTO file_objections (id, sourceEntryId, reason, evidence) VALUES (?, ?, ?, ?)")
+        .run(randomUUID(), run.source_id, input.reason, input.evidence);
+      if (request?.disposition === "delegated") setDutyDisposition.run(terms?.status === "agreed" ? "accepted" : "pending", run.id);
+    }
+    if (challenged || action === "veto") {
+      db.prepare("UPDATE file_objections SET resolution = ?, rationale = ? WHERE id = ?")
+        .run(action, challenged && action === "veto" ? input.reason + "\n" + input.evidence : input.reason, latestObjection.get().id);
+    }
     if (action === "stop" || action === "pause") copying?.abort();
     if (action === "decline-duty") action = "decline";
     if (action === "escalate-duty") action = "raise-concern";
@@ -281,8 +322,14 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         setDutyDisposition.run("declined", run.id);
         db.exec("UPDATE file_controls SET disposition = 'declined' WHERE singleton = 1");
         break;
+      case "challenge":
+        db.prepare("UPDATE file_controls SET hold = 'challenged', reason = ? WHERE singleton = 1").run(input.reason);
+        break;
+      case "accommodate":
       case "request-changes":
-        db.prepare("UPDATE file_controls SET changes = ? WHERE singleton = 1").run(input.reason);
+        // An accepted version stays in Activity but cannot authorize its replacement.
+        db.exec("UPDATE file_acceptance SET confirmation = NULL, acceptance_id = NULL WHERE singleton = 1");
+        db.prepare("UPDATE file_controls SET changes = ?, hold = NULL, reason = NULL WHERE singleton = 1").run(input.reason);
         break;
       case "replace-report": {
         receipt.nextRoundId = randomUUID();
@@ -294,21 +341,26 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         db.exec("UPDATE file_controls SET changes = NULL, disposition = NULL WHERE singleton = 1");
         break;
       }
+      case "veto":
+      case "uphold":
       case "raise-concern":
       case "pause":
       case "stop":
         if (action === "raise-concern" && !["proposed", "agreed"].includes(terms?.status)) setDutyDisposition.run("escalated", run.id);
         db.prepare("UPDATE file_controls SET hold = ?, reason = ? WHERE singleton = 1")
-          .run(action === "stop" ? "stopped" : "paused", input.reason);
+          .run(["pause", "raise-concern"].includes(action) ? "paused" : "stopped", input.reason);
         break;
+      case "dismiss":
       case "resume":
         db.exec("UPDATE file_controls SET hold = NULL, reason = NULL WHERE singleton = 1");
         break;
     }
 
+    // Use existing workflow-event verbs on strict boards. Evidence stays in the coordinator.
+    const verb = { challenge: "raise-concern", accommodate: "request-changes", dismiss: "resume", uphold: "stop", veto: "stop" };
     const event = {
       schema: schemas["workflow-event"],
-      kind: "workflow-event", title: "Review: " + action.replaceAll("-", " "), action, actor, task: run.task,
+      kind: "workflow-event", title: "Review: " + action.replaceAll("-", " "), action: verb[action] ?? action, actor, task: run.task,
       sourceEntryId: run.source_id, roundId: run.id, reason: action === "decline" ? undefined : input.reason,
       replacementEntryId: replacement?.id,
     };
@@ -379,11 +431,11 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
 
   return serveLindaActions(db, {
-    credentials, boardToken, requester, port, current, prepare, validate: validateDeadline, apply, publish, publication, report, delegatedAction: "confirm",
+    credentials, boardToken, requester, observer, port, current, prepare, validate: validateDeadline, apply, publish, publication, report, delegatedAction: "confirm",
     thread(role) {
       if (role === "approver") return thread.all();
       if (role === "requester") return db.prepare(`SELECT action, message FROM file_thread
-        WHERE action IN ('request-review', 'request-changes', 'replace-report') ORDER BY seq`).all();
+        WHERE action IN ('request-review', 'request-changes', 'accommodate', 'replace-report') ORDER BY seq`).all();
     },
     dutyAlternatives: ["decline", "request-changes", "raise-concern"],
     definitions: {

@@ -9,7 +9,8 @@ import { chromium, expect } from "@playwright/test";
 
 const binary = process.argv[2];
 const live = process.argv[3] === "--live";
-if (!binary) throw new Error("Usage: node e2e/rehearsal.mjs <whiteboard-linda> [--live]");
+const oversight = process.argv[3] === "--oversight";
+if (!binary) throw new Error("Usage: node e2e/rehearsal.mjs <whiteboard-linda> [--live | --oversight]");
 
 const script = fileURLToPath(new URL("../examples/linda-rehearsal.mjs", import.meta.url));
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -20,7 +21,7 @@ try {
   const { OPENAI_API_KEY, ...browserEnv } = process.env;
   browser = await chromium.launch({ timeout: 10_000, env: browserEnv });
   step = "starting the rehearsal";
-  child = spawn(process.execPath, [script, binary, ...(live ? ["--live"] : [])], { stdio: ["ignore", "pipe", "ignore"] });
+  child = spawn(process.execPath, [script, binary, ...process.argv.slice(3)], { stdio: ["ignore", "pipe", "ignore"] });
   closed = once(child, "close").catch(() => [null]);
   lines = createInterface({ input: child.stdout });
   const stdout = lines[Symbol.asyncIterator]();
@@ -69,15 +70,31 @@ try {
 
     step = "requesting a revision";
     const feedback = live ? "Please add a line that says exactly: Checksum 12 + 18 = 30" : "Please show the calculation.";
-    await review.getByLabel("What do you think?").fill(feedback);
-    await button(review, "Request changes").click();
-    await expect(review.getByRole("heading", { name: "Changes requested" })).toBeVisible();
+    if (oversight) {
+      step = "handling a challenge after confirmation";
+      await button(review, "Looks good").click();
+      await waitForLine("An independent checker suspended handoff");
+      await inbox.bringToFront();
+      await inbox.reload();
+      const attention = inbox.locator("#operator-recovery");
+      await expect(attention).toContainText("no calculation line");
+      await expect(button(attention, "Resume run")).toHaveCount(0);
+      await button(attention, "Ask for a revision").click();
+      const dialog = inbox.getByRole("dialog");
+      await dialog.getByLabel("Reason").fill(feedback);
+      await button(dialog, "Ask for a revision").click();
+    } else {
+      await review.getByLabel("What do you think?").fill(feedback);
+      await button(review, "Request changes").click();
+      await expect(review.getByRole("heading", { name: "Changes requested" })).toBeVisible();
+    }
     await waitForLine("Revision ready");
     await inbox.bringToFront();
-    await expect(duties.locator(".turn .note")).toHaveCount(3, { timeout: 10_000 });
+    await expect(duties.locator(".turn .note")).toHaveCount(oversight ? 4 : 3, { timeout: 10_000 });
     await expect(duties.locator(".turn .note")).toHaveText([
-      first, feedback, live ? /\S/ : /I added the calculation/,
+      first, ...(oversight ? ["The report omits the calculation."] : []), feedback, live ? /\S/ : /I added the calculation/,
     ]);
+    if (oversight) await duties.getByText("Earlier replies").click();
     await expect(duties.getByRole("link", { name: /Report entry/ })).toHaveCount(2);
     await button(duties, "Prepare my review").click();
     const [revision] = await Promise.all([
@@ -135,7 +152,7 @@ try {
     await expect(recovery.getByText("Uncertain", { exact: true })).toBeVisible();
     await expect(button(recovery, "Retry")).toBeEnabled();
     await expect(recovery.getByText("The totals match.")).toBeVisible();
-    await expect(recovery.getByText(feedback)).toBeVisible();
+    await expect(recovery.getByText(feedback, { exact: true })).toBeVisible();
     await recovery.getByText("Earlier replies").click();
     await expect(recovery.getByText(first, { exact: true })).toBeVisible();
     await button(recovery, "Retry").click();

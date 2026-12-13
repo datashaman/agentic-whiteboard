@@ -45,17 +45,19 @@ export function lockCoordinator(db) {
 
 export async function serveLindaActions(db, {
   onDelegate, thread, credentials: auth,
-  boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current: readCurrent,
+  boardToken, requester, observer, port, definitions, delegatedAction, dutyAlternatives = [], current: readCurrent,
   prepare, validate, apply, publish, publication, report,
 }) {
   const operator = auth?.operator ?? process.env.LINDA_OPERATOR_TOKEN ?? "";
   const approver = auth?.approver ?? process.env.LINDA_APPROVER_TOKEN ?? "";
-  const credentials = [operator, approver, ...(requester === undefined ? [] : [requester])];
+  const tokens = { operator, approver };
+  if (requester !== undefined) tokens.requester = requester;
+  if (observer !== undefined) tokens.observer = observer;
+  const credentials = Object.values(tokens);
   if (!credentials.every(token => tokenFormat.test(token)) || new Set([boardToken, ...credentials]).size !== credentials.length + 1) {
     throw new Error("Set distinct workflow credentials (32–256 URL-safe characters), separate from BOARD_TOKEN.");
   }
-  const roles = [["operator", digest(operator)], ["approver", digest(approver)]];
-  if (requester !== undefined) roles.push(["requester", digest(requester)]);
+  const roles = Object.entries(tokens).map(([role, token]) => [role, digest(token)]);
   const actions = {
     ...definitions,
     delegate: { role: "approver", inputs: [{ name: "instruction", type: "string", required: true }] },
@@ -73,7 +75,7 @@ export async function serveLindaActions(db, {
   const findDuty = db.prepare("SELECT * FROM linda_duties WHERE digest = ? AND expires > ?");
   const unusedDuty = db.prepare("SELECT expires FROM linda_duties WHERE href = ? AND used = 0");
   const dutyHref = roundId => "/run/" + roundId + "/" + delegatedAction;
-  const current = () => readCurrent(roundId => unusedDuty.get(dutyHref(roundId))?.expires);
+  const current = role => readCurrent(roundId => unusedDuty.get(dutyHref(roundId))?.expires, role);
   const findReceipt = db.prepare("SELECT request, receipt FROM linda_action_receipts WHERE digest = ? AND key = ?");
   let busy = false;
 
@@ -103,7 +105,7 @@ export async function serveLindaActions(db, {
   }
 
   function view(actor) {
-    const { available, actionScope, ...state } = current();
+    const { available, actionScope, ...state } = current(actor.role);
     if (state.reviewRequest && thread) state.thread = thread(actor.role);
     return { ...state, ...(busy && { publishing: true }), actions: offers({ ...state, available, actionScope }, actor) };
   }

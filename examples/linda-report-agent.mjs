@@ -61,6 +61,7 @@ async function run() {
     return;
   }
   switch (state.status) {
+    case "challenged":
     case "paused":
     case "stopped":
       console.log("Run " + state.status + ". " + state.holdReason);

@@ -209,6 +209,28 @@ The approver’s inbox keeps each report and its revisions together. Each reques
 
 When the review no longer needs a decision, look under **Following**. If you also have operator access, a recovery may appear under **Needs attention** with the same conversation. The coordinator saves messages alongside decisions in SQLite. An existing database starts with its current request. Previous events remain in board Activity. Private decline reasons stay out of the thread. A one-shot reviewer sees only the current invitation and report.
 
+## Challenge a report independently
+
+Run `node examples/linda-workspace.mjs dist/whiteboard-linda --oversight` to open a second, independent inbox. The second link gives its holder oversight of **all current and future reviews in this workspace** until shutdown. Keep the first link and the board token private. Restarting creates fresh links. Open objections survive even if you restart without the flag.
+
+In the observer inbox, **Following** tracks each request number, entry, fingerprint and status. Compare the SHA-256 fingerprint against an independently obtained copy. The observer gets no draft, goal, attachments or reviewer link. **Raise an objection** requires a reason and evidence. Anyone with access to the review board can see the reason in Activity. Evidence stays in the coordinator database and is visible to the operator and observer.
+
+A challenge suspends review and handoff immediately when committed. It invalidates outstanding invitations and publication previews. In **Needs attention**, explain your decision.
+
+- **Ask for a revision** sends your instructions to the writer. The replacement needs a fresh review even if someone confirmed the previous version.
+- **More options → Dismiss objection** restores the available actions. An existing confirmation still counts. Open a new publication preview or issue a fresh invitation as appropriate.
+- **More options → Uphold and stop** ends the run permanently.
+
+The workspace observer cannot veto. A [standalone file coordinator](file-handoff.md#configure-independent-oversight) can explicitly grant that authority. Observation adds no mandatory waiting period. Once handoff is committed, an objection cannot recall it.
+
+### Rehearse intervention after approval
+
+```sh
+node examples/linda-rehearsal.mjs dist/whiteboard-linda --oversight
+```
+
+Open the private inbox, prepare the review and confirm the first sample report. A checker with separate read access checks the approved bytes, flags the missing calculation and blocks handoff. Choose **Ask for a revision**, enter “Please show the calculation” and confirm the new version after checking it. Then follow the [lost reply exercise](#rehearse-a-lost-reply) from the coordinator restart. Choosing **Uphold and stop** instead ends the exercise before handoff.
+
 ## Investigate a run
 
 Open **Inspect run** to follow links to the board entries or Activity without taking responsibility. **Needs attention** appears when an operator has a recovery to investigate. Pause and Stop are under **More options** when available.

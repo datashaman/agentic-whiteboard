@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const allowed = {
-  operator: ["record-evidence", "publish-report", "pause", "resume", "stop", "retry", "sync-activity"],
+  observer: ["challenge", "veto"],
+  operator: ["dismiss", "accommodate", "uphold", "record-evidence", "publish-report", "pause", "resume", "stop", "retry", "sync-activity"],
   requester: ["accept-terms", "counter-terms", "reject-terms"],
   approver: ["agree-duty", "propose-terms", "accept-duty", "decline-duty", "delegate", "escalate-duty"],
 };
@@ -46,6 +47,7 @@ export function inboxSources(sources) {
 
 function recovery(run) {
   if (run.handoff === "outcome-unknown") return "uncertain";
+  if (run.status === "challenged") return "challenged";
   if (run.status === "awaiting-confirmation" && run.deadline === "overdue") return "overdue";
   if (run.actions.some(offer => offer.action === "record-evidence")) return "condition";
   if (["paused", "changes-requested"].includes(run.status) ||
@@ -74,7 +76,10 @@ async function inspect(source, index) {
     const run = await response.json();
     if (typeof run.status !== "string" || !Array.isArray(run.actions)) throw new Error();
     const reason = role === "operator" ? recovery(run) : null;
-    if (role === "operator" ? !reason : !run.reviewRequest || (run.status !== "awaiting-confirmation" && !run.thread?.length)) return null;
+    if (role === "operator" && !reason) return null;
+    if (role === "approver" || role === "requester") {
+      if (!run.reviewRequest || (run.status !== "awaiting-confirmation" && !run.thread?.length)) return null;
+    }
     const actions = run.actions.filter(({ action, href, method }) =>
       allowed[role].includes(action) && method === "POST" &&
       /^\/run\/[a-f0-9-]+\/[a-z-]+$/.test(href) && href.endsWith("/" + action)
