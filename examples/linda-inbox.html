@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Linda workflow inbox</title>
+  <link rel="stylesheet" href="/linda-inbox.css">
+  <script type="module" src="/linda-inbox-page.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame wordmark">Linda <span>Agentic Whiteboard</span></div>
+  </header>
+  <main class="frame">
+    <header class="page-head">
+      <h1>Workflow inbox</h1>
+      <button type="button" id="refresh" disabled>Refresh</button>
+    </header>
+    <p id="status" role="status">Opening inbox…</p>
+
+    <section id="unavailable" aria-labelledby="unavailable-title" hidden>
+      <h2 id="unavailable-title">Unreachable coordinators</h2>
+      <p>Check that these coordinators are running, then refresh the inbox.</p>
+      <ul id="unavailable-list"></ul>
+    </section>
+
+    <section id="delegation" aria-labelledby="delegation-title" hidden>
+      <h2 id="delegation-title">Delegated review links</h2>
+      <div id="delegation-links"></div>
+    </section>
+
+    <div id="queues" hidden>
+      <section id="human-duties" class="queue" aria-labelledby="duty-title">
+        <header>
+          <div>
+            <h2 id="duty-title">Human duties</h2>
+            <p>Review requests from agents</p>
+          </div>
+          <span class="count" id="duty-count" aria-hidden="true"></span>
+        </header>
+        <p class="empty" id="duty-empty">No human duties are waiting.</p>
+        <ul class="queue-items" id="duty-items" role="list"></ul>
+      </section>
+
+      <section id="operator-recovery" class="queue" aria-labelledby="recovery-title">
+        <header>
+          <div>
+            <h2 id="recovery-title">Operator recovery</h2>
+            <p>Runs that need attention</p>
+          </div>
+          <span class="count" id="recovery-count" aria-hidden="true"></span>
+        </header>
+        <p class="empty" id="recovery-empty">No runs need recovery.</p>
+        <ul class="queue-items" id="recovery-items" role="list"></ul>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="action-dialog" aria-labelledby="action-title" aria-describedby="action-context action-hint">
+    <h2 id="action-title"></h2>
+    <p id="action-context"></p>
+    <p id="action-hint" hidden></p>
+    <form id="action-form">
+      <div id="action-fields"></div>
+      <div class="controls">
+        <button type="button" id="cancel-action">Cancel</button>
+        <button type="submit" id="submit-action"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

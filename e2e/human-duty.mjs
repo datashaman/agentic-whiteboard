@@ -1,3 +1,4 @@
+import { testInbox, withInbox } from "./inbox.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
@@ -259,6 +260,11 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       await writeFile(path, "changed after approval");
       await act(offer(await get(requester), "continue"), requester, {}, 202);
       assert.equal((await board.browse({ kind: "handoff-ready" })).entries.length, 0);
+      await withInbox([{ url: address.origin, name: "Changed report", operator }], async (_, request) => {
+        const { runs } = await (await request()).json();
+        assert.equal(runs[0].recovery, "stalled");
+        assert.ok(runs[0].actions.some(action => action.action === "retry"));
+      });
       await writeFile(path, replacementText);
       await act(offer(await get(operator), "retry"), operator, {});
       assert.match(runAgent("resume"), /Report cleared for handoff/);
@@ -328,6 +334,12 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     assert.match(runAgent("resume"), /Run stopped/);
     assert.equal((await board.browse({ kind: "acceptance", sourceEntryId: report.id })).entries.length, 0);
   }, report.id, stoppedPath, ["--import", "data:text/javascript," + encodeURIComponent(futureClock)]);
+
+  await withCoordinator("0", async () => {
+    runAgent("request", instruction);
+    await testInbox(address.origin, operator, approver);
+    assert.equal((await get(operator)).acceptanceEntryId, null);
+  }, report.id, join(scratch, "inbox-duty.db"));
 
   const raceReport = await board.post({ ...typedResult, task: "stop-race" });
   const gate = join(scratch, "release-handoff-reply");
@@ -409,6 +421,12 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     }
     assert.equal((await get(operator)).status, "stopped");
     assert.equal((await board.browse({ kind: "handoff-ready", sourceEntryId: accepted.acceptanceEntryId })).entries.length, 0);
+    await withInbox([{ url: address.origin, name: "Stopped handoff", operator }], async (_, request) => {
+      const { runs } = await (await request()).json();
+      assert.equal(runs[0].recovery, "uncertain");
+      assert.equal(runs[0].status, "stopped");
+      assert.ok(runs[0].actions.every(action => action.action === "sync-activity"));
+    });
   }, raceReport.id, join(scratch, "failed-send.db"), ["--import", "data:text/javascript," + encodeURIComponent(failFirst)]);
   console.log("Human duty responses and operator holds fenced stale offers. Stop preserved the known outcome of a handoff already in flight.");
 }

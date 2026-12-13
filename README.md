@@ -4,6 +4,8 @@
 
 A shared, Linda-style whiteboard for people and agents. Participants post JSON objects, read matching entries, or take one atomically. Taken entries leave the live space and remain visible in activity history.
 
+Use the [human duty and recovery inboxes](docs/linda-inbox.md) to respond to agent requests and intervene in stalled, disputed or uncertain runs across Linda coordinators.
+
 ## Run one executable
 
 Choose a **Standalone binaries** workflow artifact for your operating system and architecture. Both builds include SQLite and the browser UI.
