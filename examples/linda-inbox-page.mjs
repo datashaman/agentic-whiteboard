@@ -13,6 +13,11 @@ try {
 }
 
 const duties = {
+  "propose-terms": "Suggest different terms",
+  "accept-terms": "Agree as requester",
+  "agree-duty": "Agree to review",
+  "counter-terms": "Make a counteroffer",
+  "reject-terms": "Decline proposal",
   "accept-duty": "I’ll review it later",
   "decline-duty": "I can’t help",
   delegate: "Ask someone else",
@@ -27,13 +32,15 @@ const recovery = {
   stop: "Stop run",
 };
 const explanations = {
+  "propose-terms": "Write the complete review instructions you can agree to. The requester must agree before review can start.",
+  "counter-terms": "You’re answering as the requester. Write the complete review instructions for the reviewer to consider.",
   "decline-duty": "Someone else can take this on. Your reason is optional and stays private.",
   delegate: "Create a private, one-use link for yourself or another reviewer. A new link replaces the previous invitation for this duty.",
   "escalate-duty": "This pauses work and shares your reason on the board for an operator to review.",
   stop: "Stopping blocks future work on this run. A handoff already in progress may still complete.",
 };
 const dutyStates = {
-  pending: "New request", accepted: "Review saved for later", delegated: "Awaiting a reply",
+  negotiating: "Review terms", pending: "New request", accepted: "Review saved for later", delegated: "Awaiting a reply",
   declined: "Declined", escalated: "Escalated", expired: "Delegation expired",
 };
 const runStates = {
@@ -87,6 +94,11 @@ function boardActivity(run, entryId) {
 const turns = {
   goal: "You", question: "Report agent", answer: "You",
   "request-review": "Report agent",
+  "propose-terms": "Reviewer proposed",
+  "counter-terms": "Requester proposed",
+  "accept-terms": "Requester agreed",
+  "agree-duty": "Reviewer agreed",
+  "reject-terms": "Requester declined the proposal",
   "accept-duty": "A reviewer took this on",
   "request-changes": "Reviewer requested changes",
   "replace-report": "Report agent · Revised report",
@@ -243,7 +255,15 @@ function card(run, labels, state, kind) {
   if (kind !== "duty" && run.dutyDisposition === "expired") {
     article.append(node("p", "The delegated review link has expired.", "hint"));
   }
-  if (kind === "duty") {
+  const negotiating = run.terms?.status === "proposed";
+  if (kind === "duty" && negotiating) {
+    const answering = run.actions.some(action => action.action === "accept-terms");
+    const hint = answering ? "Answer on behalf of the requester. Agreeing sets the review instructions. It won’t approve the report." :
+      run.terms.by === "approver" ? "Waiting for the requester to respond." :
+      "The requester suggested different terms. You can agree, suggest another change or decline.";
+    if (run.thread?.at(-1)?.message !== run.terms.text) article.append(node("p", run.terms.text, "note"));
+    article.append(node("p", hint, "hint"));
+  } else if (kind === "duty") {
     const story = {
       pending: "An agent is waiting for your review. Opening the report won’t approve it.",
       accepted: "You took this on. The agent will wait until someone confirms the report.",
@@ -266,12 +286,12 @@ function card(run, labels, state, kind) {
     const { action, href, method, inputs } = offer;
     if (!Object.hasOwn(labels, action) || method !== "POST" || !Array.isArray(inputs) || typeof href !== "string" ||
         !/^\/inbox\/\d+\/run\/[\da-f-]+\/[a-z-]+$/.test(href) || !href.endsWith("/" + action)) continue;
-    const primary = ["publish-report", "retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
+    const primary = ["agree-duty", "accept-terms", "publish-report", "retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
     const label = action === "delegate" && run.activeDelegation ? "Replace review link" : labels[action];
     const button = node("button", label, primary ? "primary" : action === "stop" ? "danger" : "");
     button.type = "button";
     button.onclick = () => choose({ run, offer, label });
-    (primary ? controls : alternatives).append(button);
+    (primary || action === "counter-terms" || (negotiating && action === "propose-terms") ? controls : alternatives).append(button);
     if (action === "delegate" && !run.activeDelegation && inputs.length === 1 && inputs[0].name === "instruction") {
       const review = node("button", "Prepare my review", "primary");
       review.onclick = () => submit({ run, offer, label: review.textContent, personal: true }, { instruction: run.reviewRequest });
@@ -623,6 +643,11 @@ function render(snapshot) {
   const unavailable = [...new Set(runs.filter(run => run.unavailable).map(run => run.name))];
   const reviews = runs.filter(run => !run.unavailable && run.role === "approver" && run.reviewRequest);
   const human = reviews.filter(run => run.status === "awaiting-confirmation");
+  for (const request of runs.filter(run => run.role === "requester" && !run.unavailable)) {
+    const review = human.find(run => run.name === request.name && run.terms?.id === request.terms?.id);
+    if (review) review.actions.push(...request.actions);
+    else if (!reviews.some(run => run.name === request.name)) human.push(request);
+  }
   const operators = runs.filter(run => !run.unavailable && run.role === "operator" && Object.hasOwn(recoveryStates, run.recovery));
   const sameRun = (a, b) => a.name === b.name && a.roundId === b.roundId && a.status === b.status;
   const following = reviews.filter(run => run.status !== "awaiting-confirmation" &&
@@ -747,10 +772,14 @@ function choose(choice) {
   get("action-hint").hidden = !explanations[offer.action];
   get("action-fields").replaceChildren(...offer.inputs.map(({ name, required }, index) => {
     const field = node("div");
-    const title = node("label", (name === "instruction" ? "Instructions for the reviewer" : "Reason") + (required ? "" : " (optional)"));
+    const label = name === "terms" ? "Proposed review instructions" : name === "instruction" ? "Instructions for the reviewer" : "Reason";
+    const title = node("label", label + (required ? "" : " (optional)"));
     const input = node("textarea");
     input.name = name;
-    if (name === "instruction") input.value = run.reviewRequest;
+    if (name === "instruction") {
+      input.value = run.reviewRequest;
+      input.readOnly = run.terms?.status === "agreed";
+    }
     input.id = "action-input-" + index;
     input.rows = 3;
     input.maxLength = 4000;
@@ -847,6 +876,11 @@ async function submit(choice, body) {
       outcome = { text: "Action saved. Publication is still pending." };
     } else {
       const replies = {
+        "propose-terms": "Proposal sent to the requester.",
+        "counter-terms": "Counteroffer sent to the reviewer.",
+        "accept-terms": "Instructions agreed. The report still needs review.",
+        "agree-duty": "You agreed to the review instructions. The report still needs review.",
+        "reject-terms": "Proposal declined. Another reviewer can take this on.",
         "accept-duty": "You can come back to this review later.",
         "decline-duty": "You declined. Someone else can take this on.",
         "escalate-duty": "Work is paused for an operator to review.",

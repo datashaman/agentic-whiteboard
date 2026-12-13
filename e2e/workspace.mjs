@@ -250,6 +250,25 @@ try {
   await button(page, "Send answer").click();
   step = "preparing a report";
   await expect(button(page, "Prepare my review")).toBeVisible({ timeout });
+  const agreed = "Check the regional total only. Leave individual transactions out of scope.";
+  if (!live) {
+    step = "negotiating the review before creating a link";
+    const duty = page.locator("#human-duties");
+    const dialog = page.getByRole("dialog");
+    await duty.getByText("More options").click();
+    await button(duty, "Suggest different terms").click();
+    await dialog.getByLabel("Proposed review instructions").fill("I can check the total only.");
+    await button(dialog, "Suggest different terms").click();
+    await expect(button(duty, "Agree as requester")).toBeVisible();
+    await expect(button(duty, "Prepare my review")).toHaveCount(0);
+    await restart();
+    await button(duty, "Make a counteroffer").click();
+    await dialog.getByLabel("Proposed review instructions").fill(agreed);
+    await button(dialog, "Make a counteroffer").click();
+    await button(duty, "Agree to review").click();
+    await expect(button(duty, "Prepare my review")).toBeVisible();
+    await expect(button(page, "Preview publication")).toHaveCount(0);
+  }
   await button(page, "Prepare my review").click();
   const reviewLink = page.getByRole("link", { name: "Open review" });
   await expect(reviewLink).toBeVisible();
@@ -260,6 +279,7 @@ try {
   await review.goto(invitation);
   await expect(review.locator("#preview")).toContainText(live ? "30" : "North 12");
   if (!live) {
+    await expect(review.locator("#instruction")).toHaveText(agreed);
     step = "revising a restored report";
     await review.getByLabel("What do you think?").fill("Check the northern figure.");
     await button(review, "Request changes").click();

@@ -118,7 +118,7 @@ Only grant credentials to trusted workers. Names and capabilities are self-repor
 
 ### Privacy and limits
 
-Keep the terminal, private links and workspace directory private. Anyone with the inbox link can act as reviewer and operator and start requests. The live report agent sends the goal, supplied text, clarification answers, previous draft and review feedback to OpenAI. Use only material you can share. Check the output yourself before approving. Each request has a four-attempt budget across restarts, including clarifications, refusals, revisions and interrupted calls. An interrupted generation requires an explicit retry. Source text is limited to 12,000 bytes and the model context to 32 KiB.
+Keep the terminal, private links and workspace directory private. Anyone with the workspace inbox link can start requests, answer proposals as requester, review reports and act as operator. The live report agent sends the goal, supplied text, clarification answers, previous draft and review feedback to OpenAI. Use only material you can share. Check the output yourself before approving. Each request has a four-attempt budget across restarts, including clarifications, refusals, revisions and interrupted calls. An interrupted generation requires an explicit retry. Source text is limited to 12,000 bytes and the model context to 32 KiB.
 
 ### Storage
 
@@ -126,7 +126,7 @@ The local supervisor stores the board, uploaded files, credentials, saved model 
 
 ## Open a private inbox
 
-Run the following in a trusted terminal with Node.js 24 and the coordinator credentials. Use one entry per coordinator. Each entry needs a unique name, an HTTPS origin or loopback HTTP origin, and at least one role token. Omit the operator field for an approver-only inbox, or omit the approver field for an operator-only inbox.
+Run the following in a trusted terminal with Node.js 24 and the coordinator credentials. Use one entry per coordinator. Each entry needs a unique name, an HTTPS origin or loopback HTTP origin, and at least one role token. Include only the roles this inbox should exercise. Use distinct tokens for each role. An optional `requester` token lets the inbox answer review proposals on behalf of the requesting agent.
 
 ```sh
 node examples/linda-inbox.mjs <<EOF_INBOX
@@ -151,10 +151,21 @@ Choose **Prepare my review**, then **Open review**. The agent’s instructions c
 
 The inbox also offers **More options**.
 
+- **Suggest different terms** lets you negotiate the instructions before taking the duty.
 - **I’ll review it later** records that you took responsibility. Report confirmation remains a separate step.
 - **I can’t help** leaves the request for reassignment. The coordinator keeps the optional reason private.
-- **Ask someone else** lets you edit the instructions and create a link to share privately with one reviewer. A replacement invalidates the previous unused link. If delivery of the link is uncertain, issue a replacement explicitly. A remote reviewer needs a reachable HTTPS coordinator.
+- **Ask someone else** lets you edit the instructions unless already agreed, then create a link to share privately with one reviewer. A replacement invalidates the previous unused link. If delivery of the link is uncertain, issue a replacement explicitly. A remote reviewer needs a reachable HTTPS coordinator.
 - **Ask an operator to step in** pauses the run and shares the reason. An operator must decide whether to resume or stop.
+
+## Negotiate a review
+
+Before accepting or delegating a new review, choose **More options** → **Suggest different terms**. Write the full instructions you would accept, for example “Check the December total against the summary. Leave individual transactions out of scope.”
+
+The workspace inbox can act for both sides. **Agree as requester** accepts the reviewer’s proposal. **Make a counteroffer** sends revised instructions back to the reviewer, who can choose **Agree to review**, suggest another change or decline. With separate credentials, the requester can [answer from the agent terminal](file-handoff.md#answer-a-review-proposal) or a requester-only inbox. The workspace never answers automatically.
+
+While a proposal is open, the coordinator withholds review links and confirmation. You can still decline or escalate, and an operator can pause or stop the run. Declining ends the negotiation and leaves the original request available for reassignment. Agreement fixes the instructions for this report version, including any one-shot review link. The report still needs a separate decision.
+
+Terms describe the review. They do not filter the report, grant file access or change publication permissions. A reviewer can still see the whole report. Keep sensitive details out of proposals.
 
 ## Follow a review thread
 

@@ -221,7 +221,10 @@ export async function serveLindaActions(db, {
           if (expected !== undefined && expected !== (state.activeDelegation?.expiresAt ?? "none")) {
             return { status: 409, error: "The review link changed. Check the current invitation before replacing it." };
           }
-          const duty = issueDuty(state.roundId, body.instruction);
+          if (state.terms?.status === "agreed" && body.instruction !== state.reviewRequest) {
+            return { status: 409, error: "Use the agreed review instructions." };
+          }
+          const duty = issueDuty(state.actionScope ?? state.roundId, body.instruction);
           onDelegate?.();
           return { duty };
         }

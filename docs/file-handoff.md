@@ -148,12 +148,29 @@ Read `/run` with the approver credential to see the `reviewRequest` instruction 
 
 | Response | What happens next |
 | --- | --- |
+| **Suggest different terms** (`propose-terms`) | Send complete replacement instructions in `terms`. Only the requester can agree to this proposal. |
 | **Accept duty** (`accept-duty`) | The coordinator records that the approver took responsibility. The report still awaits a separate confirmation. |
 | **Decline duty** (`decline-duty`) | The coordinator records the decline. An optional `reason` stays in the coordinator database. The approver can issue another invitation. |
 | **Delegate** (`delegate`) | Send the `instruction` for the participant. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. |
 | **Escalate duty** (`escalate-duty`) | Send a `reason` to pause the run. An operator can resume or stop it. |
 
-Accept, decline and escalate require an `Idempotency-Key`. Repeating the same action and inputs with the same key returns the saved receipt. A delegation link grants access to a single response for one hour. While it is usable, `activeDelegation.expiresAt` shows when it expires. Issuing a replacement invitation cancels the previous unused link. The inbox sends the last observed expiry or `none` in `If-Delegation-Expires` when delegating. A mismatch returns HTTP 409 and preserves the current invitation.
+Negotiation, acceptance, decline and escalation require an `Idempotency-Key`. Repeating the same action and inputs with the same key returns the saved receipt. A delegation link grants access to a single response for one hour. While it is usable, `activeDelegation.expiresAt` shows when it expires. Issuing a replacement invitation cancels the previous unused link. The inbox sends the last observed expiry or `none` in `If-Delegation-Expires` when delegating. A mismatch returns HTTP 409 and preserves the current invitation.
+
+### Answer a review proposal
+
+Run `node examples/linda-report-agent.mjs resume` to see the reviewer’s current proposal ID and terms. Choose one response using that ID.
+
+```sh
+node examples/linda-report-agent.mjs agree '<proposal-id>'
+node examples/linda-report-agent.mjs counter '<proposal-id>' 'Check the totals and currency labels only.'
+node examples/linda-report-agent.mjs reject '<proposal-id>'
+```
+
+A requester client follows the current `accept-terms`, `counter-terms` or `reject-terms` offer. Only the counteroffer needs a `terms` string. The reviewer answers a counteroffer with `agree-duty`, `propose-terms` or `decline-duty`. Each proposal changes the action URLs. Follow the advertised URLs even when the report round stays the same. A stale decision returns HTTP 409.
+
+The coordinator records the negotiation in SQLite. Agreement sets `reviewRequest` and marks the duty accepted. Delegation must use that exact instruction. The agreement covers this version only and never confirms the report.
+
+### Respond to a review link
 
 The participant opens the page, inspects the report, and chooses a response. The page previews verified UTF-8 `.txt` reports up to 64 KiB. **Review details** shows the SHA-256 fingerprint. Downloads use the same verification. The page displays a receipt after the response. Repeating the same action with the same idempotency key and inputs returns the saved decision while the duty token is valid. HTTP 202 means its board entry is still pending. After publication, HTTP 200 includes the `acceptanceEntryId` for confirmation or the `eventEntryId` for another duty response. Use the operator’s Retry or Sync activity offer to finish a pending publication.
 

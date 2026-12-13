@@ -8,6 +8,11 @@ const decision = (role, inputs = [], options = {}) => ({ role, inputs, keyed: tr
 const operator = inputs => decision("operator", inputs, { whilePublishing: true });
 const controls = {
   "request-review": decision("requester", [field("instruction", true)], { publish: false }),
+  "propose-terms": decision("approver", [field("terms", true)], { publish: false }),
+  "counter-terms": decision("requester", [field("terms", true)], { publish: false }),
+  "agree-duty": decision("approver", [], { publish: false }),
+  "accept-terms": decision("requester", [], { publish: false }),
+  "reject-terms": decision("requester", [], { publish: false }),
   "accept-duty": decision("approver", [], { publish: false }),
   "decline-duty": decision("approver", [field("reason")]),
   "escalate-duty": decision("approver", [field("reason", true)]),
@@ -46,7 +51,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       sha256 TEXT NOT NULL, confirmation TEXT, acceptance_id TEXT
     );
     CREATE TABLE IF NOT EXISTS file_review_request (
-      id TEXT PRIMARY KEY, instruction TEXT NOT NULL, disposition TEXT
+      id TEXT PRIMARY KEY, instruction TEXT NOT NULL, disposition TEXT, terms TEXT
     );
     CREATE TABLE IF NOT EXISTS file_thread (
       seq INTEGER PRIMARY KEY, at TEXT, action TEXT NOT NULL, sourceEntryId TEXT NOT NULL, message TEXT
@@ -68,6 +73,9 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
   if (!db.prepare("PRAGMA table_info(file_review_request)").all().some(column => column.name === "disposition")) {
     db.exec("ALTER TABLE file_review_request ADD COLUMN disposition TEXT");
+  }
+  if (!db.prepare("PRAGMA table_info(file_review_request)").all().some(column => column.name === "terms")) {
+    db.exec("ALTER TABLE file_review_request ADD COLUMN terms TEXT");
   }
   const inspect = uri => readReport(uri, board.url, boardToken, false, storage);
   const artifact = run => ({ uri: run.report, sha256: run.sha256 });
@@ -104,7 +112,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     };
   }
 
-  const reviewRequest = db.prepare("SELECT instruction, disposition FROM file_review_request WHERE id = ?");
+  const reviewRequest = db.prepare("SELECT instruction, disposition, terms FROM file_review_request WHERE id = ?");
   const addRequest = db.prepare("INSERT INTO file_review_request (id, instruction) VALUES (?, ?)");
   const append = db.prepare("INSERT INTO file_thread (at, action, sourceEntryId, message) VALUES (?, ?, ?, ?)");
   const thread = db.prepare("SELECT * FROM file_thread ORDER BY seq");
@@ -112,6 +120,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   db.exec(`INSERT INTO file_thread (action, sourceEntryId, message)
     SELECT 'request-review', source_id, instruction FROM file_acceptance JOIN file_review_request USING (id)
     WHERE NOT EXISTS (SELECT 1 FROM file_thread)`);
+  const setTerms = db.prepare("UPDATE file_review_request SET terms = ?, disposition = ? WHERE id = ?");
   const setDutyDisposition = db.prepare("UPDATE file_review_request SET disposition = ? WHERE id = ?");
   const clearDisposition = () => db.exec("UPDATE file_controls SET disposition = NULL WHERE singleton = 1");
   const eventEntry = db.prepare("SELECT board_entry_id FROM file_control_events WHERE id = ?");
@@ -125,7 +134,9 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     const run = readRun.get();
     const state = readControls.get();
     const request = reviewRequest.get(run.id);
-    const expires = dutyExpiration(run.id);
+    const terms = JSON.parse(request?.terms ?? "null");
+    const scope = terms?.id ?? run.id;
+    const expires = dutyExpiration(scope);
     const expired = expires !== undefined && expires <= Date.now();
     const disposition = request?.disposition ?? (expires ? "delegated" : state.disposition ?? "pending");
     const dutyDisposition = !request || run.confirmation || state.changes ? null :
@@ -137,10 +148,14 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       if (state.changes) available.push("replace-report");
       else if (pending(run, state)) available.push("retry");
       else if (run.acceptance_id) available.push(destination ? "publish-report" : "continue");
-      else {
+      else if (terms?.status === "proposed") {
+        if (terms.by === "approver") available.push("accept-terms", "counter-terms", "reject-terms");
+        else available.push("agree-duty", "propose-terms");
+        available.push("decline-duty", "escalate-duty");
+      } else {
         available.push("confirm", "decline", "request-changes", "raise-concern");
         if (requester && !request) available.push("request-review");
-        if (dutyDisposition === "pending") available.push("accept-duty", "decline-duty");
+        if (dutyDisposition === "pending") available.push("accept-duty", "decline-duty", "propose-terms");
         if (request) available.push("escalate-duty");
       }
       available.push("pause", "stop");
@@ -154,14 +169,15 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       handoffEntryId: state.handoff_entry_id,
       handoff: state.handoff_entry_id ? "published" : state.handoff_started ? "outcome-unknown" :
         state.handoff_requested ? "pending" : "not-started",
-      reviewRequest: request?.instruction, disposition: state.disposition,
+      reviewRequest: terms?.status === "agreed" ? terms.text : request?.instruction,
+      ...(terms && { terms }), disposition: state.disposition,
       dutyDisposition, activityPending,
       activeDelegation: expires && !expired && available.includes("confirm") ? { expiresAt: new Date(expires).toISOString() } : null,
       replacementEntryId: run.source_id !== state.original_source ? run.source_id : undefined,
       holdReason: state.reason, changesReason: state.changes,
       status: state.hold ?? (state.changes ? "changes-requested" : state.handoff_entry_id ? "completed" :
         pending(run, state) ? "needs-retry" : run.acceptance_id ? "accepted" : "awaiting-confirmation"),
-      actionScope: state.hold === "paused" ? lastIntervention.get().id : run.id,
+      actionScope: state.hold === "paused" ? lastIntervention.get().id : scope,
       available,
     };
   }
@@ -207,6 +223,25 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       addRequest.run(run.id, input.instruction);
       record(action, input.instruction);
       return receipt;
+    }
+    const terms = JSON.parse(request?.terms ?? "null");
+    if (action === "propose-terms" || action === "counter-terms") {
+      const proposal = { id: randomUUID(), by: actor, text: input.terms.trim(), status: "proposed" };
+      setTerms.run(JSON.stringify(proposal), "negotiating", run.id);
+      record(action, proposal.text);
+      return { ...receipt, proposalId: proposal.id };
+    }
+    if (action === "accept-terms" || action === "agree-duty") {
+      setTerms.run(JSON.stringify({ ...terms, status: "agreed" }), "accepted", run.id);
+      record(action, terms.text);
+      return { ...receipt, proposalId: terms.id };
+    }
+    if (action === "reject-terms" || (action === "decline-duty" && terms?.status === "proposed")) {
+      setTerms.run(JSON.stringify({ ...terms, status: "declined" }), "declined", run.id);
+      if (action === "reject-terms") {
+        record(action);
+        return { ...receipt, proposalId: terms.id };
+      }
     }
     if (action === "accept-duty") {
       record(action);
@@ -255,7 +290,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       case "raise-concern":
       case "pause":
       case "stop":
-        if (action === "raise-concern") setDutyDisposition.run("escalated", run.id);
+        if (action === "raise-concern" && terms?.status !== "proposed") setDutyDisposition.run("escalated", run.id);
         db.prepare("UPDATE file_controls SET hold = ?, reason = ? WHERE singleton = 1")
           .run(action === "stop" ? "stopped" : "paused", input.reason);
         break;
