@@ -20,9 +20,10 @@ async function prepareDraft(board, db, owner) {
   if (!run) {
     const draft = await board.read({ kind: "work", action: "revise-draft" });
     if (!draft) throw new Error("No draft is available to revise.");
+    const revision = { ...draftHandoff(draft, true), action: "review-draft-as-coordinator" };
     db.prepare(`INSERT INTO draft_run (singleton, board, owner, request_id, draft_id, review_input)
       VALUES (1, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING`)
-      .run(board.url, owner, randomUUID(), draft.id, JSON.stringify(draftHandoff(draft, true)));
+      .run(board.url, owner, randomUUID(), draft.id, JSON.stringify(revision));
     run = readRun.get();
   }
   if (run.board !== board.url || run.owner !== owner) {

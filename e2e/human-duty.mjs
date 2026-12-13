@@ -70,9 +70,11 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     return data;
   }
   const runAgent = (...args) => execFileSync(process.execPath, [example("linda-report-agent"), ...args], {
-    cwd: scratch, encoding: "utf8", timeout: 15_000,
+    cwd: scratch, encoding: "utf8", timeout: 15_000, stdio: "pipe",
     env: { ...env, LINDA_ACTION_URL: address.origin, LINDA_REQUESTER_TOKEN: requester },
   });
+  const agentRejects = (message, ...args) => assert.throws(() => runAgent(...args),
+    error => error.status === 1 && error.stdout === "" && message.test(error.stderr));
   const offer = (state, name) => state.actions.find(action => action.action === name);
   const get = token => call("/run", token, 200);
   const act = (action, token, body, status = 200) => call(action.href, token, status, { method: action.method, body });
@@ -82,6 +84,8 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
   const invitation = await withCoordinator("0", async () => {
     const before = await call("/run", requester, 200);
     assert.deepEqual(before.actions.map(action => action.action), ["request-review"]);
+    agentRejects(/does not offer replace-report/, "replace", report.id);
+    assert.match(runAgent("request", instruction), /Waiting for a person/);
     assert.match(runAgent("request", instruction), /Waiting for a person/);
     assert.match(runAgent("resume"), /Waiting for a person/);
     const review = await call("/run", approver, 200);
@@ -112,6 +116,8 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       assert.equal(decline.entry.payload.reason, undefined);
 
       const concerned = await openDuty(await invite());
+      assert.equal((await get(operator)).disposition, null);
+      assert.ok((await board.history()).events.some(event => event.entry.id === decline.entry.id));
       await concerned.getByRole("button", { name: "Raise a concern" }).click();
       await expect(concerned.getByRole("status")).toContainText("Add a reason");
       const concern = "The source totals need checking.";
@@ -125,6 +131,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       const held = await get(operator);
       assert.equal(held.holdReason, concern);
       assert.equal(held.handoff, "not-started");
+      agentRejects(/run is paused/, "request", instruction);
       assert.match(runAgent("resume"), /Run paused/);
       await act(offer(held, "resume"), requester, { reason: "Unauthorized" }, 403);
       await act(offer(held, "resume"), operator, { reason: "The operator checked the source totals." });
@@ -135,6 +142,8 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       await changes.getByRole("button", { name: "Request changes" }).click();
       await expect(changes.getByRole("heading", { name: "Changes requested" })).toBeVisible();
       assert.match(runAgent("resume"), /Update the closing paragraph/);
+      agentRejects(/run is changes-requested/, "request", instruction);
+      agentRejects(/Choose a newer result/, "replace", report.id);
       await act(olderApproval, approver, {}, 409);
       const copyURL = origin + "/files/handoff/copy.txt";
       assert.equal((await fetch(copyURL, {
@@ -152,6 +161,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       });
       assert.equal(uploaded.status, 201);
       const replacement = await board.post({ ...report.payload, report: { uri: replacementURL } });
+      assert.match(runAgent("replace", replacement.id), /waiting for review/);
       assert.match(runAgent("replace", replacement.id), /waiting for review/);
       assert.notEqual((await get(approver)).roundId, current.roundId);
       await act(olderApproval, approver, {}, 409);
@@ -193,6 +203,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       const offeredContinue = offer(await get(requester), "continue");
       const paused = await act(offer(await get(operator), "pause"), operator, { reason: "Wait for the release window." });
       await act(offeredContinue, requester, {}, 409);
+      agentRejects(/run is paused/, "replace", replacement.id);
       assert.match(runAgent("resume"), /Run paused/);
       assert.equal((await board.browse({ kind: "handoff-ready" })).entries.length, 0);
       const stale = offer(paused, "resume");
@@ -225,12 +236,14 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     }
   });
   await withCoordinator("0", async () => {
+    assert.match(runAgent("request", instruction), /Waiting for a person/);
     const issued = await invite();
     const [confirmation] = (await call("/duty", issued.token, 200)).actions;
     const stopped = await act(offer(await get(operator), "stop"), operator, { reason: "The report is no longer needed." });
     assert.equal(stopped.status, "stopped");
     assert.deepEqual(stopped.actions, []);
     await act(confirmation, issued.token, {}, 409);
+    agentRejects(/run is stopped/, "request", instruction);
     assert.match(runAgent("resume"), /Run stopped/);
     assert.equal((await board.browse({ kind: "acceptance", sourceEntryId: report.id })).entries.length, 0);
   }, report.id, join(scratch, "stopped-duty.db"));
@@ -252,7 +265,14 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     };
   `;
   await withCoordinator("0", async () => {
+    const issued = await invite();
+    const duty = await call("/duty", issued.token, 200);
+    await act(offer(duty, "decline"), issued.token, {});
+    assert.equal((await get(operator)).disposition, "declined");
     const accepted = await act(offer(await get(approver), "confirm"), approver, {});
+    assert.equal(accepted.disposition, null);
+    assert.ok((await board.history()).events.some(event => event.entry.payload.action === "decline" &&
+      event.entry.payload.sourceEntryId === raceReport.id));
     const continueOffer = offer(await get(requester), "continue");
     const continuing = act(continueOffer, requester, {});
     try {

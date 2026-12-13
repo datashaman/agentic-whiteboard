@@ -147,7 +147,7 @@ The participant opens the page, inspects the report, and chooses a response. The
 | Response | What happens next |
 | --- | --- |
 | **Confirm review** | The coordinator records the acceptance and offers **Continue** to the agent. |
-| **Decline invitation** | The invitation closes and the approver can send a new one. The reviewer’s reason is optional and stays in the coordinator database. |
+| **Decline invitation** | The invitation closes and the approver can send a new one. Reassigning or confirming clears the current declined disposition and keeps the decline in Activity. The reviewer’s reason is optional and stays in the coordinator database. |
 | **Request changes** | The agent can read the reason and submit a newer result entry for the same task with a new URL and different file contents. The coordinator opens a new round and the approver can issue a new invitation. |
 | **Raise a concern** | The run pauses until an operator explicitly resumes or stops it. |
 

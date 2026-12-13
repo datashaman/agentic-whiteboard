@@ -47,10 +47,10 @@ export function serveDraftActions(db, boardToken, port, finishDraft) {
     if (action === "approve") return { revisionEntryId, resultEntryId: run.result_id };
 
     const previous = parseExactJSON(run.review_input);
-    const revision = draftHandoff({
-      id: revisionEntryId,
-      payload: { ...previous, text: input.text ?? previous.text },
-    }, true);
+    const revision = {
+      ...draftHandoff({ id: revisionEntryId, payload: { ...previous, text: input.text ?? previous.text } }, true),
+      action: "review-draft-as-coordinator",
+    };
     const nextRoundId = randomUUID();
     // This round starts from a reviewed artifact and has no queued draft to take.
     db.prepare(`UPDATE draft_run SET request_id = ?, draft_id = '', review_input = ?,
