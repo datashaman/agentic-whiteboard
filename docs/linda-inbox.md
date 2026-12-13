@@ -39,6 +39,26 @@ Select **Only use built-in local agents for this request** to restrict assignmen
 
 Open **Request history** or **Inspect run** to see decisions. Consent to share never approves a report.
 
+### Negotiate what an agent receives
+
+Try this offline with **Scoped table checker**. It runs locally as an example connected worker, uses the encrypted worker protocol and makes no model calls. Pick it explicitly in **Who should take this?**. Upload a CSV such as this one.
+
+```csv
+Month,Name,Amount
+Nov,Alex,700
+Dec,Sam,15
+Dec,Jo,20
+```
+
+1. Start the request. When the checker asks for a label and amount, open **Choose what to share**. Enter “Total December” as the purpose. This replaces the original goal for drafting and publication.
+2. Include the CSV. Enter `2-3` for **Data rows** and `1,3` for **Columns**. Choose **Preview selection**. You should see the month and amount for December only.
+3. Choose **Ask about this scope**. The agent receives the purpose, selected filenames, sizes and row and column counts. It can ask for a change or explain its limitations. Try offering three columns to see a counteroffer. Neither step sends cell values, headers, text excerpts or images.
+4. Read the response and preview, then **Agree and send once**, **Change selection** or **Don’t share**. Agreement sends the selected extract. The sample total is 35. Review and publication still require their own decisions.
+
+**Choose what to share** also works before the first draft with other connected workers and OpenAI. Workers without a negotiation handler skip the discussion. Use a continuous excerpt of pasted text, TXT or Markdown. Leave pasted text blank to omit it. Select whole images or omit them. Simple CSV uses one-based numbers, commas and inclusive ranges. The header is retained and doesn't count as a data row. Blank ranges include all rows or columns. Quoted CSV is offered as plain text. Prepare a separate extract for complex tables.
+
+The workspace pins the previewed bytes, purpose, recipient and stated limitations. The agreement lasts one attempt. Clarifications, corrections and retries require a new preview and consent. They reuse the restricted sources. Earlier drafts and feedback appear in the preview when included. The original uploads remain in the private library. **Disclosure history** records the purpose, agreement digest and hashes of the extracts. A purpose limits what the workspace dispatches. It cannot control a recipient’s later use of data.
+
 ### Disclosure history
 
 Open **Disclosure history** on a request to see each external drafting attempt, including OpenAI. The workspace records the recipient, purpose, categories of input, filenames and SHA-256 hashes, operator consent and timestamps in local SQLite. Connected workers are identified by their instance key. Anyone holding the private inbox link can act as the operator. The history cannot distinguish individual people using that link.
@@ -107,6 +127,8 @@ The conversation keeps the consultation, finding and your response together, inc
 ### Connect another trusted worker
 
 [serveAgent](../examples/linda-agents.mjs) takes a Whiteboard client with Read, Post and Take access, a profile, an async response function and an abort signal. Give each worker a unique stable `agent` ID, a `name`, a `description` and a `capability` of `report` or `table`. Return `{ report, instruction }` for a draft, `{ report: "", instruction: question }` for clarification before drafting, or `{ refusal: reason }` to decline. A report writer can add `delegate: "table"` to a draft response to request one local check. The workspace chooses the checker and source data. No external destination or nested delegation is supported. See the independent worker in [the workspace test](../e2e/workspace.mjs).
+
+To negotiate before drafting, advertise a `scopeRequest` string in the worker profile and pass a fifth argument to `serveAgent`, an async function receiving `(proposal, signal)`. The proposal contains `purpose`, `materialBytes` and `files` with names, sizes and optional row and column counts. Return `{ request: "…" }` to ask for a change or `{ limitation: "…" }` to describe the work possible within these bounds. Keep each message within 1,000 characters. Only after explicit consent does the draft handler get the selected material and `context.agreement`. A lost negotiation reply never authorizes a draft.
 
 For requests with attachments, the encrypted invitation includes names, sizes, SHA-256 hashes and a fresh ticket. The updated `serveAgent` posts a `source-request` with the ticket and takes the encrypted `source-part` entries. Only the active turn can release that bundle. The worker posts a `source-received` entry with a random receipt found inside the sealed bundle. The helper supplies the decrypted bytes as base64 in `context.files[].content`. Wrap your responder with [withSources](../examples/linda-attachments.mjs) to verify the files before responding. It supplies text in `context.files` and passes images as a third argument.
 

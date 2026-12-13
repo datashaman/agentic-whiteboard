@@ -173,10 +173,27 @@ function disclosureHistory(parent, job) {
   history.append(node("summary", "Disclosure history"));
   const time = value => new Date(value).toLocaleString();
   for (const entry of job.disclosures) {
+    if (entry.proposal) {
+      const { purpose, materialBytes, files } = entry.proposal;
+      history.append(node("p", "Scope discussion · " + entry.label),
+        node("p", "Operator offered " + time(entry.attemptedAt) + " · " + purpose),
+        node("p", "Description only · " + materialBytes + " bytes of pasted text", "hint"));
+      for (const file of files) {
+        const counts = file.rows ? " · " + file.rows + " rows, " + file.columns + " columns" : "";
+        history.append(node("p", "@" + file.name + " · " + file.size + " bytes" + counts, "hint"));
+      }
+      history.append(node("p", "Worker key · " + entry.instance, "hint"),
+        node("p", entry.repliedAt ? "Reply received " + time(entry.repliedAt) : "No confirmed reply.", "hint"));
+      continue;
+    }
     const scope = entry.scope === "once" ? "one attempt" : "this request";
     history.append(node("p", entry.purpose + " · attempt " + entry.attempt + " · " + entry.label),
       node("p", "Workspace operator allowed " + scope + (entry.grantedAt ? " on " + time(entry.grantedAt) : "") + ".", "hint"),
       node("p", "Attempted " + time(entry.attemptedAt) + " · " + entry.fields.join(", "), "hint"));
+    if (entry.digest) {
+      history.append(node("p", "Agreed purpose · " + entry.task), node("p", "Agreement · " + entry.digest, "hint"));
+      if (entry.limitation) history.append(node("p", entry.limitation));
+    }
     if (entry.instance) history.append(node("p", "Worker key · " + entry.instance, "hint"));
     for (const file of entry.files) history.append(node("p", "@" + file.name + " · SHA-256 " + file.sha256, "hint"));
     if (entry.files.length && entry.instance) {
@@ -310,8 +327,11 @@ function card(run, labels, state, kind) {
 }
 
 function fileLocation(file) {
+  if (file.content) return "Selected extract";
   return file.uri ? "Shared on board" : file.uploading ? "Board copy unconfirmed" : "Workspace only";
 }
+
+const extractText = file => new TextDecoder().decode(Uint8Array.from(atob(file.content), c => c.charCodeAt(0)));
 
 function previewButton(file) {
   const button = node("button", "Preview @" + file.name);
@@ -333,6 +353,10 @@ async function preview(file) {
   const controller = new AbortController();
   dialog.onclose = () => controller.abort();
   try {
+    if (file.content) {
+      content.textContent = extractText(file);
+      return;
+    }
     const response = await call("/work", { method: "POST", signal: controller.signal,
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "preview", name: file.name }) });
     if (!response.ok) throw new Error();
@@ -465,17 +489,115 @@ function choices(select, agents) {
   select.value = current;
 }
 
+function scopeEditor(job) {
+  const form = node("form", null, "scope-editor");
+  function field(label, value, type = "textarea") {
+    const input = node(type);
+    input.value = value;
+    const title = node("label", label);
+    title.append(input);
+    form.append(title);
+    return input;
+  }
+  const purpose = field("Purpose for the agent", job.permission.offer?.purpose ?? "");
+  purpose.required = true;
+  purpose.maxLength = 500;
+  const material = job.material && field("Pasted text to share · leave blank to omit", job.permission.offer?.material ?? "");
+  if (material) form.append(node("pre", job.material));
+  const selections = [];
+  for (const file of job.files ?? []) {
+    const include = field("Include @" + file.name, "", "input");
+    include.type = "checkbox";
+    include.parentElement.className = "check-total";
+    const pick = node("div");
+    pick.hidden = true;
+    form.append(pick);
+    include.onchange = async () => {
+      pick.hidden = !include.checked;
+      if (!include.checked || pick.childElementCount) return;
+      include.disabled = true;
+      try {
+        const response = await call("/work", { method: "POST", body: JSON.stringify({ action: "preview", name: file.name }) });
+        if (!response.ok) throw new Error();
+        const { text, image } = await response.json();
+        if (image) {
+          const img = node("img");
+          img.src = image;
+          img.alt = file.name;
+          pick.append(img);
+          selections.push(() => include.checked && { name: file.name });
+        } else if (/\.csv$/i.test(file.name) && !text.includes('"')) {
+          pick.append(node("pre", text), node("p", "Number from 1. Skip the header when counting rows. Use 1,3-5 or leave blank for all.", "hint"));
+          const rows = field("Data rows", "", "input");
+          const columns = field("Columns", "", "input");
+          pick.append(rows.parentElement, columns.parentElement);
+          selections.push(() => include.checked && { name: file.name, rows: rows.value, columns: columns.value });
+        } else {
+          const excerpt = field("Text excerpt · keep one continuous passage", text);
+          pick.append(excerpt.parentElement);
+          selections.push(() => include.checked && { name: file.name, excerpt: excerpt.value });
+        }
+      } catch {
+        include.checked = false;
+        message("Could not load @" + file.name + ".", true);
+      } finally {
+        include.disabled = false;
+      }
+    };
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (form.querySelector("input:disabled")) return;
+    void sendWork({ action: "select", id: job.id, revision: job.revision, purpose: purpose.value,
+      material: material?.value ?? "", selections: selections.map(select => select()).filter(Boolean) });
+  };
+  form.append(node("button", "Preview selection"));
+  return form;
+}
+
+function scopePreview(panel, offer) {
+  panel.append(node("p", "Purpose · " + offer.purpose, "note"));
+  for (const file of offer.files) {
+    if (file.image) panel.append(previewButton(file));
+    else {
+      panel.append(node("strong", "@" + file.name), node("pre", extractText(file)));
+    }
+  }
+  for (const [label, value] of [["Pasted text", offer.material], ["Earlier draft", offer.previousReport],
+    ["Feedback", offer.feedback], ["Questions and answers", offer.answers && JSON.stringify(offer.answers)]]) {
+    if (value) panel.append(node("strong", label), node("pre", value));
+  }
+}
+
 function permissionPanel(job) {
-  const { scope, label } = job.permission;
+  const { scope, label, request, offer, reply, limitation, digest } = job.permission;
   const panel = node("section", null, "permission");
   const row = node("div", null, "controls");
   function choice(action, text) {
     const button = node("button", text);
     button.type = "button";
-    button.onclick = () => sendWork({ id: job.id, revision: job.revision, action });
+    button.onclick = () => sendWork({ id: job.id, revision: job.revision, action, digest });
     row.append(button);
   }
-  if (scope === "ask") {
+  if (scope === "ask" && job.permission.discussing) {
+    panel.append(node("p", "Waiting for " + label + " to respond to the scope. No source contents sent."));
+    choice("deny", "Don’t share");
+  } else if (scope === "ask" && (request || offer)) {
+    panel.append(node("strong", label), node("p", request || "Only the previewed material will be sent."));
+    if (!offer && !job.selectable) panel.append(node("p", "Start a new request to change the sources for this report."));
+    if (offer) {
+      scopePreview(panel, offer);
+      if (reply) panel.append(node("p", reply, "note"));
+      if (request && !limitation) {
+        panel.append(node("p", "Asking sends only the purpose, filenames, sizes and row and column counts. No file contents or pasted text.", "hint"));
+        choice("discuss", "Ask about this scope");
+      } else {
+        panel.append(node("p", "Consent covers this attempt only. The recipient can retain the material.", "hint"));
+        choice("agree", "Agree and send once");
+      }
+    }
+    choice("deny", "Don’t share");
+  } else if (scope === "ask") {
     const purpose = job.reports.length || job.dispute ? "revise the report" : "draft the report";
     panel.append(node("strong", "May I share this with " + label + " to " + purpose + "?"));
     panel.append(node("p", "This includes your goal, source text, answers, earlier draft and feedback when available."));
@@ -495,6 +617,11 @@ function permissionPanel(job) {
     panel.append(node("p", "Sharing with " + label + (scope === "once" ? " for one attempt." : " for this request.")));
     panel.append(node("p", "Revoking prevents future sends. It cannot recall data already sent.", "hint"));
     choice("revoke", "Revoke permission");
+  }
+  if (scope === "ask" && job.selectable && !job.permission.discussing) {
+    const editor = node("details");
+    editor.append(node("summary", offer ? "Change selection" : "Choose what to share"), scopeEditor(job));
+    panel.append(editor);
   }
   panel.append(row);
   return panel;
@@ -681,7 +808,7 @@ function render(snapshot) {
 async function checkReplies() {
   const previous = watching;
   const idle = () => previous && previous === watching && !busy && !document.hidden &&
-    !actionDialog.open && !get("queues").querySelector(".disagreement textarea:focus");
+    !actionDialog.open && !get("queues").querySelector(".disagreement textarea:focus, details[open] > .scope-editor");
   if (!idle()) return;
   try {
     const response = await call("/inbox");

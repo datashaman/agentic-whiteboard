@@ -207,6 +207,46 @@ async function checkLateReplies() {
   await expect(item.getByLabel("Correction for the writer")).toHaveCount(0);
   await expect(item.locator("pre").first()).toContainText(warning);
 
+  step = "binding a negotiated disclosure to one exact attempt";
+  const limitedId = crypto.randomUUID();
+  const limited = async () => (await snapshot()).workspace.jobs.find(item => item.id === limitedId);
+  const change = async (action, fields = {}) => submit({ id: limitedId, revision: (await limited()).revision, action, ...fields });
+  assert.equal((await submit({ action: "start", id: limitedId, goal: "Private @sales.csv @budget.csv",
+    material: "Private summary", agent: "independent" })).status, 202);
+  const selection = { purpose: "Count selected rows", material: "summary",
+    selections: [{ name: "sales.csv", columns: "2", rows: "2" }] };
+  assert.equal((await change("select", selection)).status, 202);
+  const old = (await limited()).permission.digest;
+  assert.equal((await change("select", { ...selection, purpose: "Check one amount" })).status, 202);
+  assert.equal((await change("agree", { digest: old })).status, 409);
+  assert.equal((await change("request")).status, 409);
+  assert.equal((await change("once")).status, 409);
+  assert.equal((await board.browse({ kind: "agent-invitation", instance })).entries.length, 0);
+  const approved = await limited();
+  await restart();
+  assert.equal((await change("agree", { digest: approved.permission.digest })).status, 202);
+  const selected = await takeInvitation();
+  assert.equal(selected.context.agreement.digest, approved.permission.digest);
+  assert.equal(selected.context.task, "Check one amount");
+  assert.equal(selected.context.material, "summary");
+  assert.equal(selected.context.files.length, 1);
+  assert.equal(Buffer.from(selected.context.files[0].content, "base64").toString(), "Amount\n2.15");
+  assert.doesNotMatch(JSON.stringify(selected.context), /Private|budget.csv|Alice/);
+  assert.equal((await submit({ action: "agree", id: limitedId, revision: approved.revision, digest: approved.permission.digest })).status, 409);
+  await selected.reply({ report: "", instruction: "What currency?" });
+  await expect.poll(async () => (await limited()).question, { timeout }).toBe("What currency?");
+  assert.equal((await change("answer", { answer: "ZAR" })).status, 202);
+  await expect.poll(async () => (await limited()).permission?.scope, { timeout }).toBe("ask");
+  const followup = await limited();
+  assert.equal(followup.permission.offer.answers[0].answer, "ZAR");
+  assert.equal((await change("agree", { digest: approved.permission.digest })).status, 409);
+  assert.equal((await change("agree", { digest: followup.permission.digest })).status, 202);
+  const clarified = await takeInvitation();
+  assert.deepEqual(clarified.context.files, selected.context.files);
+  assert.equal(clarified.context.clarifications[0].answer, "ZAR");
+  await clarified.reply({ report: "2.15 ZAR", instruction: "Please review." });
+  await expect.poll(async () => (await limited()).reports.length, { timeout }).toBe(1);
+
   step = "remembering a large file receipt without a draft reply";
   const png = Buffer.alloc(5 * 1024 * 1024);
   Buffer.from("89504e470d0a1a0a", "hex").copy(png);
@@ -225,6 +265,27 @@ async function checkLateReplies() {
   assert.equal(interrupted.disclosures[0].repliedAt, undefined);
   assert.equal(interrupted.calls, 1);
   assert.match(interrupted.error, /interrupted/);
+
+  step = "withdrawing an offer before a negotiating worker responds";
+  await board.post({ kind: "agent-available", agent: "planner", instance, capability: "report",
+    name: "Planner", description: "Requests extracts.", scopeRequest: "May I check the amounts?" },
+    { expiresAt: new Date(Date.now() + 120_000).toISOString() });
+  await expect.poll(async () => (await snapshot()).workspace.agents.some(agent => agent.id === "planner"), { timeout }).toBe(true);
+  const plannerId = crypto.randomUUID();
+  const planner = async () => (await snapshot()).workspace.jobs.find(item => item.id === plannerId);
+  const plan = async (action, fields = {}) => submit({ id: plannerId, revision: (await planner()).revision, action, ...fields });
+  assert.equal((await submit({ action: "start", id: plannerId, goal: "Secret @sales.csv", material: "Private summary", agent: "planner" })).status, 202);
+  assert.equal((await plan("select", selection)).status, 202);
+  assert.equal((await plan("agree", { digest: (await planner()).permission.digest })).status, 409);
+  assert.equal((await plan("discuss")).status, 202);
+  const discussion = await takeInvitation(false);
+  assert.deepEqual(discussion.context, { proposal: { purpose: selection.purpose, materialBytes: 7,
+    files: [{ name: "sales.csv", rows: 1, columns: 1, size: 11 }] } });
+  assert.equal((await plan("deny")).status, 202);
+  await discussion.reply({ limitation: "One row only." });
+  assert.equal((await planner()).permission.scope, "denied");
+  assert.equal((await planner()).calls, 0);
+  assert.equal((await board.browse({ kind: "agent-invitation", instance })).entries.length, 0);
 }
 try {
   step = "opening a new workspace";
@@ -387,6 +448,41 @@ try {
     await expect(table.locator("pre")).toContainText("Total (all rows): 3.10");
     await expect(table.locator("pre")).toContainText("Repeated labels: Alice");
     await expect(table.locator(".turn-heading")).toContainText(["You", "Table checker"]);
+    step = "negotiating a scoped table check";
+    await page.locator("#new-request summary").click();
+    await page.locator("#goal").fill("Private instructions @sales.csv");
+    await page.locator("#material").fill("Omitted note");
+    await page.locator("#agent").selectOption("scoped-table");
+    await page.locator("#upload").setInputFiles({ name: "ledger.csv", mimeType: "text/csv",
+      buffer: Buffer.from("Month,Name,Amount\nNov,Secret,700\nDec,Alice,15\nDec,Bob,20") });
+    await expect(page.locator("#goal")).toHaveValue(/@ledger.csv/);
+    await button(page, "Start request").click();
+    const panel = page.locator(".permission").filter({ hasText: "Scoped table checker" });
+    const select = async columns => {
+      await panel.locator("summary").click();
+      await panel.getByLabel("Purpose for the agent").fill("Total December");
+      await panel.getByLabel("Include @ledger.csv").check();
+      await panel.getByLabel("Data rows").fill("2-3");
+      await panel.getByLabel("Columns", { exact: true }).fill(columns);
+      await button(panel, "Preview selection").click();
+      await expect(button(panel, "Ask about this scope")).toBeVisible();
+    };
+    await select("1-3");
+    await button(panel, "Ask about this scope").click();
+    await expect(panel).toContainText("Please offer just two CSV columns");
+    await expect(button(panel, "Agree and send once")).toHaveCount(0);
+    await select("1,3");
+    await expect(panel.locator(":scope > pre")).toHaveText("Month,Amount\nDec,15\nDec,20");
+    await button(panel, "Ask about this scope").click();
+    await expect(panel).toContainText("I can total the 2 selected rows");
+    await page.reload();
+    await button(panel, "Agree and send once").click();
+    const scoped = page.locator("article").filter({ hasText: "Total December" });
+    await scoped.getByText("Read report · version 1").click({ timeout });
+    await expect(scoped.locator("pre")).toContainText("Total (all rows): 35.00");
+    await expect(scoped.locator("pre")).not.toContainText(/Alice|Secret|Omitted note|sales.csv/);
+    await scoped.getByText("Disclosure history").click();
+    await expect(scoped).toContainText("Agreed purpose · Total December");
     step = "cancelling a request";
     await page.locator("#new-request summary").click();
     await page.getByLabel(/What would you like/).fill("Drop this request");

@@ -139,3 +139,5 @@ select { font: inherit; color: inherit; background: var(--paper); padding: .6rem
 .disagreement details { margin-block: .65rem; }
 .permission { background: var(--accent-wash); padding: 1rem; border-radius: .6rem; margin-block: .75rem; overflow-wrap: anywhere; }
 .permission p { margin: .45rem 0; }
+.scope-editor img { max-width: 100%; }
+.permission details[open] + .controls { display: none; }

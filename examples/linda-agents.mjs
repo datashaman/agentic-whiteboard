@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 const expires = seconds => new Date(Date.now() + seconds * 1000).toISOString();
 
 // An invitation addresses one incarnation of an agent. A restart must not pick up old work.
-export async function serveAgent(board, profile, respond, signal) {
+export async function serveAgent(board, profile, respond, signal, negotiate) {
   const worker = exchange();
   const instance = worker.publicKey;
   const advertise = () => board.post({ ...profile, kind: "agent-available", instance }, { expiresAt: expires(75), signal });
@@ -25,8 +25,11 @@ export async function serveAgent(board, profile, respond, signal) {
         if (await cancelled()) continue;
         let answer;
         try {
-          if (context.sourceTicket) await receiveSources(board, channel, context, signal);
-          answer = await respond(context, signal, turn);
+          if (context.proposal) answer = await negotiate(context.proposal, signal);
+          else {
+            if (context.sourceTicket) await receiveSources(board, channel, context, signal);
+            answer = await respond(context, signal, turn);
+          }
         } catch {
           answer = { error: "The agent couldn’t finish this draft. Check its configuration or try again." };
         }
@@ -47,11 +50,12 @@ export async function discoverAgents(board) {
   do {
     const page = await board.browse({ kind: "agent-available" }, { cursor });
     for (const { id, payload, expiresAt } of page.entries) {
-      const { agent, instance, name, capability, description } = payload;
+      const { agent, instance, name, capability, description, scopeRequest } = payload;
       if (![agent, instance, name, description].every(value => typeof value === "string" && value.trim() && value.length <= 200) ||
           !/^[A-Za-z0-9_-]{44}$/.test(instance) || !["report", "table"].includes(capability) || !(Date.parse(expiresAt) > Date.now())) continue;
+      if (scopeRequest !== undefined && (typeof scopeRequest !== "string" || !scopeRequest.trim() || scopeRequest.length > 1000)) continue;
       if (!newest.has(agent) || BigInt(id) > BigInt(newest.get(agent).id)) {
-        newest.set(agent, { id, agent, instance, name, capability, description, expiresAt });
+        newest.set(agent, { id, agent, instance, name, capability, description, scopeRequest, expiresAt });
       }
     }
     cursor = page.nextCursor;
