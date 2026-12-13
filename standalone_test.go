@@ -26,6 +26,8 @@ func TestSQLiteContract(t *testing.T) {
 		{"BoardSchemas", TestBoardSchemaRegistration},
 		{"StrictSchemaPolicy", TestStrictBoardSchemaPolicy},
 		{"SubscriptionManagement", TestOutboundSubscriptionManagement},
+		{"PayloadPageCursor", TestPayloadPageCursor},
+		{"ParallelDelivery", TestOutboundDispatchOverlapsDestinations},
 		{"DeliveryAcrossRestart", TestOutboundDeliveryAcrossRestart},
 		{"DeliveryRetry", TestOutboundRetryUsesRotatedSecret},
 		{"DeliveryRollback", TestOutboundEnqueueFailureRollsBackPost},

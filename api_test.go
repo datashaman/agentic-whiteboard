@@ -996,3 +996,36 @@ func TestOverviewListsDistinctIssues(t *testing.T) {
 		}
 	}
 }
+
+func TestPayloadPageCursor(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := f.token(t, "demo", "Reader", "post,read")
+	payload := `{"body":"` + strings.Repeat("x", pagePayloadBytes/2) + `"}`
+	var ids []string
+	for _, key := range []string{"first", "second"} {
+		var posted observedEntry
+		f.request(t.Context(), "POST", "demo/entries", token, key, `{"payload":`+payload+`}`).want(t, 201, &posted)
+		ids = append(ids, posted.ID)
+	}
+	cursor, historyCursor := "", ""
+	for i, id := range ids {
+		var live struct {
+			Entries    []observedEntry
+			NextCursor string
+		}
+		f.call(t, "POST", "demo/browse?cursor="+cursor, token, "", "{}", 200, &live)
+		if len(live.Entries) != 1 || live.Entries[0].ID != id || (live.NextCursor != "") != (i == 0) {
+			t.Fatalf("browse page %d, count %d, cursor %q", i, len(live.Entries), live.NextCursor)
+		}
+		cursor = live.NextCursor
+		var history struct {
+			Events     []observedEvent
+			NextCursor string
+		}
+		f.call(t, "GET", "demo/history?cursor="+historyCursor, token, "", "", 200, &history)
+		if len(history.Events) != 1 || history.Events[0].Entry.ID != ids[1-i] || (history.NextCursor != "") != (i == 0) {
+			t.Fatalf("history page %d, count %d, cursor %q", i, len(history.Events), history.NextCursor)
+		}
+		historyCursor = history.NextCursor
+	}
+}

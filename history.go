@@ -35,10 +35,11 @@ func eventQuery(fields string, includeReposts bool) string {
 	`
 }
 
-func collectEvents(rows pgx.Rows, summary bool) ([]event, error) {
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (event, error) {
+func collectEvents(rows pgx.Rows, summary bool) ([]event, string, error) {
+	defer rows.Close()
+	return collectPage(rows, func() (event, error) {
 		var result event
-		err := row.Scan(&result.ID, &result.Operation, &result.Actor, &result.At,
+		err := rows.Scan(&result.ID, &result.Operation, &result.Actor, &result.At,
 			&result.Entry.ID, &result.Entry.Payload, &result.Entry.PostedAt, &result.Entry.ExpiresAt,
 			&result.Entry.Expired, &result.RepostedFrom, &result.LatestRepost)
 		result.At = result.At.UTC()
@@ -84,16 +85,15 @@ func (a *api) history(w http.ResponseWriter, r *http.Request, access boardAccess
 		writeFailure(w, r, err)
 		return
 	}
-	events, err := collectEvents(rows, summary)
+	events, next, err := collectEvents(rows, summary)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
-	var next string
-	if len(events) > pageSize {
-		events = events[:pageSize]
-		next = events[pageSize-1].ID
-	}
+	writeHistoryPage(w, events, next)
+}
+
+func writeHistoryPage(w http.ResponseWriter, events []event, next string) {
 	writeJSON(w, http.StatusOK, struct {
 		Events     []event `json:"events"`
 		NextCursor string  `json:"nextCursor,omitempty"`

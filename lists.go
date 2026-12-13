@@ -8,6 +8,34 @@ import (
 )
 
 const pageSize = 50
+const pagePayloadBytes = 4 << 20
+
+func (e entry) pageInfo() (string, int) { return e.ID, len(e.Payload) }
+func (e event) pageInfo() (string, int) { return e.ID, len(e.Entry.Payload) }
+
+// Read one item ahead so a short page still points at the last returned ID.
+func collectPage[T interface{ pageInfo() (string, int) }](rows listRows, scan func() (T, error)) ([]T, string, error) {
+	items := []T{}
+	remaining := pagePayloadBytes
+	var last string
+	for rows.Next() {
+		if len(items) == pageSize {
+			return items, last, nil
+		}
+		item, err := scan()
+		if err != nil {
+			return nil, "", err
+		}
+		id, size := item.pageInfo()
+		if size > remaining && len(items) > 0 {
+			return items, last, nil
+		}
+		items = append(items, item)
+		remaining -= size
+		last = id
+	}
+	return items, "", rows.Err()
+}
 
 func pageCursor(r *http.Request) (int64, error) {
 	cursor := r.URL.Query().Get("cursor")
