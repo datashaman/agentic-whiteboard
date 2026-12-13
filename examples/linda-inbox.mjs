@@ -116,6 +116,7 @@ export async function serveInbox(sources = configure(), workspace) {
         return response.end(bytes);
       }
       if (request.headers.authorization !== "Bearer " + session) return json(401, { error: "Open the private inbox link." });
+      if (workspace && request.method === "GET" && request.url === "/history") return json(200, workspace.history());
       if (request.method === "GET" && request.url === "/inbox") {
         const runs = await Promise.all(sources.map(inspect));
         return json(200, { runs: runs.filter(Boolean), workspace: workspace?.view() });

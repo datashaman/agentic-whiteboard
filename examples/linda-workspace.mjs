@@ -85,6 +85,10 @@ const sources = [];
 const observers = [];
 const clients = new Map();
 
+function note(job, message) {
+  job.events.push({ at: new Date().toISOString(), message });
+}
+
 async function connect(job) {
   if (clients.has(job.id)) return clients.get(job.id);
   const state = new DatabaseSync(join(folder, job.id + ".db"));
@@ -94,14 +98,14 @@ async function connect(job) {
     const token = job.privateDrafts ? settings.drafts.token : settings.coordinator;
     const owner = createHash("sha256").update(token).digest("hex");
     const observer = oversight ? secret() : undefined;
-    const server = await serveFileControls(state, board, token, owner, job.source,
+    const { server, history } = await serveFileControls(state, board, token, owner, job.source,
       job.port ?? 0, await board.details(), { ...job.credentials, observer }, { board: coordinator, token: settings.coordinator });
     job.port = server.address().port;
     save(job);
     const url = "http://127.0.0.1:" + job.port;
     if (observer) observers.push(...inboxSources([{ name: job.name.split(" ")[0], url, observer }]));
     sources.push(...inboxSources([{ name: job.name, url, ...job.credentials }]));
-    const client = requesterClient(url, job.credentials.requester);
+    const client = { ...requesterClient(url, job.credentials.requester), history };
     clients.set(job.id, client);
     return client;
   } catch (error) {
@@ -255,6 +259,8 @@ async function produce(job, round, agent, signal, requester) {
       if (scope === "once") delete job.permission;
     }
     job.calls++;
+    job.writer = agent.name;
+    note(job, agent.name + " · writing attempt " + job.calls);
     // Persist before the network call. Restarting must not silently buy another generation.
     job.error = "Writing was interrupted. Try again to start another draft.";
     save(job);
@@ -291,7 +297,7 @@ async function produce(job, round, agent, signal, requester) {
     if (typeof answer.refusal === "string" && answer.refusal.trim()) {
       if (job.source) throw new Error(answer.refusal);
       job.refusal = answer.refusal;
-      job.events.push(agent.name + " declined. " + answer.refusal);
+      note(job, agent.name + " declined. " + answer.refusal);
       delete job.error;
       save(job);
       throw new Error(answer.refusal);
@@ -389,6 +395,7 @@ async function produce(job, round, agent, signal, requester) {
   if (result.question) {
     if (job.calls >= 4) throw new Error("No draft was produced within the four-call limit. Start a new request with more detail.");
     job.question = result.question;
+    note(job, "Agent asked · " + result.question);
   } else {
     job.reports.push({ entry: result.entry.id, text: job.pending.output.report, check: job.pending.check });
     if (!job.source) {
@@ -411,6 +418,7 @@ async function tick(job) {
   } catch (error) {
     if (controller.signal.aborted || stopping.signal.aborted || job.refusal || job.permission?.scope === "ask") return;
     job.error = error.message;
+    note(job, "Interrupted · " + error.message);
     save(job);
   } finally {
     running.delete(job.id);
@@ -450,7 +458,7 @@ async function discuss(job, agent, json) {
     disclosure.repliedAt = new Date().toISOString();
     permission.reply = text;
     if (answer.request === undefined) permission.limitation = text;
-    job.events.push(permission.label + " · " + text);
+    note(job, permission.label + " · " + text);
     job.version++;
     save(job);
   } catch {
@@ -474,9 +482,31 @@ function view() {
     calls: job.calls, canRetry: job.calls < 4 || !!job.pending || !!job.unchecked, reports: job.reports, revision: job.version,
     independent: job.independent, checking: !!job.unchecked,
     writing: occupied.get(job.agent) === job.id,
-    agent: job.agent, agentName: agents.get(job.agent)?.name ?? job.agent, hold: job.hold, refusal: job.refusal, events: job.events, disclosures: job.disclosures,
+    agent: job.agent, agentName: agents.get(job.agent)?.name ?? job.agent, hold: job.hold, refusal: job.refusal, events: job.events.map(event => event.message ?? event), disclosures: job.disclosures,
     controls: earlyControls(job),
   })) };
+}
+
+function history() {
+  return jobs.map(job => {
+    const original = job.original ?? job;
+    const review = clients.get(job.id)?.history();
+    // Early limited requests saved the full goal but only the selected file metadata.
+    const inputs = original.files ?? (job.limited ? references(original.goal, files) : []);
+    const events = job.events.map(event => typeof event === "string" ? { message: event } : event);
+    if (!job.startedAt) {
+      for (const turn of job.clarifications) events.push({ message: turn.question + "\n" + turn.answer });
+    }
+    return {
+      id: job.id, name: job.name, startedAt: job.startedAt, cancelledAt: job.cancelledAt,
+      goal: original.goal, material: original.material, invited: job.invited, localOnly: job.localOnly,
+      independent: job.independent, limited: job.limited, files: inputs,
+      agent: job.writer ?? job.agent, reports: job.reports, disclosures: job.disclosures,
+      hold: job.hold, error: running.has(job.id) ? undefined : job.error, refusal: job.refusal,
+      question: job.question, permission: job.permission?.scope, disputed: !!job.dispute,
+      events: [...events, ...(job.dialogue ?? [])], ...review,
+    };
+  });
 }
 
 async function submit(input, json) {
@@ -512,7 +542,7 @@ async function submit(input, json) {
     }
     if (job) return (job.original ?? job).goal === input.goal && (job.original ?? job).material === input.material && job.invited === target && !!job.localOnly === localOnly && !!job.independent === independent
       ? json(200, { id: job.id }) : json(409, { error: "This request ID is already in use." });
-    job = { id: input.id, name: "#" + (jobs.length + 1) + " " + (input.goal.length > 80 ? input.goal.slice(0, 79) + "…" : input.goal),
+    job = { id: input.id, startedAt: new Date().toISOString(), name: "#" + (jobs.length + 1) + " " + (input.goal.length > 80 ? input.goal.slice(0, 79) + "…" : input.goal),
       version: 0, privateDrafts: true, localOnly, independent, files: selected, invited: target, agent: target, events: [],
       goal: input.goal, material: input.material, calls: 0, clarifications: [], reports: [],
       credentials: { requester: secret(), approver: secret(), operator: secret() } };
@@ -521,7 +551,7 @@ async function submit(input, json) {
     if (!job || input.revision !== job.version || job.hold === "cancelled") return json(409, { error: "Refresh this request." });
     const permission = job.permission;
     if (input.action === "revoke" && ["once", "request"].includes(permission?.scope)) {
-      job.events.push("You revoked permission for " + permission.label + ".");
+      note(job, "You revoked permission for " + permission.label + ".");
       delete job.permission;
       // Stop an outstanding dispatch, but let cached drafts finish local checks and publication.
       if (running.has(job.id) && !job.pending && !job.unchecked && occupied.get(job.agent) === job.id) {
@@ -539,18 +569,20 @@ async function submit(input, json) {
       }
       if (input.action === "assign") {
         job.agent = target;
+        delete job.writer;
         delete job.error;
         delete job.question;
         delete job.refusal;
-        job.events.push(target ? "You invited " + agents.get(target).name + "." : "You opened the request to available agents.");
+        note(job, target ? "You invited " + agents.get(target).name + "." : "You opened the request to available agents.");
       } else {
+        if (input.action === "cancel") job.cancelledAt = new Date().toISOString();
         job.hold = { pause: "paused", cancel: "cancelled" }[input.action];
-        job.events.push("You " + (job.hold ?? "resumed") + " the request.");
+        note(job, "You " + (job.hold ?? "resumed") + " the request.");
       }
     } else if (running.has(job.id) && permission?.offer && input.action === "deny") {
       running.get(job.id).abort();
       permission.scope = "denied";
-      job.events.push("You stopped negotiating with " + permission.label + ".");
+      note(job, "You stopped negotiating with " + permission.label + ".");
     } else if (running.has(job.id) || job.hold) return json(409, { error: "Refresh this request." });
     else if (permission?.scope === "ask" && ["select", "discuss", "agree", "once", "request", "deny"].includes(input.action)) {
       const agent = agents.get(job.agent);
@@ -579,7 +611,7 @@ async function submit(input, json) {
         }
         if (!job.limited) {
           const { purpose, material, files } = permission.offer;
-          job.original = { goal: job.goal, material: job.material };
+          job.original = { goal: job.goal, material: job.material, files: job.files };
           job.goal = purpose;
           job.material = material;
           job.files = files;
@@ -588,7 +620,7 @@ async function submit(input, json) {
         permission.digest = input.digest;
         permission.scope = "once";
         permission.grantedAt = new Date().toISOString();
-        job.events.push("You agreed to one limited attempt by " + permission.label + " · " + job.goal);
+        note(job, "You agreed to one limited attempt by " + permission.label + " · " + job.goal);
         delete permission.offer;
       } else {
         if (input.action !== "deny" && (permission.request || permission.offer || job.limited)) {
@@ -597,9 +629,10 @@ async function submit(input, json) {
         permission.scope = input.action === "deny" ? "denied" : input.action;
         if (input.action !== "deny") permission.grantedAt = new Date().toISOString();
         const choice = { once: " for one attempt.", request: " for this request, including revisions.", deny: "." };
-        job.events.push((input.action === "deny" ? "You refused disclosure to " : "You allowed disclosure to ") + permission.label + choice[input.action]);
+        note(job, (input.action === "deny" ? "You refused disclosure to " : "You allowed disclosure to ") + permission.label + choice[input.action]);
       }
     } else if (permission?.scope === "denied" && input.action === "reconsider") {
+      note(job, "You reopened the sharing decision for " + permission.label + ".");
       delete job.permission;
     } else if (job.dispute && ["revise", "keep"].includes(input.action)) {
       const { round, output, check } = job.dispute;
@@ -623,10 +656,13 @@ async function submit(input, json) {
       }
       delete job.dispute;
     } else if (input.action === "answer" && job.question && valid(input.answer) && input.answer.trim() && input.answer.length <= 2000) {
+      note(job, "You answered · " + input.answer);
       job.clarifications.push({ question: job.question, answer: input.answer });
       delete job.question;
-    } else if (input.action === "retry" && job.error && input.calls === job.calls) delete job.error;
-    else return json(409, { error: "That action is no longer available." });
+    } else if (input.action === "retry" && job.error && input.calls === job.calls) {
+      note(job, "You retried the request.");
+      delete job.error;
+    } else return json(409, { error: "That action is no longer available." });
     job.version++;
   }
   save(job);
@@ -687,7 +723,7 @@ for (const job of jobs) {
   job.agent ??= "writer";
   if (job.source) await connect(job);
 }
-await serveInbox(sources, { view, submit, upload });
+await serveInbox(sources, { view, history, submit, upload });
 console.log("Private read-only token for board Activity " + settings.observer);
 if (oversight) {
   console.log("Independent observer · all workspace reviews");

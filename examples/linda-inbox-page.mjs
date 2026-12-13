@@ -103,6 +103,8 @@ function boardActivity(run, entryId) {
 }
 
 const turns = {
+  delegate: "Reviewer created a review link", retry: "Operator retried publication",
+  "sync-activity": "Operator requested Activity sync",
   goal: "You", question: "Report agent", answer: "You",
   "request-review": "Report agent",
   "record-evidence": "Operator verified the prerequisite",
@@ -145,15 +147,15 @@ function sharedThread(job, thread = []) {
   return turns.concat(dialogue.slice(index));
 }
 
-function conversation(run) {
+function conversation(run, full = false) {
   const thread = node("div", null, "thread");
   const earlier = node("details");
   earlier.append(node("summary", "Earlier replies"));
-  if (run.thread.length > 4) thread.append(earlier);
+  if (!full && run.thread.length > 4) thread.append(earlier);
   run.thread.forEach(({ action, at, message, sourceEntryId, speaker }, index) => {
     const turn = node("div", null, "turn");
     const heading = node("div", null, "turn-heading");
-    const who = run.job?.agentName;
+    const who = run.job?.agentName ?? run.agent;
     const label = who && ["request-review", "question", "replace-report"].includes(action)
       ? who + (action === "replace-report" ? " · Revised report" : "") : turns[action];
     heading.append(node("strong", speaker ?? label ?? "Workflow update"));
@@ -172,7 +174,7 @@ function conversation(run) {
         turn.append(link);
       }
     }
-    (index < run.thread.length - 4 ? earlier : thread).append(turn);
+    (!full && index < run.thread.length - 4 ? earlier : thread).append(turn);
   });
   if (run.handoffEntryId) {
     const link = boardActivity(run, run.handoffEntryId);
@@ -762,12 +764,156 @@ function pendingCard(job, agents) {
   return item;
 }
 
+const historyDialog = get("history-dialog");
+
+function outcomeLabel(job) {
+  if (job.handoff === "outcome-unknown") return job.status === "stopped" ? "Stopped · uncertain" : "Uncertain";
+  if (job.hold === "cancelled") return "Cancelled";
+  if (job.hold === "paused") return "Paused";
+  if (["challenged", "paused", "stopped", "completed", "needs-retry"].includes(job.status)) return runStates[job.status];
+  if (job.error) return "Interrupted";
+  if (job.refusal) return "Declined";
+  if (job.disputed) return "Disputed";
+  if (job.permission === "denied") return "Sharing declined";
+  if (job.permission === "ask") return "Awaiting permission";
+  if (job.question) return "Awaiting answer";
+  return runStates[job.status] ?? "In progress";
+}
+
+function timing(job) {
+  if (!job.startedAt) return "Start time unavailable";
+  const stopped = job.thread?.find(turn => ["stop", "uphold", "veto"].includes(turn.action));
+  const end = job.cancelledAt ?? stopped?.at ?? job.publishedAt;
+  const seconds = Math.max(0, Math.floor(((end ? Date.parse(end) : Date.now()) - Date.parse(job.startedAt)) / 1000));
+  const duration = seconds < 60 ? seconds + "s" : Math.floor(seconds / 60) + "m " + seconds % 60 + "s";
+  return new Date(job.startedAt).toLocaleString() + " · " + duration + (end ? "" : " elapsed");
+}
+
+function runAgain(job) {
+  if ((get("goal").value || get("material").value) && !confirm("Replace your unsent request with these inputs?")) return;
+  historyDialog.close();
+  get("new-request").open = true;
+  get("goal").value = job.goal;
+  get("material").value = job.material;
+  get("local-only").checked = !!job.localOnly;
+  get("independent").checked = !!job.independent;
+  get("agent").value = "";
+  get("local-only").onchange();
+  if (job.invited) {
+    const select = get("agent");
+    if (!Array.from(select.options).some(option => option.value === job.invited)) {
+      select.add(new Option("Previous agent unavailable · choose another", job.invited));
+    }
+    select.value = job.invited;
+  }
+  requestId = crypto.randomUUID();
+  get("file-status").textContent = "";
+  message("Review the original inputs before starting. Permissions and answers have been cleared.");
+  get("goal").focus();
+}
+
+function historyDetails(parent, job) {
+  const again = node("button", "Run again");
+  again.onclick = () => runAgain(job);
+  parent.append(node("p", job.limited ? "This run used a limited selection. Run again opens the original, full inputs for review." :
+    "Run again opens a new request for review. It carries over no permissions.", "hint"), again);
+  const roles = { operator: "Operator", observer: "Observer", approver: "Approver", external: "Reviewer", requester: "Requester" };
+  const participants = new Set([job.agent, ...(job.disclosures ?? []).map(entry => entry.label),
+    ...(job.thread ?? []).map(turn => roles[turn.role])].filter(Boolean));
+  if (participants.size) parent.append(node("p", "Participants · " + [...participants].join(", "), "hint"));
+  const inputs = node("details");
+  inputs.append(node("summary", "Original inputs"), node("p", job.goal));
+  if (job.material) inputs.append(node("pre", job.material));
+  for (const file of job.files) inputs.append(previewButton(file));
+  parent.append(inputs);
+  for (const [index, report] of job.reports.entries()) {
+    const output = node("details");
+    output.append(node("summary", "Report version " + (index + 1) + " · entry " + report.entry), node("pre", report.text));
+    parent.append(output);
+  }
+  for (const objection of job.objections ?? []) {
+    const evidence = node("details");
+    evidence.append(node("summary", "Objection evidence · entry " + objection.sourceEntryId),
+      node("p", objection.reason), node("pre", objection.evidence));
+    if (objection.resolution) evidence.append(node("p", turns[objection.resolution] + " · " + objection.rationale));
+    parent.append(evidence);
+  }
+  disclosureHistory(parent, job);
+  const timeline = [...job.events, ...(job.thread ?? [])];
+  if (job.startedAt) timeline.unshift({ at: job.startedAt, speaker: "Request started" });
+  for (const entry of job.disclosures ?? []) {
+    timeline.push({ at: entry.attemptedAt, speaker: entry.label, message: entry.proposal ? "Scope discussion" : entry.purpose + " requested" });
+    if (entry.repliedAt) timeline.push({ at: entry.repliedAt, speaker: entry.label, message: "Reply received" });
+  }
+  if (job.handoffEntryId) timeline.push({ at: job.publishedAt, speaker: "Handoff recorded" });
+  timeline.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+  parent.append(node("h3", "Timeline"));
+  if (timeline.some(event => !event.at)) parent.append(node("p", "Undated events appear first. Their exact order is unknown.", "hint"));
+  parent.append(conversation({ ...job, privateDraft: true, thread: timeline }, true));
+  if (job.error) parent.append(node("p", job.error));
+}
+
+function showHistory(jobs) {
+  const asOf = new Date().toLocaleTimeString();
+  const list = get("history-list");
+  const search = get("history-search");
+  jobs.sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? "") || b.name.localeCompare(a.name, undefined, { numeric: true }));
+  const records = jobs.map(job => {
+    const item = node("li", null, "card");
+    const details = node("details");
+    const summary = node("summary");
+    const outcome = outcomeLabel(job);
+    summary.append(node("span", outcome, "tag"), job.name, node("p", [job.agent, timing(job)].filter(Boolean).join(" · "), "hint"));
+    details.append(summary);
+    details.ontoggle = () => {
+      if (details.open && details.childElementCount === 1) historyDetails(details, job);
+    };
+    item.append(details);
+    const terms = [job.name, job.goal, job.agent, job.invited, outcome, ...job.files.map(file => file.name),
+      ...job.events.map(event => event.speaker ?? event.message), ...(job.thread ?? []).flatMap(turn => [turn.role, turns[turn.action]]),
+      ...(job.disclosures ?? []).map(entry => entry.label)];
+    return { item, text: terms.join(" ").toLowerCase() };
+  });
+  list.replaceChildren(...records.map(record => record.item));
+  search.oninput = () => {
+    const term = search.value.trim().toLowerCase();
+    let count = 0;
+    for (const { item, text } of records) {
+      item.hidden = !text.includes(term);
+      if (!item.hidden) count++;
+    }
+    get("history-count").textContent = count + " of " + records.length + " runs · snapshot at " + asOf;
+  };
+  search.oninput();
+}
+
+get("history").onclick = async () => {
+  const controller = new AbortController();
+  historyDialog.onclose = () => {
+    controller.abort();
+    get("history-list").replaceChildren();
+    get("history-search").oninput = null;
+  };
+  get("history-search").value = "";
+  get("history-count").textContent = "Loading runs…";
+  historyDialog.showModal();
+  try {
+    const response = await call("/history", { signal: controller.signal });
+    if (!response.ok) throw new Error();
+    const jobs = await response.json();
+    if (!controller.signal.aborted) showHistory(jobs);
+  } catch {
+    if (!controller.signal.aborted) get("history-count").textContent = "Couldn’t load runs. Close and reopen history to retry.";
+  }
+};
+
 let watching;
 function render(snapshot) {
   const signature = JSON.stringify(snapshot);
   const { runs, workspace } = snapshot;
   if (workspace) {
     if (get("new-request").hidden) {
+      get("history").hidden = false;
       get("new-request").hidden = false;
       get("new-request").open = workspace.jobs.length === 0;
       document.querySelector(".wordmark span").textContent = workspace.live ? "Live · OpenAI" : "Offline";
@@ -853,7 +999,7 @@ function render(snapshot) {
 async function checkReplies() {
   const previous = watching;
   const idle = () => previous && previous === watching && !busy && !document.hidden &&
-    !actionDialog.open && !get("queues").querySelector(".disagreement textarea:focus, details[open] > .scope-editor");
+    !historyDialog.open && !actionDialog.open && !get("queues").querySelector(".disagreement textarea:focus, details[open] > .scope-editor");
   if (!idle()) return;
   try {
     const response = await call("/inbox");
@@ -876,6 +1022,7 @@ async function checkReplies() {
 function start(text) {
   watching = undefined;
   busy = true;
+  get("history").disabled = true;
   refreshButton.disabled = true;
   for (const button of get("queues").querySelectorAll("button")) button.disabled = true;
   message(text);
@@ -890,6 +1037,7 @@ async function refresh(outcome) {
     if ([401, 403].includes(response.status)) {
       refreshError = "Open the original inbox link to connect.";
       get("directory").hidden = true;
+      get("history").hidden = true;
       get("new-request").hidden = true;
       get("queues").hidden = true;
       get("unavailable").hidden = true;
@@ -907,6 +1055,7 @@ async function refresh(outcome) {
     message((outcome ? outcome.text + " " : "") + refreshError, true);
   } finally {
     busy = false;
+    get("history").disabled = false;
     refreshButton.disabled = false;
     if (keepFocus) refreshButton.focus();
     else if (outcome && document.activeElement === document.body) get("status").focus();

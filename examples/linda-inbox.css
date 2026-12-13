@@ -141,3 +141,14 @@ select { font: inherit; color: inherit; background: var(--paper); padding: .6rem
 .permission p { margin: .45rem 0; }
 .scope-editor img { max-width: 100%; }
 .permission details[open] + .controls { display: none; }
+
+#history-dialog { width: min(46rem, calc(100% - 1.5rem)); padding: clamp(.8rem, 3vw, 1.5rem); }
+#history-count { margin: .6rem 0; font-size: .9rem; }
+#history-list .card { padding: .35rem 1rem; }
+#history-list .card > details { margin-top: 0; border: 0; }
+#history-list .card > details[open] { padding-bottom: .8rem; }
+#history-list summary { width: 100%; font-weight: 650; }
+#history-list .tag { display: inline-block; margin-right: .4rem; }
+#history-list .hint { font-weight: 500; }
+#history-list h3 { margin-top: 1rem; }
+#history-list .thread { margin-bottom: 0; }
