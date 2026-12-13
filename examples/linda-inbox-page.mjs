@@ -244,6 +244,7 @@ function card(run, labels, state, kind) {
     article.append(panel);
   }
   if (run.status === "challenged") article.append(node("p", "Review and handoff are suspended until an operator resolves the objection.", "hint"));
+  if (run.job?.trigger) article.append(node("p", originLabel(run.job.trigger), "hint"));
   if (run.task) inspector.append(node("p", run.task, "hint"));
   if (run.thread?.length) article.append(conversation(run));
   else if (run.reviewRequest) article.append(node("p", run.reviewRequest, "note"));
@@ -502,13 +503,88 @@ compose.onsubmit = event => {
     localOnly: get("local-only").checked, independent: get("independent").checked, goal: get("goal").value.trim(), material: get("material").value });
 };
 
-async function sendWork(body) {
+function originLabel(trigger) {
+  if (!trigger) return "Manual request";
+  if (trigger.type === "schedule") return "Scheduled · " + trigger.cron + " · " + trigger.timezone;
+  if (trigger.type === "handoff") return "Published handoff " + trigger.entryId + " · " + trigger.task;
+  return "Board entry " + trigger.entryId + " · " + trigger.kind + " · " + trigger.actor;
+}
+
+const ruleForm = get("rule-form");
+let proposalId = crypto.randomUUID();
+get("rule-zone").value = Intl.DateTimeFormat().resolvedOptions().timeZone;
+get("rule-type").onchange = () => {
+  const type = get("rule-type").value;
+  get("rule-schedule").hidden = type !== "schedule";
+  get("rule-event").hidden = type !== "event";
+  get("rule-match").hidden = type === "schedule";
+  get("match-label").textContent = type === "handoff" ? "Exact goal of the published report" : "Exact task (optional)";
+};
+ruleForm.oninput = () => { proposalId = crypto.randomUUID(); };
+ruleForm.onsubmit = event => {
+  event.preventDefault();
+  const type = get("rule-type").value;
+  const post = { kind: "report-request", goal: get("rule-goal").value.trim(), material: get("rule-notes").value };
+  const task = get("rule-task").value.trim() || undefined;
+  const spec = type === "schedule" ?
+    { kind: "schedule", cron: get("rule-cron").value.trim(), timezone: get("rule-zone").value.trim(), post } :
+    { kind: "trigger", on: { kind: type === "handoff" ? "handoff-ready" : get("rule-kind").value.trim(), task }, post };
+  void sendWork({ id: proposalId, spec }, "/triggers");
+};
+
+function renderTriggers(registry, observer) {
+  if (!registry) return;
+  const { warning, rules } = registry;
+  get("triggers").hidden = observer && !rules.length;
+  get("new-rule").hidden = observer;
+  get("trigger-warning").textContent = warning ?? "";
+  const pending = rules.filter(rule => ["proposed", "paused"].includes(rule.state)).length;
+  get("trigger-title").textContent = "Schedules and triggers" + (warning ? " · scan failed" : pending ? " · " + pending + " pending" : "");
+  const labels = { approve: "Approve trigger", pause: "Pause trigger", resume: "Resume trigger", cancel: "Cancel trigger", challenge: "Challenge trigger" };
+  get("rules").replaceChildren(...rules.map(rule => {
+    const { spec, state, source } = rule;
+    const item = node("li", null, "card");
+    const when = spec.cron ? spec.cron + " · " + spec.timezone : spec.on?.kind === "handoff-ready" ?
+      "After publication · " + spec.on.task : "Board entry · " + (spec.on?.kind ?? spec.event) + (spec.on?.task ? " · " + spec.on.task : "");
+    const head = node("header");
+    head.append(node("h3", spec.post?.goal ?? when), node("span", state, "tag"));
+    item.append(head);
+    if (!observer) item.append(node("p", when));
+    if (source) item.append(node("p", "Proposed by " + source.actor + " · board entry " + source.entryId, "hint"));
+    if (spec.post?.material) item.append(node("pre", spec.post.material));
+    item.append(node("p", "Rule " + rule.id + " · " + rule.count + (rule.count === 1 ? " start" : " starts") +
+      (rule.until ? " · expires " + new Date(rule.until).toLocaleString() : ""), "hint"));
+    if (rule.challenge) item.append(node("p", "Observer objection · " + rule.challenge));
+    if (rule.error) item.append(node("p", rule.error));
+    if (state === "proposed" && !observer) item.append(node("p", "Approval allows up to 30 local requests over 30 days, including any @files in the goal. Each draft requires review.", "hint"));
+    const controls = node("div", null, "controls");
+    for (const offer of rule.actions) {
+      if (offer.method !== "POST" || !Object.hasOwn(labels, offer.action) ||
+          !/^\/triggers\/[a-z0-9-]+\/\d+\/[a-z]+$/.test(offer.href)) continue;
+      const button = node("button", labels[offer.action], offer.action === "cancel" ? "danger" : "");
+      button.onclick = () => {
+        if (offer.action === "cancel" && !confirm("Cancel future starts permanently? Existing requests will continue.")) return;
+        const body = {};
+        if (offer.action === "challenge") {
+          body.reason = prompt("Why should future starts be paused? The operator will see your reason.");
+          if (!body.reason) return;
+        }
+        void sendWork(body, offer.href);
+      };
+      controls.append(button);
+    }
+    if (controls.childElementCount) item.append(controls);
+    return item;
+  }));
+}
+
+async function sendWork(body, path = "/work") {
   if (busy) return;
   start("Saving your request…");
-  for (const input of compose.elements) input.disabled = true;
+  for (const input of [...compose.elements, ...ruleForm.elements]) input.disabled = true;
   let outcome;
   try {
-    const response = await call("/work", { method: "POST", headers: { "Content-Type": "application/json" },
+    const response = await call(path, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body) });
     if (!response.ok) outcome = { text: (await response.json()).error, error: true };
     else {
@@ -518,12 +594,17 @@ async function sendWork(body) {
         get("new-request").open = false;
         requestId = crypto.randomUUID();
       }
-      outcome = { text: "Request saved." };
+      if (path === "/triggers") {
+        get("rule-goal").value = get("rule-notes").value = "";
+        get("new-rule").open = false;
+        proposalId = crypto.randomUUID();
+      }
+      outcome = { text: path === "/work" ? "Request saved." : path === "/triggers" ? "Proposal saved. Approve it to enable future starts." : "Trigger updated." };
     }
   } catch {
     outcome = { text: "Couldn’t confirm the request. Check the inbox before sending again.", error: true };
   }
-  for (const input of compose.elements) input.disabled = false;
+  for (const input of [...compose.elements, ...ruleForm.elements]) input.disabled = false;
   await refresh(outcome);
 }
 
@@ -705,6 +786,7 @@ function pendingCard(job, agents) {
     hold === "paused" ? "Work is paused. Resume when you’re ready." :
     job.refusal || job.error || job.question || (job.dispute ? "The totals disagree." : job.checking ? "The table checker is checking the figures." : job.writing ? agentName + " is writing." : waiting);
   item.append(node("h3", job.name), node("p", summary));
+  if (job.trigger) item.append(node("p", originLabel(job.trigger), "hint"));
   for (const file of job.files ?? []) item.append(previewButton(file));
   if (job.permission && (!hold || ["once", "request"].includes(job.permission.scope))) item.append(permissionPanel(job));
   disclosureHistory(item, job);
@@ -840,6 +922,16 @@ function historyDetails(parent, job) {
   }
   disclosureHistory(parent, job);
   const timeline = [...job.events, ...(job.thread ?? [])];
+  if (job.trigger) {
+    timeline.push({ at: new Date(job.trigger.at).toISOString(), speaker: originLabel(job.trigger),
+      message: "Rule " + job.trigger.ruleId + (job.trigger.proposedBy ? " · proposed by " + job.trigger.proposedBy.actor : "") +
+        " · approved " + new Date(job.trigger.approvedAt).toLocaleString() });
+    const link = boardActivity(job, job.trigger.entryId);
+    if (job.trigger.entryId && link) {
+      link.textContent = "View triggering entry " + job.trigger.entryId;
+      parent.append(link);
+    }
+  }
   if (job.startedAt) timeline.unshift({ at: job.startedAt, speaker: "Request started" });
   for (const entry of job.disclosures ?? []) {
     timeline.push({ at: entry.attemptedAt, speaker: entry.label, message: entry.proposal ? "Scope discussion" : entry.purpose + " requested" });
@@ -863,13 +955,13 @@ function showHistory(jobs) {
     const details = node("details");
     const summary = node("summary");
     const outcome = outcomeLabel(job);
-    summary.append(node("span", outcome, "tag"), job.name, node("p", [job.agent, timing(job)].filter(Boolean).join(" · "), "hint"));
+    summary.append(node("span", outcome, "tag"), job.name, node("p", [job.agent, timing(job), originLabel(job.trigger)].filter(Boolean).join(" · "), "hint"));
     details.append(summary);
     details.ontoggle = () => {
       if (details.open && details.childElementCount === 1) historyDetails(details, job);
     };
     item.append(details);
-    const terms = [job.name, job.goal, job.agent, job.invited, outcome, ...job.files.map(file => file.name),
+    const terms = [job.name, job.goal, job.agent, job.invited, outcome, originLabel(job.trigger), job.trigger?.ruleId, ...job.files.map(file => file.name),
       ...job.events.map(event => event.speaker ?? event.message), ...(job.thread ?? []).flatMap(turn => [turn.role, turns[turn.action]]),
       ...(job.disclosures ?? []).map(entry => entry.label)];
     return { item, text: terms.join(" ").toLowerCase() };
@@ -911,6 +1003,7 @@ let watching;
 function render(snapshot) {
   const signature = JSON.stringify(snapshot);
   const { runs, workspace } = snapshot;
+  renderTriggers(workspace?.triggers ?? snapshot.oversight, !!snapshot.oversight);
   if (workspace) {
     if (get("new-request").hidden) {
       get("history").hidden = false;
@@ -1024,7 +1117,7 @@ function start(text) {
   busy = true;
   get("history").disabled = true;
   refreshButton.disabled = true;
-  for (const button of get("queues").querySelectorAll("button")) button.disabled = true;
+  for (const button of document.querySelectorAll("#queues button, #rules button")) button.disabled = true;
   message(text);
 }
 
@@ -1037,6 +1130,7 @@ async function refresh(outcome) {
     if ([401, 403].includes(response.status)) {
       refreshError = "Open the original inbox link to connect.";
       get("directory").hidden = true;
+      get("triggers").hidden = true;
       get("history").hidden = true;
       get("new-request").hidden = true;
       get("queues").hidden = true;

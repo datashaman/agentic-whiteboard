@@ -91,7 +91,7 @@ async function inspect(source, index) {
   }
 }
 
-export async function serveInbox(sources = configure(), workspace) {
+export async function serveInbox(sources = configure(), workspace, observerTriggers) {
   const session = randomBytes(32).toString("base64url");
   const assets = new Map([
     ["/", ["text/html", "linda-inbox.html"]],
@@ -119,13 +119,14 @@ export async function serveInbox(sources = configure(), workspace) {
       if (workspace && request.method === "GET" && request.url === "/history") return json(200, workspace.history());
       if (request.method === "GET" && request.url === "/inbox") {
         const runs = await Promise.all(sources.map(inspect));
-        return json(200, { runs: runs.filter(Boolean), workspace: workspace?.view() });
+        return json(200, { runs: runs.filter(Boolean), workspace: workspace?.view(), oversight: observerTriggers?.view(true) });
       }
       const match = request.method === "POST" && /^\/inbox\/(\d+)(\/run\/[a-f0-9-]+\/[a-z-]+)$/.exec(request.url);
       const source = match && sources[Number(match[1])];
+      const trigger = (workspace || observerTriggers) && request.method === "POST" && /^\/triggers(?:\/[a-z0-9-]+\/\d+\/[a-z]+)?$/.test(request.url);
       const work = workspace && request.method === "POST" && request.url === "/work";
       const upload = workspace && request.method === "PUT" && /^\/attachments\/([^/]+)$/.exec(request.url);
-      if (!source && !work && !upload) return json(404, { error: "Unknown inbox action." });
+      if (!source && !work && !upload && !trigger) return json(404, { error: "Unknown inbox action." });
       const chunks = [];
       let size = 0;
       for await (const chunk of request) {
@@ -135,10 +136,11 @@ export async function serveInbox(sources = configure(), workspace) {
         chunks.push(chunk);
       }
       if (upload) return await workspace.upload(decodeURIComponent(upload[1]), Buffer.concat(chunks), json);
-      if (work) {
+      if (work || trigger) {
         let input;
         try { input = JSON.parse(Buffer.concat(chunks)); }
         catch { return json(400, { error: "Invalid request." }); }
+        if (trigger) return (workspace?.triggers ?? observerTriggers).change(request.url, input, json, !!observerTriggers);
         return await workspace.submit(input, json);
       }
       // Recheck the role and offer after reading the body. The coordinator makes the final atomic decision.

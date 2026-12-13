@@ -152,3 +152,10 @@ select { font: inherit; color: inherit; background: var(--paper); padding: .6rem
 #history-list .hint { font-weight: 500; }
 #history-list h3 { margin-top: 1rem; }
 #history-list .thread { margin-bottom: 0; }
+
+#triggers { margin-bottom: 1rem; padding-block: .5rem; }
+#trigger-title { font-weight: 650; }
+#triggers label { margin-top: .65rem; }
+#triggers .hint, #rules { margin-block: .5rem; }
+#rules .card { padding: 1rem; }
+#rules h3 { white-space: pre-wrap; }

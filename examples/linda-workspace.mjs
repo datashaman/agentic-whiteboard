@@ -12,6 +12,7 @@ import { lockCoordinator } from "./linda-action-server.mjs";
 import { serveFileControls } from "./linda-file-controls.mjs";
 import { inboxSources, serveInbox } from "./linda-inbox.mjs";
 import { writeReport } from "./linda-report-worker.mjs";
+import { triggerWorker } from "./linda-triggers.mjs";
 import { requesterClient } from "./linda-requester.mjs";
 import { checkTable, compareTotals, consultingWriter, totalFormat, discoverAgents, invite, serveAgent } from "./linda-agents.mjs";
 import { attachments, imageLimit, references, sourcesNote, withSources } from "./linda-attachments.mjs";
@@ -195,7 +196,7 @@ async function advance(job, signal) {
     }
     if (!canSend(job, agent)) return;
     const request = await (job.privateDrafts ? drafts : human).post({ kind: "report-request", task: job.goal, material: "",
-      clarifications: [], agent: job.agent }, { key: job.id + ":assignment:" + job.version + ":" + turn, signal });
+      clarifications: [], agent: job.agent, trigger: job.trigger }, { key: job.id + ":assignment:" + job.version + ":" + turn, signal });
     signal.throwIfAborted();
     job.taskId = request.id;
     await draft(job, "first-" + turn, signal);
@@ -469,10 +470,10 @@ async function discuss(job, agent, json) {
 }
 
 function view() {
-  return { live, files, agents: [...agents.values()].map(agent => ({
+  return { live, files, triggers: triggers.view(), agents: [...agents.values()].map(agent => ({
     local: !recipient(agent), id: agent.agent, capability: agent.capability, name: agent.name, description: agent.description, status: status(agent),
   })), jobs: jobs.map(job => ({
-    id: job.id, name: job.name, files: job.files, limited: job.limited,
+    id: job.id, name: job.name, trigger: job.trigger, files: job.files, limited: job.limited,
     selectable: !job.limited && !job.source && !job.correction,
     material: job.permission?.scope === "ask" ? job.material : undefined, goal: job.goal, clarifications: job.clarifications,
     localOnly: job.localOnly, permission: job.permission?.offer ? { ...job.permission, discussing: running.has(job.id),
@@ -498,7 +499,7 @@ function history() {
       for (const turn of job.clarifications) events.push({ message: turn.question + "\n" + turn.answer });
     }
     return {
-      id: job.id, name: job.name, startedAt: job.startedAt, cancelledAt: job.cancelledAt,
+      id: job.id, name: job.name, trigger: job.trigger, publicationBoard: boardURL, startedAt: job.startedAt, cancelledAt: job.cancelledAt,
       goal: original.goal, material: original.material, invited: job.invited, localOnly: job.localOnly,
       independent: job.independent, limited: job.limited, files: inputs,
       agent: job.writer ?? job.agent, reports: job.reports, disclosures: job.disclosures,
@@ -509,7 +510,7 @@ function history() {
   });
 }
 
-async function submit(input, json) {
+async function submit(input, json, trigger) {
   if (input?.action === "preview") {
     const file = files.find(file => file.name === input.name);
     if (!file) return json(404, { error: "Unknown source file." });
@@ -542,7 +543,7 @@ async function submit(input, json) {
     }
     if (job) return (job.original ?? job).goal === input.goal && (job.original ?? job).material === input.material && job.invited === target && !!job.localOnly === localOnly && !!job.independent === independent
       ? json(200, { id: job.id }) : json(409, { error: "This request ID is already in use." });
-    job = { id: input.id, startedAt: new Date().toISOString(), name: "#" + (jobs.length + 1) + " " + (input.goal.length > 80 ? input.goal.slice(0, 79) + "…" : input.goal),
+    job = { id: input.id, trigger, startedAt: new Date().toISOString(), name: "#" + (jobs.length + 1) + " " + (input.goal.length > 80 ? input.goal.slice(0, 79) + "…" : input.goal),
       version: 0, privateDrafts: true, localOnly, independent, files: selected, invited: target, agent: target, events: [],
       goal: input.goal, material: input.material, calls: 0, clarifications: [], reports: [],
       credentials: { requester: secret(), approver: secret(), operator: secret() } };
@@ -723,10 +724,27 @@ for (const job of jobs) {
   job.agent ??= "writer";
   if (job.source) await connect(job);
 }
-await serveInbox(sources, { view, history, submit, upload });
+const triggers = triggerWorker(db, coordinator, {
+  priorRuns: jobs,
+  async start(id, post, trigger) {
+    await submit({ id, action: "start", goal: post.goal, material: post.material ?? "", localOnly: true },
+      (status, data) => { if (status >= 400) throw new Error(data.error); }, trigger);
+  },
+  publications(task) {
+    // Trust the coordinator's receipt, never a lookalike handoff posted by another worker.
+    return jobs.filter(job => job.goal === task && clients.has(job.id)).flatMap(job => {
+      const { handoffEntryId, publishedAt } = clients.get(job.id).history();
+      return publishedAt ? [{ type: "handoff", at: Date.parse(publishedAt), entryId: handoffEntryId,
+        parentId: job.id, task, path: job.trigger?.path }] : [];
+    }).sort((a, b) => a.at - b.at);
+  },
+});
+await serveInbox(sources, { view, history, submit, upload, triggers });
 console.log("Private read-only token for board Activity " + settings.observer);
 if (oversight) {
   console.log("Independent observer · all workspace reviews");
-  await serveInbox(observers);
+  await serveInbox(observers, undefined, triggers);
 }
 setInterval(() => jobs.forEach(tick), 1000);
+void triggers.tick();
+setInterval(() => triggers.tick(), 5000);
