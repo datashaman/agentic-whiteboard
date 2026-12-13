@@ -38,3 +38,20 @@ test("only a conflicting amount holds a draft, including one conflict among seve
   assert.equal(compareTotals("Total @sales.csv: 1\nTotal @budget.csv: 2", result, files).disputed, false);
   assert.equal(compareTotals("Unclear", result, files).disputed, false);
 });
+
+test("draft messages are bound to the two endpoints, turn and direction", async () => {
+  const { exchange } = await import("./linda-exchange.mjs");
+  const workspace = exchange();
+  const writer = exchange();
+  const send = workspace.channel(writer.publicKey, "one");
+  const receive = writer.channel(workspace.publicKey, "one");
+  const data = { feedback: "Private review" };
+  const message = await send.seal("context", data);
+  assert.deepEqual(await receive.open("context", message), data);
+  await assert.rejects(receive.open("answer", message));
+  await assert.rejects(exchange().channel(workspace.publicKey, "one").open("context", message));
+  await assert.rejects(writer.channel(workspace.publicKey, "two").open("context", message));
+  const changed = Buffer.from(message, "base64url");
+  changed[14] ^= 1;
+  await assert.rejects(receive.open("context", changed.toString("base64url")));
+});

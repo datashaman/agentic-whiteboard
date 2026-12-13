@@ -34,6 +34,10 @@ async function openDuty() {
   element("note-field").hidden = !actions.some(action => action.inputs.length > 0);
   element("note-hint").textContent = actions.some(action => action.inputs.some(input => input.required))
     ? "“Looks good” clears the report for handoff. For changes, tell the agent what to revise. Your reply goes on the board with either choice." : "Optional.";
+  if (duty.artifact?.separatePublication) {
+    element("note-hint").textContent = "Looks good confirms this version. The workspace operator decides separately whether to publish it. For changes, tell the writer what to revise.";
+    labels.confirm[2] = "The workspace operator can now decide whether to publish this version.";
+  }
   for (const action of actions) {
     const button = document.createElement("button");
     button.type = "submit";
