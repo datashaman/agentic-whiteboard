@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readReport, verifiedReport } from "./linda-report.mjs";
 import { serveLindaActions } from "./linda-action-server.mjs";
 
 const field = (name, required = false) => ({ name, type: "string", required });
@@ -6,7 +7,7 @@ const decision = (role, inputs = [], options = {}) => ({ role, inputs, keyed: tr
 const operator = inputs => decision("operator", inputs, { whilePublishing: true });
 const controls = {
   "request-review": decision("requester", [field("instruction", true)], { publish: false }),
-  confirm: decision("approver", [field("note")]),
+  confirm: decision("approver", [field("note")], { prepare: true }),
   decline: decision("external", [field("reason")]),
   "request-changes": decision("approver", [field("reason", true)]),
   "raise-concern": decision("external", [field("reason", true)]),
@@ -36,7 +37,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     CREATE TABLE IF NOT EXISTS file_acceptance (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), id TEXT NOT NULL, board TEXT NOT NULL,
       owner TEXT NOT NULL, source_id TEXT NOT NULL, task TEXT NOT NULL, report TEXT NOT NULL,
-      confirmation TEXT, acceptance_id TEXT
+      sha256 TEXT NOT NULL, confirmation TEXT, acceptance_id TEXT
     );
     CREATE TABLE IF NOT EXISTS file_review_request (
       id TEXT PRIMARY KEY, instruction TEXT NOT NULL
@@ -50,13 +51,19 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       id TEXT PRIMARY KEY, payload TEXT NOT NULL, private_reason TEXT, board_entry_id TEXT
     );
   `);
+  if (!db.prepare("PRAGMA table_info(file_acceptance)").all().some(column => column.name === "sha256")) {
+    throw new Error("This database predates report verification. Keep it for history and start a fresh review in a new database.");
+  }
+  const inspect = uri => readReport(uri, board.url, boardToken);
+  const artifact = run => ({ uri: run.report, sha256: run.sha256 });
   const readRun = db.prepare("SELECT * FROM file_acceptance WHERE singleton = 1");
   const readControls = db.prepare("SELECT * FROM file_controls WHERE singleton = 1");
   if (!readRun.get()) {
     const report = resultReport(await board.entry(sourceId));
-    db.prepare(`INSERT INTO file_acceptance (singleton, id, board, owner, source_id, task, report)
-      VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING`)
-      .run(randomUUID(), board.url, owner, report.id, report.task, report.uri);
+    const { sha256 } = await inspect(report.uri);
+    db.prepare(`INSERT INTO file_acceptance (singleton, id, board, owner, source_id, task, report, sha256)
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(singleton) DO NOTHING`)
+      .run(randomUUID(), board.url, owner, report.id, report.task, report.uri, sha256);
   }
   const original = readRun.get();
   if (original.board !== board.url || original.owner !== owner || (readControls.get()?.original_source ?? original.source_id) !== sourceId) {
@@ -64,21 +71,12 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
   db.prepare("INSERT OR IGNORE INTO file_controls (singleton, original_source) VALUES (1, ?)").run(sourceId);
 
-  const boardURL = new URL(board.url);
   function report() {
-    const reportURL = new URL(readRun.get().report);
-    const [, files, slug, filename, ...extra] = reportURL.pathname.split("/");
-    if (reportURL.origin !== boardURL.origin || reportURL.search || reportURL.hash ||
-        files !== "files" || slug !== boardURL.pathname.split("/").at(-1) ||
-        !filename || extra.length || /%2f|%5c/i.test(filename)) {
-      return { href: reportURL.href };
-    }
+    const run = readRun.get();
     return {
-      href: "/duty/report", filename: "report" + (/\.[a-z0-9]{1,8}$/i.exec(filename)?.[0] ?? ""),
-      download: () => fetch(reportURL, {
-        headers: { Authorization: "Bearer " + boardToken },
-        redirect: "error", signal: AbortSignal.timeout(10_000),
-      }),
+      href: "/duty/report", sha256: run.sha256,
+      filename: "report" + (/\.[a-z0-9]{1,8}$/i.exec(run.report)?.[0] ?? ""),
+      download: () => verifiedReport(artifact(run), board.url, boardToken),
     };
   }
 
@@ -108,7 +106,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     if (outstandingEvent.get()) available.push("sync-activity");
 
     return {
-      roundId: run.id, boardUrl: run.board, sourceEntryId: run.source_id, acceptanceEntryId: run.acceptance_id,
+      roundId: run.id, report: artifact(run), boardUrl: run.board, sourceEntryId: run.source_id, acceptanceEntryId: run.acceptance_id,
       handoffEntryId: state.handoff_entry_id,
       handoff: state.handoff_entry_id ? "published" : state.handoff_started ? "outcome-unknown" :
         state.handoff_requested ? "pending" : "not-started",
@@ -121,14 +119,26 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     };
   }
 
-  async function prepare({ entryId }) {
+  async function prepare({ entryId }, action) {
+    const run = readRun.get();
+    if (action === "confirm") {
+      try {
+        if ((await inspect(run.report)).sha256 !== run.sha256) {
+          return { status: 422, error: "Report changed. Request a replacement before confirming." };
+        }
+      } catch {
+        return { status: 502, error: "Could not verify the report." };
+      }
+      return;
+    }
     if (!/^[1-9][0-9]*$/.test(entryId)) return { status: 400, error: "Provide a replacement result entry ID." };
     try {
       const candidate = resultReport(await board.entry(entryId));
-      const run = readRun.get();
       if (candidate.task !== run.task || BigInt(candidate.id) <= BigInt(run.source_id) || candidate.uri === run.report) {
         return { status: 400, error: "Choose a newer result for the same task with a new report URL." };
       }
+      candidate.sha256 = (await inspect(candidate.uri)).sha256;
+      if (candidate.sha256 === run.sha256) return { status: 400, error: "Replacement report has identical content." };
       return candidate;
     } catch {
       return { status: 400, error: "The replacement result could not be read or is invalid." };
@@ -145,10 +155,10 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     if (action === "confirm") {
       const payload = {
         schema: "whiteboard/artifact-acceptance@1", kind: "acceptance", title: "Accepted report",
-        task: run.task, sourceEntryId: run.source_id, report: { uri: run.report }, acceptedBy: actor, note: input.note,
+        task: run.task, sourceEntryId: run.source_id, report: artifact(run), acceptedBy: actor, note: input.note,
       };
       db.prepare("UPDATE file_acceptance SET confirmation = ? WHERE singleton = 1").run(JSON.stringify(payload));
-      return receipt;
+      return { ...receipt, sha256: run.sha256 };
     }
     if (action === "continue") {
       db.exec("UPDATE file_controls SET handoff_requested = 1 WHERE singleton = 1");
@@ -163,8 +173,8 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         break;
       case "replace-report":
         receipt.nextRoundId = randomUUID();
-        db.prepare("UPDATE file_acceptance SET id = ?, source_id = ?, report = ? WHERE singleton = 1")
-          .run(receipt.nextRoundId, replacement.id, replacement.uri);
+        db.prepare("UPDATE file_acceptance SET id = ?, source_id = ?, report = ?, sha256 = ? WHERE singleton = 1")
+          .run(receipt.nextRoundId, replacement.id, replacement.uri, replacement.sha256);
         db.exec("UPDATE file_controls SET changes = NULL, disposition = NULL WHERE singleton = 1");
         break;
       case "raise-concern":
@@ -200,10 +210,12 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       }
       const state = readControls.get();
       if (!state.hold && state.handoff_requested && !state.handoff_entry_id) {
+        if ((await inspect(run.report)).sha256 !== run.sha256) throw new Error("Approved report has changed.");
+        if (readControls.get().hold) return;
         const accepted = readRun.get().acceptance_id;
         const payload = {
           kind: "handoff-ready", title: "Report cleared for handoff", task: run.task,
-          sourceEntryId: accepted, report: { uri: run.report },
+          sourceEntryId: accepted, report: artifact(run),
         };
         // Once a Post starts, a stop can block future work but may need Activity to reconcile its outcome.
         db.exec("UPDATE file_controls SET handoff_started = 1 WHERE singleton = 1");

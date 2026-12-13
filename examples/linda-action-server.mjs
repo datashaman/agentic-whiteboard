@@ -2,8 +2,6 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const tokenFormat = /^[A-Za-z0-9_-]{32,256}$/;
@@ -148,18 +146,17 @@ export async function serveLindaActions(db, {
         const attachment = typeof report === "function" ? report() : report;
         if (request.url === "/duty/report") {
           if (!attachment?.download) return json(404, { error: "No report download is available." });
-          const file = await attachment.download();
-          if (file.status !== 200 || !file.body) {
-            await file.body?.cancel();
+          const file = await attachment.download().catch(() => null);
+          if (!file) {
             return json(502, { error: "The report is unavailable. Ask the person who sent this duty." });
           }
           response.writeHead(200, {
             "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="' + attachment.filename + '"',
             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
           });
-          return await pipeline(Readable.fromWeb(file.body), response);
+          return response.end(file);
         }
-        const artifact = attachment && { href: attachment.href, filename: attachment.filename };
+        const artifact = attachment && { href: attachment.href, filename: attachment.filename, sha256: attachment.sha256 };
         return json(200, { instruction: actor.duty.instruction, expiresAt: new Date(actor.duty.expires).toISOString(),
           actions: available, artifact });
       }
@@ -177,11 +174,11 @@ export async function serveLindaActions(db, {
       if (error) return json(status, { error });
       const requestId = digest(JSON.stringify([request.url, Object.entries(body).sort()]));
       let prepared;
-      if (definition.prepare && !findReceipt.get(identity, key)) {
+      if (definition.prepare && !actor.duty?.used && !findReceipt.get(identity, key)) {
         if (!offers(current(), actor).some(offer => offer.href === request.url)) {
-          return json(409, { ...view(actor), error: "That action is no longer available." });
+          return json(409, { ...(actor.duty ? {} : view(actor)), error: "That action is no longer available." });
         }
-        prepared = await prepare(body);
+        prepared = await prepare(body, name);
       }
       const outcome = atomic(() => {
         const caller = actorFor(identity);

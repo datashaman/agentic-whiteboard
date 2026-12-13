@@ -103,6 +103,15 @@ For human acceptance, open the result's report with the reviewer login and check
 
 ### Ask an external participant to confirm the report
 
+The coordinator reads files from the board’s own file directory by default. For the WebDAV example, configure the coordinator shell with the reviewer login before starting it. Use a directory whose reports may be shared with invited reviewers. A duty link grants download access to the selected report through the coordinator.
+
+```sh
+export FILE_STORE_URL='https://127.0.0.1:8443/'
+export FILE_STORE_USER=reviewer
+export FILE_STORE_PASSWORD='<reviewer password>'
+export NODE_EXTRA_CA_CERTS="$FILE_DEMO_DIR/cert.pem"
+```
+
 Use the [file acceptance coordinator](../examples/linda-file-acceptance.mjs) to record approval through the Linda API. Give the process a board token with Read and Post access, and set separate `LINDA_OPERATOR_TOKEN` and `LINDA_APPROVER_TOKEN` credentials as in the [coordinator instructions](worker-integration.md#follow-the-coordinators-actions).
 
 ```sh
@@ -111,7 +120,7 @@ export BOARD_TOKEN='<file acceptance board token>'
 node examples/linda-file-acceptance.mjs acceptance.db '<file result entry ID>'
 ```
 
-Inspect `http://127.0.0.1:8082/run` with the approver credential. Follow **Delegate**, describe what the participant should inspect, and follow the [one-shot duty instructions](worker-integration.md#delegate-one-duty). Share the report through the filestore or another channel the participant can access. The token lets the participant choose one response for this file result.
+Inspect `http://127.0.0.1:8082/run` with the approver credential. Follow **Delegate**, describe what the participant should inspect, and follow the [one-shot duty instructions](worker-integration.md#delegate-one-duty). Share the duty page privately. The token lets the participant choose one response for this file result.
 
 After confirmation, find **Accepted report** in Activity. Its source link returns to the exact file result. If the board couldn’t record the acceptance, the confirmation stays in the coordinator’s database. Use the operator credential to follow **Retry** once the board is available.
 
@@ -133,13 +142,13 @@ node examples/linda-report-agent.mjs request 'Check that the report matches the 
 
 In the approver terminal, read `/run` with the approver credential. Copy the `reviewRequest` instruction and follow the `delegate` offer with that instruction. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. The complete link grants access to that duty for one hour.
 
-The participant opens the page, inspects the report, and chooses a response. For a report stored in the same board’s built-in file directory, the page can download just that report. For a report stored elsewhere, give the participant access through that filestore. The page displays a receipt after the response.
+The participant opens the page, inspects the report, and chooses a response. The page displays the SHA-256 fingerprint and downloads only bytes that match it. The page displays a receipt after the response.
 
 | Response | What happens next |
 | --- | --- |
 | **Confirm review** | The coordinator records the acceptance and offers **Continue** to the agent. |
 | **Decline invitation** | The invitation closes and the approver can send a new one. The reviewer’s reason is optional and stays in the coordinator database. |
-| **Request changes** | The agent can read the reason and submit a newer result entry for the same task with a new report URL. The coordinator opens a new round and the approver can issue a new invitation. |
+| **Request changes** | The agent can read the reason and submit a newer result entry for the same task with a new URL and different file contents. The coordinator opens a new round and the approver can issue a new invitation. |
 | **Raise a concern** | The run pauses until an operator explicitly resumes or stops it. |
 
 The operator can also follow **Pause**, **Resume**, and **Stop** from the run API. Each action requires a reason and an idempotency key. Pause prevents new handoff work. Follow the current Resume offer for each hold. An offer from an earlier hold returns HTTP 409. Failed acceptance and handoff Posts wait for a coordinator retry, which checks for a hold before sending again. Stop is terminal and outstanding invitations lose their actions. The coordinator reports a handoff as `outcome-unknown` while a board Post is in flight or if its reply was lost. Check Activity for a handoff already committed before the stop. The operator can use **Sync activity** to publish pending intervention records without starting work.
@@ -152,6 +161,22 @@ node examples/linda-report-agent.mjs resume
 # After posting a revised report to the board, register its result entry.
 node examples/linda-report-agent.mjs replace '<replacement result entry ID>'
 ```
+
+### Verify the reviewed bytes
+
+Each review round starts by reading the actual report and saving its SHA-256 fingerprint. Reports must be a single file of at most 64 MiB directly inside the configured directory. The coordinator rejects redirects, URL credentials, queries and fragments. Keep the same storage configuration on restart. Older coordinator databases lack proof of what was reviewed. Retain them for history and start a fresh review in a new database.
+
+Confirmation checks the bytes again. If they changed, the reviewer can still request changes. The receipt, acceptance and handoff carry the same fingerprint. A changed file blocks handoff publication. Restore the approved bytes and follow **Retry**, or stop the run and start a new review.
+
+A URL can change even after handoff. Consumers should use the trusted coordinator’s handoff entry and process only the bytes returned by [verifiedReport](../examples/linda-report.mjs). Supply the same file storage settings as the coordinator and a Read token for board files.
+
+```js
+import { verifiedReport } from "./examples/linda-report.mjs";
+
+const bytes = await verifiedReport(handoff.payload.report, process.env.BOARD_URL, process.env.BOARD_TOKEN);
+```
+
+The fingerprint proves byte equality. It cannot establish who posted the entry or whether the requested edits were meaningful.
 
 ## Restore a standalone board with its coordinators
 

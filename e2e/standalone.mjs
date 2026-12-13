@@ -318,6 +318,8 @@ async function confirmFile(board, source, restore) {
     assert.equal(entries.length, 1);
     assert.equal(entries[0].id, accepted.acceptanceEntryId);
     assert.equal(entries[0].payload.report.uri, source.payload.report.uri);
+    assert.equal(entries[0].payload.report.sha256, receipt.receipt.sha256);
+    assert.match(receipt.receipt.sha256, /^[a-f0-9]{64}$/);
     assert.equal(entries[0].payload.acceptedBy, receipt.receipt.actor);
     assert.equal((await client.history()).events.filter(event =>
       event.operation === "post" && event.entry.id === accepted.acceptanceEntryId).length, 1);
@@ -523,7 +525,7 @@ try {
   console.log("Linear signed delivery and file-drop retries passed on a strict standalone board.");
   if (profile === "--linda") {
     const { testHumanDuty } = await import("./human-duty.mjs");
-    await testHumanDuty({ cli, origin, scratch, env });
+    await testHumanDuty({ cli, origin, scratch, env, artifacts: join(scratch, "restored", "artifacts") });
   }
 } finally {
   await stop();
