@@ -83,15 +83,15 @@ export async function serveLindaActions(db, {
     return available.flatMap(action => {
       const { role, inputs, keyed, whilePublishing } = actions[action];
       if (busy && !whilePublishing) return [];
-      const href = "/run/" + state.roundId + "/" + action;
+      const href = "/run/" + (state.actionScope ?? state.roundId) + "/" + action;
       if (actor.duty ? !canUseDuty(actor.duty, href, action) || actor.duty.used : actor.role !== role) return [];
       return [{ action, href, method: "POST", inputs, ...(keyed && { idempotencyKey: true }) }];
     });
   }
 
   function view(actor) {
-    const { available, ...state } = current();
-    return { ...state, ...(busy && { publishing: true }), actions: offers({ ...state, available }, actor) };
+    const { available, actionScope, ...state } = current();
+    return { ...state, ...(busy && { publishing: true }), actions: offers({ ...state, available, actionScope }, actor) };
   }
 
   function atomic(work) {

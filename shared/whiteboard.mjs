@@ -111,7 +111,7 @@ async function request(config, url, { body, signal, waitMs = 0, key, exact = tru
 
 // Sends a Post, Take, or other keyed request. A lost reply or 5xx is resent once with the same
 // key, and the key stays stored until the board confirms the outcome, so repeating the call reuses it.
-async function mutate(config, url, body, { key, action, signal } = {}, waitMs = 0) {
+async function mutate(config, url, body, { key, action, signal, retry = true } = {}, waitMs = 0) {
   const input = new TextEncoder().encode(JSON.stringify([url, config.token, action ?? url, body]));
   const digest = await crypto.subtle.digest('SHA-256', input);
   const operation = 'whiteboard:request:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -132,7 +132,7 @@ async function mutate(config, url, body, { key, action, signal } = {}, waitMs = 
   const confirmed = error => signal?.aborted || (error instanceof APIError && error.status < 500);
   try {
     const result = await send().catch(error => {
-      if (confirmed(error)) throw error;
+      if (!retry || confirmed(error)) throw error;
       return send().catch(cause => {
         if (signal?.aborted || cause instanceof APIError) throw cause;
         throw new Error('Could not confirm whiteboard request ' + requestKey + '.', { cause });

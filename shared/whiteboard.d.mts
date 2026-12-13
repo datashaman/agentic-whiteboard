@@ -160,7 +160,7 @@ export class Whiteboard {
   constructor(url: string, token: string, options?: Options);
   readonly url: string;
   details(options?: { signal?: AbortSignal }): Promise<Board>;
-  post(payload: JSONObject, options?: MutationOptions & { expiresAt?: string }): Promise<Entry>;
+  post(payload: JSONObject, options?: MutationOptions & { expiresAt?: string; retry?: boolean }): Promise<Entry>;
   /** Resolves null when nothing matches within waitMs. */
   take(target: { entryId: string } | (({ pattern: JSONObject; where?: JSONObject } | { pattern?: JSONObject; where: JSONObject }) & { waitMs?: number }), options?: MutationOptions): Promise<Entry | null>;
   repost(entryId: string, options?: MutationOptions): Promise<Entry>;
