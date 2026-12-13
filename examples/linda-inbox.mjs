@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 
 const allowed = {
   operator: ["publish-report", "pause", "resume", "stop", "retry", "sync-activity"],
-  approver: ["accept-duty", "decline-duty", "delegate", "escalate-duty"],
+  requester: ["accept-terms", "counter-terms", "reject-terms"],
+  approver: ["agree-duty", "propose-terms", "accept-duty", "decline-duty", "delegate", "escalate-duty"],
 };
 
 function configure() {
@@ -22,7 +23,7 @@ export function inboxSources(sources) {
   if (!Array.isArray(sources) || !sources.length) throw new Error("Configure at least one coordinator.");
   const names = new Set();
   return sources.flatMap(source => {
-    const { name, url, operator, approver } = source ?? {};
+    const { name, url } = source ?? {};
     const address = typeof url === "string" && URL.parse(url);
     if (typeof name !== "string" || !name.trim() || names.has(name) || !address ||
         address.username || address.password || address.pathname !== "/" || address.search || address.hash ||
@@ -31,8 +32,11 @@ export function inboxSources(sources) {
       throw new Error("Give each coordinator a unique name and an HTTPS or loopback HTTP origin.");
     }
     names.add(name);
-    if (operator === approver) throw new Error("Supply an operator or approver credential. Use distinct credentials for both.");
-    return Object.keys(allowed).filter(role => source[role] !== undefined).map(role => {
+    const roles = Object.keys(allowed).filter(role => source[role] !== undefined);
+    if (!roles.length || new Set(roles.map(role => source[role])).size !== roles.length) {
+      throw new Error("Supply distinct credentials for each inbox role.");
+    }
+    return roles.map(role => {
       const token = source[role];
       if (typeof token !== "string" || !/^[A-Za-z0-9_-]{32,256}$/.test(token)) throw new Error("Invalid role credential.");
       return { name, role, origin: address.origin, token };
@@ -73,6 +77,7 @@ async function inspect(source, index) {
       allowed[role].includes(action) && method === "POST" &&
       /^\/run\/[a-f0-9-]+\/[a-z-]+$/.test(href) && href.endsWith("/" + action)
     ).map(offer => ({ ...offer, href: "/inbox/" + index + offer.href }));
+    if (role === "requester" && !actions.length) return null;
     return { ...run, name, role, recovery: reason, actions };
   } catch {
     return { name, role, unavailable: true, actions: [] };

@@ -340,15 +340,79 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       }
     });
   });
+  const negotiatedPath = join(scratch, "negotiated-duty.db");
+  const terms = "Check only the totals.";
+  const proposalKey = randomUUID();
+  const proposal = await withCoordinator("0", async () => {
+    runAgent("request", instruction);
+    const initial = await get(approver);
+    const propose = offer(initial, "propose-terms");
+    await act(propose, requester, { terms }, 403);
+    await act(propose, approver, { terms: " " }, 400);
+    const pending = await act(propose, approver, { terms }, 200, proposalKey);
+    assert.equal(pending.dutyDisposition, "negotiating");
+    assert.equal(offer(pending, "confirm"), undefined);
+    assert.equal(offer(pending, "delegate"), undefined);
+    assert.equal(offer(pending, "accept-duty"), undefined);
+    await act(offer(initial, "confirm"), approver, {}, 409);
+    const accept = offer(await get(requester), "accept-terms");
+    await act(accept, approver, {}, 403);
+    await act(offer(pending, "escalate-duty"), approver, { reason: "Check scope" });
+    await act(accept, requester, {}, 409);
+    return { propose, accept, initial, receipt: pending.receipt };
+  }, report.id, negotiatedPath);
+  await withCoordinator(address.port, async () => {
+    await act(offer(await get(operator), "resume"), operator, { reason: "Continue negotiating" });
+    const replay = await act(proposal.propose, approver, { terms }, 200, proposalKey);
+    assert.deepEqual(replay.receipt, proposal.receipt);
+    assert.equal(replay.terms.text, terms);
+    assert.equal(offer(replay, "confirm"), undefined);
+    assert.match(runAgent("resume"), /Check only the totals/);
+    runAgent("counter", replay.terms.id, "Check totals and labels.");
+    const counter = await get(approver);
+    assert.equal(offer(counter, "accept-duty"), undefined);
+    assert.ok(offer(counter, "agree-duty"));
+    const revised = await act(offer(counter, "propose-terms"), approver, { terms: "Check labels only." });
+    await act(proposal.accept, requester, {}, 409);
+    agentRejects(/proposal changed/, "agree", replay.terms.id);
+    runAgent("agree", revised.terms.id);
+    const agreed = await get(approver);
+    assert.equal(agreed.reviewRequest, revised.terms.text);
+    assert.equal(agreed.dutyDisposition, "accepted");
+    assert.equal(agreed.acceptanceEntryId, null);
+    await act(offer(proposal.initial, "confirm"), approver, {}, 409);
+    const delegate = offer(agreed, "delegate");
+    await act(delegate, approver, { instruction }, 409);
+    const link = await act(delegate, approver, { instruction: agreed.reviewRequest }, 201);
+    assert.equal((await call("/duty", link.token, 200)).instruction, agreed.reviewRequest);
+    assert.equal(offer(await get(requester), "continue"), undefined);
+  }, report.id, negotiatedPath);
+
+  await withCoordinator("0", async () => {
+    runAgent("request", instruction);
+    const initial = await get(approver);
+    const pending = await act(offer(initial, "propose-terms"), approver, { terms });
+    runAgent("reject", pending.terms.id);
+    const rejected = await get(approver);
+    assert.equal(rejected.dutyDisposition, "declined");
+    assert.equal(rejected.reviewRequest, instruction);
+    assert.equal(rejected.acceptanceEntryId, null);
+    await act(offer(initial, "delegate"), approver, { instruction }, 409);
+    assert.ok(offer(rejected, "delegate"));
+  }, report.id, join(scratch, "rejected-terms.db"));
+
   const stoppedPath = join(scratch, "stopped-duty.db");
   const privateReason = "Unavailable for this review";
   const expiredInvite = await withCoordinator("0", async () => {
     assert.match(runAgent("request", instruction), /Waiting for a person/);
-    const pending = await get(approver);
+    const initial = await get(approver);
+    const pending = await act(offer(initial, "propose-terms"), approver, { terms });
+    const stale = offer(await get(requester), "accept-terms");
     const decline = offer(pending, "decline-duty");
     const key = randomUUID();
     const declined = await act(decline, approver, { reason: privateReason }, 200, key);
     assert.equal(declined.dutyDisposition, "declined");
+    await act(stale, requester, {}, 409);
     assert.ok(!JSON.stringify(declined).includes(privateReason));
     assert.deepEqual((await act(decline, approver, { reason: privateReason }, 200, key)).receipt, declined.receipt);
     await act(decline, approver, { reason: "Another reason" }, 409, key);
