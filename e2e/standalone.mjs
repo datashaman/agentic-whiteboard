@@ -11,6 +11,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { exitBeforeReply } from "../examples/linda-interrupt.mjs";
 import { ingestDrops } from "../adapters/file-drop.mjs";
 import { linearWebhook } from "../adapters/linear-webhook.mjs";
 import { numberText } from "../shared/exact-json.mjs";
@@ -43,21 +44,6 @@ async function stop() {
   } finally {
     clearTimeout(timer);
   }
-}
-
-function exitBeforeReply(path, kind) {
-  const preload = `
-    const request = globalThis.fetch;
-    globalThis.fetch = async (url, options) => {
-      const response = await request(url, options);
-      if (response.ok && new URL(url).pathname.endsWith(${JSON.stringify(path)}) &&
-          (${!kind} || JSON.parse(options.body).payload.kind === ${JSON.stringify(kind)})) {
-        process.exit(75);
-      }
-      return response;
-    };
-  `;
-  return ["--import", "data:text/javascript," + encodeURIComponent(preload)];
 }
 
 async function withActions(script, args, board, token, check, nodeArgs = []) {
