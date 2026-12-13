@@ -153,11 +153,34 @@ node examples/linda-report-agent.mjs resume
 node examples/linda-report-agent.mjs replace '<replacement result entry ID>'
 ```
 
+## Restore a standalone board with its coordinators
+
+Run the automated drill with Node.js 22 or later and a bundled Linda executable.
+
+```sh
+make standalone-linda
+node e2e/standalone.mjs dist/whiteboard-linda --linda
+```
+
+The drill pauses a standalone board with a completed draft review and a pending file confirmation. It copies the board database, both coordinator databases, the artifact directory, and the board config to a backup, then starts the services from a separate copy. It verifies original Activity and file permissions, compares the report bytes, and recovers an unlinked upload from the same backup.
+
+The restored coordinator can return the original confirmation receipt with the same token, key, and inputs. The used token cannot confirm again with a new key. The drill then stops the coordinator after the board saves the acceptance but before the coordinator receives the reply. The next Retry returns the same acceptance entry. Activity links it to the original file result.
+
+To restore your own standalone board, follow these steps.
+
+1. Stop the whiteboard, the coordinators, and any other process that can write to the board database or filestore. Copy the whole board database directory, configured file directory, and coordinator SQLite files. Keep each database with any journal or WAL files that remain after shutdown. Keep the configuration and original credentials available separately.
+2. Restore the set into fresh directories. Start the board at its original URL and keep the report URLs resolvable. Point each coordinator at its restored database and use the original board and workflow credentials.
+3. Check the pending run and follow **Retry**. Verify one acceptance in Activity with the original result entry ID. Compare the downloaded report with the checksum taken before backup and verify the original file access rules.
+
+The snapshot preserves decisions and duty usage up to its cutoff. Before exposing an older restore to external participants, reissue any still-active duties whose history after that cutoff is uncertain. A replacement invalidates the prior unused token for the action.
+
 ## Restore the board and filestore together
 
 Use a disposable source stack containing an acceptance and an unlinked upload from the interruption drill above. Record the acceptance ID, the board token, the reviewer login and the trusted filestore certificate. Save the accepted file's SHA-256 and the names and hashes of the unlinked uploads. Keep the credentials and backup directory private. The archive includes the filestore's TLS private key.
 
 Run the commands from the repository root using the same Compose configuration, credentials and port settings for both projects. Set `SOURCE_PROJECT` to the drill stack's actual Compose project name and `RESTORE_PROJECT` to a **fresh, unused** project name. The restored stack will take over the original loopback ports so the URLs in the restored entries still resolve. Drain running workers and stop any direct database or filestore writers before taking the backups.
+
+If you use external coordinators with Compose, stop them before taking the database and filestore backups. Include their SQLite files in the same write pause and use the [pending confirmation checks](#restore-a-standalone-board-with-its-coordinators) after restoring the stack.
 
 ```sh
 set -eu

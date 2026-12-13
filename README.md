@@ -41,7 +41,7 @@ curl --fail-with-body -H "Authorization: Bearer $BOARD_TOKEN" \
   --upload-file transcript.txt http://127.0.0.1:8080/files/demo/transcript.txt
 ```
 
-Post that file URL as the transcript in a file-worker job. With only `BOARD_URL` and a Read/Post/Take `BOARD_TOKEN` set, the example worker reads and writes board files. A browser opening an artifact directly prompts for Basic authentication; enter any username and your board token as the password. Use HTTPS outside loopback. Uploads create new files up to 64 MiB. For an offline backup, stop the server and other local writers and copy both the database directory and the configured artifact directory.
+Post that file URL as the transcript in a file-worker job. With only `BOARD_URL` and a Read/Post/Take `BOARD_TOKEN` set, the example worker reads and writes board files. A browser opening an artifact directly prompts for Basic authentication; enter any username and your board token as the password. Use HTTPS outside loopback. Uploads create new files up to 64 MiB. For an offline backup, stop the server and other local writers and copy both the database directory and the configured artifact directory. If you use [external coordinators](docs/file-handoff.md#restore-a-standalone-board-with-its-coordinators), stop them too and include their SQLite databases in the same backup.
 
 Set `DATABASE_URL` to use PostgreSQL. A config file also enables the directory filestore in PostgreSQL mode. The Compose deployment below uses external WebDAV credentials and URLs. Switching database engines selects a separate database.
 
