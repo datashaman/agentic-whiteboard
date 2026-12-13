@@ -109,3 +109,10 @@ summary { width: fit-content; padding-block: .55rem; cursor: pointer; color: var
 .turn time { color: var(--muted); font-size: .82rem; }
 .turn .note { margin-block: .3rem; font-size: 1.05rem; }
 .thread > a { display: inline-block; margin-top: .75rem; }
+
+#new-request { margin-bottom: 1.25rem; padding-block: .5rem; }
+#new-request summary { font-weight: 650; }
+#compose { padding-block: .75rem; }
+#compose label:first-child { font-size: 1.2rem; }
+#compose textarea, #pending textarea { margin-block: .5rem 1rem; }
+.card pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: var(--wall); }

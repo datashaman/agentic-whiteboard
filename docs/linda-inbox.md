@@ -2,6 +2,29 @@
 
 Use the local inbox to follow several running [file coordinators](file-handoff.md#run-an-agent-to-human-handoff) and [draft coordinators](worker-integration.md#follow-the-coordinators-actions). The coordinator owns each decision and its SQLite database. The inbox reads the current offers without opening any database or taking work from the board.
 
+## Start a persistent workspace
+
+Run from the repository root with Node.js 24 and a Linda binary. Build the binary once with `make standalone-linda`. With `OPENAI_API_KEY` in the ignored `.env.local` file, start the workspace with
+
+```sh
+node --env-file=.env.local examples/linda-workspace.mjs dist/whiteboard-linda --live
+```
+
+For a separate offline workspace, run `node examples/linda-workspace.mjs dist/whiteboard-linda`. The offline writer collects notes and records revision requests verbatim. It makes no model calls.
+
+1. Open the **Private inbox** link printed in the terminal. Describe a goal such as “Compare sales by region and flag duplicate transaction IDs.” Paste text or CSV into **Source material** and choose **Start request**. Each request has its own review thread.
+2. If the agent needs more information, answer its question in **In progress**. Once ready, choose **Prepare my review** and **Open review**. Request changes or confirm. The agent follows the coordinator’s handoff offer after confirmation. This workspace runs without a deliberate interruption.
+3. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
+4. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
+
+### Privacy and limits
+
+Keep the terminal, private links and workspace directory private. Anyone with the inbox link can act as reviewer and operator and start requests. Live mode sends the goal, supplied text, clarification answers, previous draft and review feedback to OpenAI. Use only material you can share. Check the output yourself before approving. Each request has a four-call budget across restarts, including clarifications, revisions and interrupted calls. An interrupted generation requires an explicit retry. Source text is limited to 12,000 bytes and the model context to 32 KiB.
+
+### Storage
+
+The local supervisor stores the board, uploaded files, credentials, saved model output and coordinator databases under `.whiteboard/workspace/live/` or `.whiteboard/workspace/offline/`. Stop the process before backing up the entire directory. Restore it as a unit on the same machine with its loopback ports free. The workspace is for small, trusted local projects. It keeps one coordinator open per request and serves saved reports to the private inbox. The board and Linda operations are unchanged.
+
 ## Open a private inbox
 
 Run the following in a trusted terminal with Node.js 24 and the coordinator credentials. Use one entry per coordinator. Each entry needs a unique name, an HTTPS origin or loopback HTTP origin, and at least one role token. Omit the operator field for an approver-only inbox, or omit the approver field for an operator-only inbox.

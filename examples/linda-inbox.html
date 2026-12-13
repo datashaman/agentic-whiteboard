@@ -19,6 +19,18 @@
     </header>
     <p id="status" role="status" tabindex="-1">Opening inbox…</p>
 
+    <details id="new-request" class="card" hidden>
+      <summary>New request</summary>
+      <form id="compose">
+        <label for="goal">What would you like the report agent to do?</label>
+        <textarea id="goal" rows="2" maxlength="500" required placeholder="Summarise sales by region and flag unusual changes."></textarea>
+        <label for="material">Source material (optional)</label>
+        <textarea id="material" rows="3" maxlength="12000" placeholder="Paste figures, CSV or notes here"></textarea>
+        <p id="mode" class="hint"></p>
+        <div class="controls"><button class="primary">Start request</button></div>
+      </form>
+    </details>
+
     <section id="unavailable" aria-labelledby="unavailable-title" hidden>
       <h2 id="unavailable-title">Unreachable coordinators</h2>
       <p>Check that these coordinators are running, then refresh the inbox.</p>
@@ -31,6 +43,10 @@
     </section>
 
     <div id="queues" hidden>
+      <section id="pending" class="queue" hidden>
+        <header><h2>In progress</h2></header>
+        <ul id="pending-items" class="queue-items" role="list"></ul>
+      </section>
       <section id="human-duties" class="queue" aria-labelledby="duty-title">
         <header>
           <div>

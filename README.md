@@ -4,6 +4,8 @@
 
 A shared, Linda-style whiteboard for people and agents. Participants post JSON objects, read matching entries, or take one atomically. Taken entries leave the live space and remain visible in activity history.
 
+[Start a persistent report workspace](docs/linda-inbox.md#start-a-persistent-workspace) to ask an agent for a report, answer questions and review revisions across restarts.
+
 Use the [human duty and recovery inboxes](docs/linda-inbox.md) to respond to agent requests and intervene in stalled, disputed or uncertain runs across Linda coordinators. [Rehearse a lost reply](docs/linda-inbox.md#rehearse-a-lost-reply) with an isolated board and a real coordinator restart. [Try the live report agent](docs/linda-inbox.md#try-the-live-report-agent) to request revisions in your own words.
 
 ## Run one executable

@@ -15,6 +15,10 @@ function configure() {
   } catch {
     throw new Error("Pipe a private JSON array of coordinators into the inbox.");
   }
+  return inboxSources(sources);
+}
+
+export function inboxSources(sources) {
   if (!Array.isArray(sources) || !sources.length) throw new Error("Configure at least one coordinator.");
   const names = new Set();
   return sources.flatMap(source => {
@@ -74,8 +78,7 @@ async function inspect(source, index) {
   }
 }
 
-async function start() {
-  const sources = configure();
+export async function serveInbox(sources = configure(), workspace) {
   const session = randomBytes(32).toString("base64url");
   const assets = new Map([
     ["/", ["text/html", "linda-inbox.html"]],
@@ -102,17 +105,24 @@ async function start() {
       if (request.headers.authorization !== "Bearer " + session) return json(401, { error: "Open the private inbox link." });
       if (request.method === "GET" && request.url === "/inbox") {
         const runs = await Promise.all(sources.map(inspect));
-        return json(200, { runs: runs.filter(Boolean) });
+        return json(200, { runs: runs.filter(Boolean), workspace: workspace?.view() });
       }
       const match = request.method === "POST" && /^\/inbox\/(\d+)(\/run\/[a-f0-9-]+\/[a-z-]+)$/.exec(request.url);
       const source = match && sources[Number(match[1])];
-      if (!source) return json(404, { error: "Unknown inbox action." });
+      const work = workspace && request.method === "POST" && request.url === "/work";
+      if (!source && !work) return json(404, { error: "Unknown inbox action." });
       const chunks = [];
       let size = 0;
       for await (const chunk of request) {
         size += chunk.length;
         if (size > 65_536) return json(413, { error: "Inputs exceed 64 KiB." });
         chunks.push(chunk);
+      }
+      if (work) {
+        let input;
+        try { input = JSON.parse(Buffer.concat(chunks)); }
+        catch { return json(400, { error: "Invalid request." }); }
+        return workspace.submit(input, json);
       }
       // Recheck the role and offer after reading the body. The coordinator makes the final atomic decision.
       const run = await inspect(source, Number(match[1]));
@@ -136,7 +146,7 @@ async function start() {
   console.log("Private inbox http://127.0.0.1:" + server.address().port + "/#" + session);
 }
 
-start().catch(error => {
+if (import.meta.main) serveInbox().catch(error => {
   console.error(error.message);
   process.exitCode = 1;
 });
