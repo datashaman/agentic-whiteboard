@@ -133,3 +133,7 @@ select { font: inherit; color: inherit; background: var(--paper); padding: .6rem
 #file-status:not(:empty) { margin-top: .6rem; color: var(--accent-dark); }
 #file-content { white-space: pre-wrap; overflow-wrap: anywhere; }
 #file-image { max-width: 100%; max-height: 60vh; }
+
+.disagreement { background: var(--amber-wash); padding: 1rem; border-radius: .6rem; margin-block: .75rem; }
+.disagreement button { margin: .4rem .4rem .4rem 0; }
+.disagreement details { margin-block: .65rem; }

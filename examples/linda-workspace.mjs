@@ -13,7 +13,7 @@ import { serveFileControls } from "./linda-file-controls.mjs";
 import { inboxSources, serveInbox } from "./linda-inbox.mjs";
 import { writeReport } from "./linda-report-worker.mjs";
 import { requesterClient } from "./linda-requester.mjs";
-import { checkTable, compareTotal, discoverAgents, invite, serveAgent } from "./linda-agents.mjs";
+import { checkTable, compareTotals, consultingWriter, totalFormat, discoverAgents, invite, serveAgent } from "./linda-agents.mjs";
 import { attachments, imageLimit, references, readSource, sourcesNote, withSources } from "./linda-attachments.mjs";
 import { openAIReport } from "./openai-report.mjs";
 
@@ -98,6 +98,12 @@ function offline(context) {
   const data = [context.material, ...(context.files ?? []).map(file => "@" + file.name + "\n" + (file.text ?? "Image attached. Offline mode cannot interpret images.")),
     context.clarifications.at(-1)?.answer].filter(Boolean).join("\n\n");
   if (!data) return { report: "", instruction: "What figures or notes should I use?" };
+  // Offline edits are literal. A person can explicitly supply a replacement total.
+  const correction = context.feedback?.trim();
+  if (context.previousReport && /^Total:\s*-?\d{1,16}(?:\.\d{1,2})?$/i.test(correction)) {
+    const report = context.previousReport.replace(/^[ \t]*Total:[^\n]*$/im, correction);
+    if (report !== context.previousReport) return { report, instruction: "I used the total you supplied. Please check the revision." };
+  }
   const notes = (context.conversation ?? []).filter(turn => turn.action === "request-changes");
   return {
     report: [context.task, data, ...notes.map(turn => "Review note: " + turn.message)].join("\n\n"),
@@ -165,22 +171,22 @@ async function draft(job, round, signal, requester) {
   const replay = job.pending?.round === round || job.unchecked?.round === round;
   const agent = replay ? undefined : agents.get(job.agent);
   if (!replay && (!agent || status(agent) !== "available")) return;
-  if (job.independent && agent && (agent.capability !== "report" || agent.instance === tableInstance)) {
+  if (job.independent && agent && (agent.capability !== "report" || agent.instance === tableInstance || agent.agent === "table")) {
     throw new Error("Choose a separate report writer.");
   }
-  const checking = job.independent && job.pending?.round !== round;
-  if (checking && occupied.has("table")) return;
-  if (checking) occupied.set("table", job.id);
   if (agent) occupied.set(agent.agent, job.id);
   try {
     await produce(job, round, agent, signal, requester);
   } finally {
     if (agent) occupied.delete(agent.agent);
-    if (checking) occupied.delete("table");
   }
 }
 
 const appendix = check => "\n\nIndependent check · Table checker\n" + check;
+
+function say(job, action, message, speaker) {
+  (job.dialogue ??= []).push({ version: job.reports.length, at: new Date().toISOString(), action, message, speaker });
+}
 
 async function produce(job, round, agent, signal, requester) {
   const key = job.pending?.round === round ? job.pending.key : randomUUID();
@@ -203,46 +209,59 @@ async function produce(job, round, agent, signal, requester) {
     return answer;
   };
   let check = job.pending?.check;
+  let disputed = false;
   const generate = async context => {
     signal.throwIfAborted();
     if (job.pending?.round === round) return job.pending.output;
     const sources = sourcesNote(job.files);
-    if (sources && context.previousReport?.endsWith(sources)) {
-      context = { ...context, previousReport: context.previousReport.slice(0, -sources.length) };
-    }
-    if (!job.independent) {
-      const answer = await write(context);
-      if (!sources || !answer.report) return answer;
-      if (typeof answer.report !== "string" || !answer.report.trim() || answer.report === context.previousReport) {
-        throw new Error("Expected a new draft.");
-      }
-      return { ...answer, report: answer.report + sources };
-    }
-    const writer = { ...context, format: "Include the sum of all rows on its own line as Total: 123.45 using the actual total." };
-    if (job.files?.length > 1) writer.format = "For each file include its sum on a separate line as Total @filename: 123.45 using its actual name and sum.";
     const previous = job.reports.at(-1);
-    if (previous?.check && previous.text === writer.previousReport + sources) {
-      writer.previousReport = writer.previousReport.slice(0, -appendix(previous.check).length);
+    const writer = { ...context };
+    if (previous && previous.text === context.previousReport) {
+      const suffix = (previous.check ? appendix(previous.check) : "") + sources;
+      if (suffix && previous.text.endsWith(suffix)) writer.previousReport = previous.text.slice(0, -suffix.length);
     }
-    const answer = job.unchecked?.round === round ? job.unchecked.answer : await write(writer);
+    if (job.correction) {
+      writer.previousReport = job.correction.draft;
+      writer.feedback = job.correction.note;
+      writer.conversation = [...(context.conversation ?? []), ...job.dialogue.slice(-3)];
+      if (Buffer.byteLength(JSON.stringify(writer)) > 32768) throw new Error("Correction exceeds the input budget.");
+    }
+    const required = job.independent || !!job.correction || !!previous?.check;
+    if (required) writer.format = totalFormat(job.files);
+    const cached = job.unchecked?.round === round;
+    const answer = cached ? job.unchecked.answer : await write(writer);
+    signal.throwIfAborted();
     if (!answer.report) return answer;
     if (typeof answer.report !== "string" || !answer.report.trim() || answer.report === writer.previousReport) {
-      throw new Error("Expected a new draft before checking the figures.");
+      throw new Error("Expected a new draft.");
     }
-    job.unchecked = { round, answer };
-    delete job.error;
-    save(job);
-    const result = await invite(human, tableInstance, {
-      independent: true, ...(job.files?.length ? { files: job.files } :
-        { material: context.material || context.clarifications.at(-1)?.answer || "" }), clarifications: [],
-    }, signal);
+    if (!required && answer.delegate !== "table") return { ...answer, report: answer.report + sources };
+    if (!cached) {
+      if (agent.capability !== "report" || agent.instance === tableInstance || agent.agent === "table") {
+        throw new Error("Only a separate report writer can request a check.");
+      }
+      job.unchecked = { round, answer };
+      say(job, "consult", required ? "I’m sending the figures for an independent check." :
+        "I’ve asked the table checker to verify the figures before review.", agent.name);
+      delete job.error;
+      save(job);
+    }
+    while (occupied.has("table")) await delay(100, undefined, { signal });
+    occupied.set("table", job.id);
+    let result;
+    try {
+      result = await invite(human, tableInstance, {
+        independent: true, ...(job.files?.length ? { files: job.files } :
+          { material: context.material || context.clarifications.at(-1)?.answer || "" }), clarifications: [],
+      }, signal);
+    } finally {
+      occupied.delete("table");
+    }
     signal.throwIfAborted();
+    const finding = compareTotals(answer.report, result, job.files);
+    check = finding.message;
+    disputed = finding.disputed;
     delete job.unchecked;
-    check = job.files?.length > 1 ? job.files.map(({ name }, index) => {
-      const prefix = "Total @" + name + ":";
-      const lines = answer.report.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith(prefix));
-      return "@" + name + " · " + compareTotal(lines.map(line => "Total:" + line.slice(prefix.length)).join("\n"), result.counts[index]);
-    }).join("\n") : compareTotal(answer.report, result);
     return { ...answer, report: answer.report + appendix(check) + sources };
   };
   const result = await writeReport({
@@ -250,7 +269,18 @@ async function produce(job, round, agent, signal, requester) {
     publicationId: key, generate,
     onDraft(output) {
       signal.throwIfAborted();
-      job.pending = { round, output, key, check };
+      if (job.pending?.round === round) return;
+      if (check) say(job, "finding", check, "Table checker");
+      delete job.correction;
+      const draft = { round, output, key, check };
+      if (disputed) {
+        job.dispute = draft;
+        job.version++;
+        delete job.error;
+        save(job);
+        return false;
+      }
+      job.pending = draft;
       delete job.error;
       save(job);
     },
@@ -274,7 +304,7 @@ async function produce(job, round, agent, signal, requester) {
 
 const running = new Map();
 async function tick(job) {
-  if (running.has(job.id) || job.error || job.question || job.refusal || job.hold || stopping.signal.aborted) return;
+  if (running.has(job.id) || job.dispute || job.error || job.question || job.refusal || job.hold || stopping.signal.aborted) return;
   const controller = new AbortController();
   running.set(job.id, controller);
   try {
@@ -299,6 +329,7 @@ function view() {
     id: agent.agent, capability: agent.capability, name: agent.name, description: agent.description, status: status(agent),
   })), jobs: jobs.map(job => ({
     id: job.id, name: job.name, files: job.files, goal: job.goal, clarifications: job.clarifications,
+    dialogue: job.dialogue, dispute: job.dispute?.output.report,
     question: job.question, error: running.has(job.id) ? undefined : job.error,
     calls: job.calls, canRetry: job.calls < 4 || !!job.pending || !!job.unchecked, reports: job.reports, revision: job.version,
     independent: job.independent, checking: !!job.unchecked,
@@ -349,7 +380,11 @@ async function submit(input, json) {
     if (earlyControls(job).includes(input.action)) {
       running.get(job.id)?.abort();
       if (running.has(job.id)) delete job.error;
-      if (["assign", "cancel"].includes(input.action)) delete job.unchecked;
+      if (["assign", "cancel"].includes(input.action)) {
+        delete job.unchecked;
+        delete job.dispute;
+        delete job.correction;
+      }
       if (input.action === "assign") {
         job.agent = target;
         delete job.error;
@@ -361,7 +396,28 @@ async function submit(input, json) {
         job.events.push("You " + (job.hold ?? "resumed") + " the request.");
       }
     } else if (running.has(job.id) || job.hold) return json(409, { error: "Refresh this request." });
-    else if (input.action === "answer" && job.question && valid(input.answer) && input.answer.trim() && input.answer.length <= 2000) {
+    else if (job.dispute && ["revise", "keep"].includes(input.action)) {
+      const { round, output, check } = job.dispute;
+      if (job.source) {
+        const run = await (await connect(job)).read();
+        if (job.version !== input.revision || run.roundId !== round ||
+            !run.actions.some(offer => offer.action === "replace-report" && offer.method === "POST")) {
+          return json(409, { error: "This revision is no longer available. Refresh the inbox." });
+        }
+      }
+      if (input.action === "revise") {
+        if (job.calls >= 4 || !valid(input.note) || !input.note.trim() || input.note.length > 1000) {
+          return json(400, { error: "A revision needs a remaining writer attempt and a note up to 1,000 characters." });
+        }
+        const suffix = appendix(check) + sourcesNote(job.files);
+        job.correction = { draft: output.report.slice(0, -suffix.length), note: input.note.trim() };
+        say(job, "request-changes", job.correction.note, "You requested a correction");
+      } else {
+        job.pending = job.dispute;
+        say(job, "keep", "Send both totals to the reviewer. The disagreement is still open.", "You");
+      }
+      delete job.dispute;
+    } else if (input.action === "answer" && job.question && valid(input.answer) && input.answer.trim() && input.answer.length <= 2000) {
       job.clarifications.push({ question: job.question, answer: input.answer });
       delete job.question;
     } else if (input.action === "retry" && job.error && input.calls === job.calls) delete job.error;
@@ -385,7 +441,7 @@ const agentBoard = token => new Whiteboard(boardURL, token);
 await serveAgent(agentBoard(settings.workers.writer), {
   agent: "writer", name: "Report agent", capability: "report",
   description: live ? "Drafts and revises reports using OpenAI." : "Assembles notes and review comments offline.",
-}, withSources(boardURL, settings.workers.writer, live ? (...args) => openAIReport(process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL)(...args) : offline), stopping.signal);
+}, withSources(boardURL, settings.workers.writer, consultingWriter(live ? (...args) => openAIReport(process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL)(...args) : offline)), stopping.signal);
 const tableInstance = await serveAgent(agentBoard(settings.workers.table), {
   agent: "table", name: "Table checker", capability: "table",
   description: "Totals two-column CSV and flags repeated labels locally.",
