@@ -155,6 +155,28 @@ function conversation(run) {
   return thread;
 }
 
+function disclosureHistory(parent, job) {
+  if (!job?.disclosures?.length) return;
+  const history = node("details");
+  history.append(node("summary", "Disclosure history"));
+  const time = value => new Date(value).toLocaleString();
+  for (const entry of job.disclosures) {
+    const scope = entry.scope === "once" ? "one attempt" : "this request";
+    history.append(node("p", entry.purpose + " · attempt " + entry.attempt + " · " + entry.label),
+      node("p", "Workspace operator allowed " + scope + (entry.grantedAt ? " on " + time(entry.grantedAt) : "") + ".", "hint"),
+      node("p", "Attempted " + time(entry.attemptedAt) + " · " + entry.fields.join(", "), "hint"));
+    if (entry.instance) history.append(node("p", "Worker key · " + entry.instance, "hint"));
+    for (const file of entry.files) history.append(node("p", "@" + file.name + " · SHA-256 " + file.sha256, "hint"));
+    if (entry.files.length && entry.instance) {
+      const state = entry.receivedAt ? "Files received " + time(entry.receivedAt) :
+        entry.releasedAt ? "File transfer started " + time(entry.releasedAt) + " · receipt unconfirmed" : "File contents not released";
+      history.append(node("p", state, "hint"));
+    }
+    history.append(node("p", entry.repliedAt ? "Reply received " + time(entry.repliedAt) : "No confirmed reply.", "hint"));
+  }
+  parent.append(history);
+}
+
 function card(run, labels, state, kind) {
   const item = node("li");
   const article = node("article", null, "card");
@@ -261,6 +283,7 @@ function card(run, labels, state, kind) {
     more.append(alternatives);
     article.append(more);
   }
+  disclosureHistory(article, run.job);
   article.append(inspector);
   item.append(article);
   return item;
@@ -439,9 +462,7 @@ function permissionPanel(job) {
     if (job.files?.length) panel.append(node("p", "Files and their contents · " + job.files.map(file => "@" + file.name).join(", ")));
     if (job.permission.key !== "openai") {
       panel.append(node("p", "This connected worker receives the draft and feedback. Its name is self-reported. Only share with workers you trust."));
-      if (job.files?.some(file => !file.uri)) {
-        panel.append(node("strong", "Allowing this creates a lasting copy of the listed files for all board readers. Revoking permission cannot remove it."));
-      }
+      if (job.files?.length) panel.append(node("p", "Only this worker can fetch the listed files once per attempt, within 60 seconds. It can keep what it receives."));
     }
     panel.append(node("p", "Request access covers later answers and revisions with this recipient. You can revoke it.", "hint"));
     choice("once", "Allow once");
@@ -493,6 +514,7 @@ function pendingCard(job, agents) {
   item.append(node("h3", job.name), node("p", summary));
   for (const file of job.files ?? []) item.append(previewButton(file));
   if (job.permission && (!hold || ["once", "request"].includes(job.permission.scope))) item.append(permissionPanel(job));
+  disclosureHistory(item, job);
   if (job.events?.length) {
     const history = node("details");
     history.append(node("summary", "Request history"), ...job.events.map(event => node("p", event, "hint")));

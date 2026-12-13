@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { once } from "node:events";
+import { copyToBoard } from "./linda-report.mjs";
 import test from "node:test";
 import { openAIReport } from "./openai-report.mjs";
 import { attachments, references, withSources } from "./linda-attachments.mjs";
@@ -14,20 +14,11 @@ test("references are ordered, distinct, and limited to known workspace files", (
 
 test("only verified file contents reach the worker", async t => {
   let data;
-  const server = createServer(async (request, response) => {
-    if (request.method === "PUT") {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      data = Buffer.concat(chunks);
-      response.writeHead(201).end();
-    } else response.end(data);
-  }).listen(0, "127.0.0.1");
-  t.after(() => server.close());
-  await once(server, "listening");
-  const url = "http://127.0.0.1:" + server.address().port + "/api/boards/work";
+  const url = "http://127.0.0.1:8080/api/boards/work";
+  t.mock.method(globalThis, "fetch", async () => new Response(data));
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  const { upload, files, share } = attachments({ human: "test" }, db, url);
+  const { upload, files, contents } = attachments({ human: "test" }, db, url);
   const status = code => code;
   for (const [name, bytes] of [["../test.csv", [1]], ["x.csv", [255]], ["x.txt", [0]], ["x.exe", [1]], ["x.md", []]]) {
     assert.equal(await upload(name, Buffer.from(bytes), status), 400);
@@ -42,16 +33,21 @@ test("only verified file contents reach the worker", async t => {
   assert.deepEqual(restored.read(restored.files[0]), { text: text.toString() });
   const read = withSources(url, "agent", context => context.files);
   const signal = new AbortController().signal;
-  const published = await share(files, signal);
-  assert.deepEqual(await read({ files: published }, signal), [{ name: "test.csv", text: text.toString() }]);
+  const [content] = await contents(files);
+  const received = { ...files[0], content };
+  assert.deepEqual(await read({ files: [received] }, signal), [{ name: "test.csv", text: text.toString() }]);
+  await assert.rejects(read({ files: [{ ...received, content: "AA==" }] }, signal), /differs/);
+  data = text;
+  const published = [{ name: "test.csv", sha256: received.sha256, size: text.length, uri: "http://127.0.0.1:8080/files/work/test.csv" }];
   const legacyDB = new DatabaseSync(":memory:");
   t.after(() => legacyDB.close());
   const legacy = attachments({ human: "test", files: published }, legacyDB, url);
   assert.deepEqual(await legacy.read(legacy.files[0]), { text: text.toString() });
   db.prepare("UPDATE uploads SET content = ?").run(Buffer.from("modified"));
   assert.throws(() => restored.read(restored.files[0]), /differs/);
+  assert.deepEqual(await legacy.contents(published), [content]);
   data = Buffer.from("modified");
-  await assert.rejects(read({ files }, signal), /differs/);
+  await assert.rejects(read({ files: published }, signal), /differs/);
   await assert.rejects(read({ files: [{ ...files[0], uri: "https://example.org/file" }] }, signal), /configured file directory/);
 });
 
@@ -75,11 +71,7 @@ test("the live writer sends a labelled image with the request and keeps it out o
 });
 
 test("a lost upload reply is recovered from the board without sending the file twice", async t => {
-  const db = new DatabaseSync(":memory:");
-  t.after(() => db.close());
   const url = "http://127.0.0.1:8080/api/boards/work";
-  const open = () => attachments({ human: "test" }, db, url);
-  const initial = open();
   const bytes = Buffer.from("original");
   const signal = new AbortController().signal;
   let uri, writes = 0;
@@ -94,12 +86,9 @@ test("a lost upload reply is recovered from the board without sending the file t
     assert.equal(String(address), "http://127.0.0.1:8080/files/work");
     return Response.json([uri.split("/").at(-1)]);
   });
-  await initial.upload("note.txt", bytes, code => code);
-  await assert.rejects(initial.share(initial.files, signal), /Lost reply/);
-  const restored = open();
-  assert.ok(restored.files[0].uploading);
-  const [file] = await restored.share(restored.files, signal);
-  assert.equal(file.uri, uri);
-  assert.equal(open().files[0].uri, uri);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const copy = retry => copyToBoard(url, "test", "note.txt", bytes, digest, retry, signal);
+  await assert.rejects(copy(false), /Lost reply/);
+  assert.equal(await copy(true), uri);
   assert.equal(writes, 1);
 });

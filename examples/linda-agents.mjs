@@ -25,6 +25,7 @@ export async function serveAgent(board, profile, respond, signal) {
         if (await cancelled()) continue;
         let answer;
         try {
+          if (context.sourceTicket) await receiveSources(board, channel, context, signal);
           answer = await respond(context, signal, turn);
         } catch {
           answer = { error: "The agent couldn’t finish this draft. Check its configuration or try again." };
@@ -58,20 +59,65 @@ export async function discoverAgents(board) {
   return newest;
 }
 
-export async function invite(board, instance, context, signal, turn = randomUUID()) {
+// The invitation conceals the ticket until redemption. Only the sealed bundle contains the receipt.
+// Split the sealed bundle below the board's 4 MiB request limit.
+const partSize = 3 * 1024 * 1024;
+export async function receiveSources(board, channel, context, signal) {
+  const ticket = context.sourceTicket;
+  delete context.sourceTicket;
+  if (typeof ticket !== "string" || ticket.length !== 36) throw new Error("Invalid source ticket.");
+  await board.post({ kind: "source-request", ticket }, { expiresAt: expires(60), signal });
+  let bundle = "";
+  for (let index = 0; index < 4; index++) {
+    const entry = await board.take({ pattern: { kind: "source-part", ticket, index }, waitMs: 10_000 }, { signal });
+    if (!entry) throw new Error("Source access expired.");
+    bundle += entry.payload.data;
+    if (entry.payload.last) break;
+  }
+  const { contents, receipt } = await channel.open("sources", bundle);
+  if (!Array.isArray(contents) || contents.length !== context.files.length ||
+      !contents.every(value => typeof value === "string") || typeof receipt !== "string" || receipt.length !== 36) {
+    throw new Error("Incomplete source delivery.");
+  }
+  context.files.forEach((file, i) => { file.content = contents[i]; });
+  await board.post({ kind: "source-received", receipt }, { expiresAt: expires(60), signal });
+}
+
+export async function invite(board, instance, context, signal, turn = randomUUID(), sources) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
   try {
+    async function wait(pattern) {
+      for (;;) {
+        const entry = await board.read(pattern, { waitMs: 10_000, signal: deadline });
+        if (entry) return entry.payload;
+      }
+    }
     const sender = exchange();
     const channel = sender.channel(instance, turn);
+    const ticket = sources && randomUUID();
+    if (ticket) context = { ...context, sourceTicket: ticket };
+    const expiresAt = expires(60);
     await board.post({ kind: "agent-invitation", instance, turn, sender: sender.publicKey,
-      context: await channel.seal("context", context) }, { signal: deadline, expiresAt: expires(60) });
-    for (;;) {
-      const entry = await board.read({ kind: "agent-response", instance, turn }, { waitMs: 10_000, signal: deadline });
-      if (!entry) continue;
-      const answer = await channel.open("answer", entry.payload.answer);
-      if (answer.error) throw new Error(answer.error);
-      return answer;
+      context: await channel.seal("context", context) }, { signal: deadline, expiresAt });
+    if (ticket) {
+      await wait({ kind: "source-request", ticket });
+      const receipt = randomUUID();
+      const bundle = await channel.seal("sources", { contents: await sources.load(), receipt });
+      deadline.throwIfAborted();
+      await sources.releasing();
+      deadline.throwIfAborted();
+      for (let offset = 0; offset < bundle.length; offset += partSize) {
+        await board.post({ kind: "source-part", ticket, index: offset / partSize,
+          data: bundle.slice(offset, offset + partSize), last: offset + partSize >= bundle.length },
+        { signal: deadline, expiresAt });
+      }
+      await wait({ kind: "source-received", receipt });
+      sources.received();
     }
+    const response = await wait({ kind: "agent-response", instance, turn });
+    const answer = await channel.open("answer", response.answer);
+    if (answer.error) throw new Error(answer.error);
+    return answer;
   } catch (error) {
     if (deadline.aborted) {
       void board.post({ kind: "agent-cancelled", turn }, { expiresAt: expires(90) }).catch(() => {});
