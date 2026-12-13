@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -135,35 +134,4 @@ func (a *api) historyLocal(w http.ResponseWriter, r *http.Request, board string,
 		resp["nextCursor"] = events[pageSize-1].ID
 	}
 	writeJSON(w, 200, resp)
-}
-
-func (s *localStore) overview(w http.ResponseWriter, r *http.Request, board string) {
-	rows, err := s.db.QueryContext(r.Context(), `SELECT DISTINCT board_field(match_data,'issue') AS issue FROM entries WHERE board=? AND issue IS NOT NULL`, board)
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	defer rows.Close()
-	issues := []any{}
-	for rows.Next() {
-		var raw string
-		if err = rows.Scan(&raw); err != nil {
-			writeFailure(w, r, err)
-			return
-		}
-		var issue any = json.Number(raw)
-		if strings.HasPrefix(raw, "\"") {
-			issue, err = summaryString(raw, false)
-			if err != nil {
-				writeFailure(w, r, err)
-				return
-			}
-		}
-		issues = append(issues, issue)
-	}
-	if err = rows.Err(); err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"issues": issues})
 }

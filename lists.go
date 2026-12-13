@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-
-	"github.com/jackc/pgx/v5"
 )
 
 const pageSize = 50
@@ -81,32 +79,32 @@ func decodeSummary(data json.RawMessage) (json.RawMessage, error) {
 }
 
 func (a *api) overview(w http.ResponseWriter, r *http.Request, access boardAccess) {
+	query := overviewIssues
 	if a.local != nil {
-		a.local.overview(w, r, access.ID)
-		return
+		query = `SELECT DISTINCT board_field(match_data,'issue') AS issue FROM entries WHERE board=? AND issue IS NOT NULL`
 	}
-	rows, err := a.db.Query(r.Context(), overviewIssues, access.ID)
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	values, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	issues := make([]any, 0, len(values))
-	for _, value := range values {
-		if strings.HasPrefix(value, `"`) {
-			text, err := summaryString(value, false)
-			if err != nil {
-				writeFailure(w, r, err)
-				return
+	issues := []any{}
+	err := a.listRows(r.Context(), query, []any{access.ID}, func(rows listRows) error {
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				return err
 			}
-			issues = append(issues, text)
-		} else {
-			issues = append(issues, json.Number(value))
+			if strings.HasPrefix(raw, `"`) {
+				text, err := summaryString(raw, false)
+				if err != nil {
+					return err
+				}
+				issues = append(issues, text)
+			} else {
+				issues = append(issues, json.Number(raw))
+			}
 		}
+		return rows.Err()
+	})
+	if err != nil {
+		writeFailure(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"issues": issues})
 }
