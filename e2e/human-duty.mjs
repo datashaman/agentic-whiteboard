@@ -174,7 +174,12 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
       await act(offeredContinue, requester, {}, 409);
       assert.match(runAgent("resume"), /Run paused/);
       assert.equal((await board.browse({ kind: "handoff-ready" })).entries.length, 0);
-      await act(offer(paused, "resume"), operator, { reason: "The release window is open." });
+      const stale = offer(paused, "resume");
+      await act(stale, operator, { reason: "First window opened." });
+      const heldAgain = await act(offer(await get(operator), "pause"), operator, { reason: "Wait for the release window." });
+      await act(stale, operator, { reason: "Previously cleared." }, 409);
+      assert.equal((await get(operator)).holdReason, "Wait for the release window.");
+      await act(offer(heldAgain, "resume"), operator, { reason: "The release window is open." });
       assert.match(runAgent("resume"), /Report cleared for handoff/);
       assert.match(runAgent("resume"), /Report cleared for handoff/);
       const history = (await board.history()).events;
@@ -237,5 +242,36 @@ export async function testHumanDuty({ cli, origin, scratch, env }) {
     assert.equal(stopped.handoff, "published");
     await act(continueOffer, requester, {}, 409);
   }, raceReport.id, join(scratch, "in-flight-duty.db"), ["--import", "data:text/javascript," + encodeURIComponent(delayReply)]);
+  const failed = join(scratch, "first-send");
+  const failFirst = `
+    import { writeFile, access } from "node:fs/promises";
+    import { setTimeout as delay } from "node:timers/promises";
+    const original = globalThis.fetch;
+    let first = true;
+    globalThis.fetch = async (url, options) => {
+      if (first && options?.body && JSON.parse(options.body).payload?.kind === "handoff-ready") {
+        first = false;
+        await writeFile(${JSON.stringify(failed)}, "");
+        for (;;) {
+          try { await access(${JSON.stringify(failed + ".release")}); break; } catch { await delay(20); }
+        }
+        throw new TypeError("First send failed");
+      }
+      return original(url, options);
+    };
+  `;
+  await withCoordinator("0", async () => {
+    const accepted = await act(offer(await get(approver), "confirm"), approver, {});
+    const sending = act(offer(await get(requester), "continue"), requester, {}, 502);
+    try {
+      await expect.poll(() => readFile(failed).then(() => true, () => false)).toBe(true);
+      await act(offer(await get(operator), "stop"), operator, { reason: "Cancel delivery." });
+    } finally {
+      await writeFile(failed + ".release", "");
+      await sending;
+    }
+    assert.equal((await get(operator)).status, "stopped");
+    assert.equal((await board.browse({ kind: "handoff-ready", sourceEntryId: accepted.acceptanceEntryId })).entries.length, 0);
+  }, raceReport.id, join(scratch, "failed-send.db"), ["--import", "data:text/javascript," + encodeURIComponent(failFirst)]);
   console.log("Human duty responses and operator holds fenced stale offers. Stop preserved the known outcome of a handoff already in flight.");
 }

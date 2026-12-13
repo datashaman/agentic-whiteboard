@@ -86,6 +86,9 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   const outstandingEvent = db.prepare("SELECT id, payload FROM file_control_events WHERE board_entry_id IS NULL ORDER BY rowid LIMIT 1");
   const pending = (run, state) => (run.confirmation && !run.acceptance_id) || (state.handoff_requested && !state.handoff_entry_id);
 
+  // While paused, the latest intervention is the pause or concern that opened this hold.
+  const lastIntervention = db.prepare("SELECT id FROM file_control_events ORDER BY rowid DESC LIMIT 1");
+
   function current() {
     const run = readRun.get();
     const state = readControls.get();
@@ -113,6 +116,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       holdReason: state.reason, changesReason: state.changes,
       status: state.hold ?? (state.changes ? "changes-requested" : state.handoff_entry_id ? "completed" :
         pending(run, state) ? "needs-retry" : run.acceptance_id ? "accepted" : "awaiting-confirmation"),
+      actionScope: state.hold === "paused" ? lastIntervention.get().id : run.id,
       available,
     };
   }
@@ -188,9 +192,10 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   async function publish(action) {
     try {
       if (action === "sync-activity") return;
+      // Only the coordinator may retry a workflow Post after checking for a hold.
       const run = readRun.get();
       if (!readControls.get().hold && run.confirmation && !run.acceptance_id) {
-        const entry = await board.post(run.confirmation, { key: run.id + ":post-acceptance" });
+        const entry = await board.post(run.confirmation, { key: run.id + ":post-acceptance", retry: false });
         db.prepare("UPDATE file_acceptance SET acceptance_id = ? WHERE singleton = 1").run(entry.id);
       }
       const state = readControls.get();
@@ -202,7 +207,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         };
         // Once a Post starts, a stop can block future work but may need Activity to reconcile its outcome.
         db.exec("UPDATE file_controls SET handoff_started = 1 WHERE singleton = 1");
-        const result = await board.post(payload, { key: run.id + ":handoff" });
+        const result = await board.post(payload, { key: run.id + ":handoff", retry: false });
         db.prepare("UPDATE file_controls SET handoff_entry_id = ? WHERE singleton = 1").run(result.id);
       }
     } finally {
