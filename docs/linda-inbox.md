@@ -46,13 +46,29 @@ While waiting for a first draft, open **Manage request** to pause, resume, reass
 
 ### Check a draft before review
 
-Select **Ask the table checker to verify the total independently** with the sample above. A report writer drafts first. The local checker receives the source rows in a separate invitation, without the draft or feedback. The workspace compares the count against a single line such as `Total: 3.10`. The offline writer simply assembles notes, so you can try a goal ending with a separate line reading `Total: 4.00` to see a disagreement.
+The built-in report writer asks the local table checker for help when it recognises rows of two-column numeric data. Choose **Ask the table checker to verify the total independently** to require a check even if the writer would skip it. Once a draft has been checked, later versions are checked too.
 
-Each version includes its own finding in the inbox, review preview and delivered report. Missing or ambiguous totals and unreadable tables are marked as unchecked. Agreement covers the total only. You decide whether to request changes or approve. The workspace saves the draft before the local check so that retrying that check does not spend another writer attempt.
+The checker receives the source rows or file references in a separate invitation, without the draft or feedback. The workspace compares the count against a single line such as `Total: 3.10`. Missing or ambiguous totals and unreadable tables are marked as unchecked. Agreement covers the total only.
+
+### Resolve a disagreement
+
+Try this offline with the three payment rows above as source material. Choose **Report agent**, leave the independent check box clear and enter this two-line goal.
+
+```text
+Summarise the payments.
+Total: 4.00
+```
+
+The offline writer copies the goal and asks for a check. The checker finds 3.10. The workspace holds the draft before uploading or publishing it. Open **Read disputed draft** and choose how to proceed.
+
+- **Ask for a correction** sends the draft, finding and your note back to the writer. For this offline example enter exactly `Total: 3.10`. The writer replaces the total and the checker counts again. A correction spends one of the four writer attempts.
+- **Send both totals to review** forwards the saved draft with the disagreement visible. It uses no additional writer attempt. A reviewer still has to decide whether to confirm or request changes.
+
+The conversation keeps the consultation, finding and your response together, including after restart. Earlier turns appear under **Earlier replies**. The same choices apply to disputed revisions. A paused or stopped coordinator cannot publish a revision. Local checks use no model calls.
 
 ### Connect another trusted worker
 
-[serveAgent](../examples/linda-agents.mjs) takes a Whiteboard client with Read, Post and Take access, a profile, an async response function and an abort signal. Give each worker a unique stable `agent` ID, a `name`, a `description` and a `capability` of `report` or `table`. Return `{ report, instruction }` for a draft, `{ report: "", instruction: question }` for clarification before drafting, or `{ refusal: reason }` to decline. See the independent worker in [the workspace test](../e2e/workspace.mjs).
+[serveAgent](../examples/linda-agents.mjs) takes a Whiteboard client with Read, Post and Take access, a profile, an async response function and an abort signal. Give each worker a unique stable `agent` ID, a `name`, a `description` and a `capability` of `report` or `table`. Return `{ report, instruction }` for a draft, `{ report: "", instruction: question }` for clarification before drafting, or `{ refusal: reason }` to decline. A report writer can add `delegate: "table"` to a draft response to request one local check. The workspace chooses the checker and source data. No external destination or nested delegation is supported. See the independent worker in [the workspace test](../e2e/workspace.mjs).
 
 For requests with attachments, the invitation includes `context.files` with names, board URIs, sizes and SHA-256 hashes. Use [withSources](../examples/linda-attachments.mjs) with your own board credentials to verify the files before responding. It supplies text in `context.files` and passes images as a third argument.
 

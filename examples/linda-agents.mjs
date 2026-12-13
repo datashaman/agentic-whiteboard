@@ -101,15 +101,44 @@ export function checkTable(context) {
   return { report: lines.join("\n"), instruction: "I counted every row once. Please check the total and any repeated labels." };
 }
 
-export function compareTotal(report, result) {
-  if (result.refusal || !result.total) return "Couldn’t check the total. Supply a two-column table with a header and numeric amounts.";
+function comparison(report, result) {
+  if (result.refusal || !result.total) return { message: "Couldn’t check the total. Supply a two-column table with a header and numeric amounts." };
   const lines = report.split(/\r?\n/).filter(line => /^\s*Total\s*:/i.test(line));
   const claim = lines.length === 1 && lines[0].match(/^\s*Total\s*:\s*(-?\d{1,16})(?:\.(\d{1,2}))?\s*$/i);
   const { total, rows, repeated } = result;
   const details = " Counted " + rows + " rows. Repeated labels: " + repeated + ".";
-  if (!claim) return "No single total to compare. The table adds up to " + total + "." + details;
+  if (!claim) return { message: "No single total to compare. The table adds up to " + total + "." + details };
   const amount = claim[1] + "." + (claim[2] ?? "").padEnd(2, "0");
-  return (BigInt(amount.replace(".", "")) === BigInt(total.replace(".", ""))
-    ? "Totals agree at " + total + "."
-    : "Totals differ. The draft says " + amount + ". The table adds up to " + total + ".") + details;
+  const disputed = BigInt(amount.replace(".", "")) !== BigInt(total.replace(".", ""));
+  const message = disputed ? "Totals differ. The draft says " + amount + ". The table adds up to " + total + "."
+    : "Totals agree at " + total + ".";
+  return { disputed, message: message + details };
+}
+
+export function compareTotals(report, result, files = []) {
+  if (files.length < 2) return comparison(report, result);
+  const findings = files.map(({ name }, index) => {
+    const prefix = "Total @" + name + ":";
+    const lines = report.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith(prefix));
+    const finding = comparison(lines.map(line => "Total:" + line.slice(prefix.length)).join("\n"), result.counts[index]);
+    return { ...finding, message: "@" + name + " · " + finding.message };
+  });
+  return { disputed: findings.some(item => item.disputed), message: findings.map(item => item.message).join("\n") };
+}
+
+export function totalFormat(files) {
+  return files?.length > 1
+    ? "For each file include its sum on a separate line as Total @filename: 123.45 using its actual name and sum."
+    : "Include the sum of all rows on its own line as Total: 123.45 using the actual total.";
+}
+
+// The built-in writer can ask for one local check. No model-supplied destinations or credentials.
+export function consultingWriter(write) {
+  return async (context, signal, images) => {
+    const sources = context.files?.length ? context.files.map(file => file.text) :
+      [context.material || context.clarifications.at(-1)?.answer];
+    const consult = sources.some(text => text && /^[^,\n]+,[^,\n]+\r?\n[^,\n]+,-?\s*\d/m.test(text));
+    const answer = await write(consult ? { ...context, format: totalFormat(context.files) } : context, signal, images);
+    return consult && answer.report ? { ...answer, delegate: "table" } : answer;
+  };
 }

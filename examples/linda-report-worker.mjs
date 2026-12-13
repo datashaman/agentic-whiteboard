@@ -43,7 +43,8 @@ export async function writeReport({ boardURL, boardToken, taskId, generate, sign
       instruction.length > 4000 || Buffer.byteLength(report) > 16384 || report === context.previousReport) {
     throw new Error("Expected a new report and a short invitation.");
   }
-  onDraft?.({ report, instruction });
+  // A supervisor can hold a validated draft for human input before any upload.
+  if (onDraft?.({ report, instruction }) === false) return;
   // A human may have intervened while the model was writing.
   signal.throwIfAborted();
   if (run && !canRevise(await requester.read())) return;

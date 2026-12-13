@@ -97,18 +97,34 @@ const turns = {
   continue: "Agent requested handoff",
 };
 
+function sharedThread(job, thread = []) {
+  const turns = [{ action: "goal", message: job.goal }, ...job.clarifications.flatMap(({ question, answer }) => [
+    { action: "question", message: question }, { action: "answer", message: answer },
+  ])];
+  const dialogue = job.dialogue ?? [];
+  let index = 0;
+  for (const turn of thread) {
+    if (["request-review", "replace-report"].includes(turn.action)) {
+      const version = job.reports.findIndex(report => report.entry === turn.sourceEntryId);
+      while (dialogue[index]?.version <= version) turns.push(dialogue[index++]);
+    }
+    turns.push(turn);
+  }
+  return turns.concat(dialogue.slice(index));
+}
+
 function conversation(run) {
   const thread = node("div", null, "thread");
   const earlier = node("details");
   earlier.append(node("summary", "Earlier replies"));
   if (run.thread.length > 4) thread.append(earlier);
-  run.thread.forEach(({ action, at, message, sourceEntryId }, index) => {
+  run.thread.forEach(({ action, at, message, sourceEntryId, speaker }, index) => {
     const turn = node("div", null, "turn");
     const heading = node("div", null, "turn-heading");
     const who = run.job?.agentName;
     const label = who && ["request-review", "question", "replace-report"].includes(action)
       ? who + (action === "replace-report" ? " · Revised report" : "") : turns[action];
-    heading.append(node("strong", label ?? "Workflow update"));
+    heading.append(node("strong", speaker ?? label ?? "Workflow update"));
     if (at) {
       const date = new Date(at);
       const time = node("time", date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
@@ -151,7 +167,8 @@ function card(run, labels, state, kind) {
   if (run.job) {
     for (const file of run.job.files ?? []) article.append(previewButton(file));
     const latest = run.job.reports.at(-1);
-    if (latest?.check) article.append(node("p", "Table checker · " + latest.check, "note"));
+    if (run.job.dispute && run.status === "changes-requested" && !run.publishing) article.append(disagreement(run.job));
+    if (latest?.check && !run.job.dialogue) article.append(node("p", "Table checker · " + latest.check, "note"));
     for (const [index, report] of run.job.reports.entries()) {
       const version = node("details");
       version.append(node("summary", "Read report · version " + (index + 1)), node("pre", report.text));
@@ -390,15 +407,41 @@ function choices(select, agents) {
   select.value = current;
 }
 
+function disagreement(job) {
+  const form = node("form", null, "disagreement");
+  const draft = node("details");
+  draft.append(node("summary", "Read disputed draft"), node("pre", job.dispute));
+  form.append(node("strong", "Which figures should the reviewer see?"), draft);
+  const input = node("textarea");
+  if (job.calls < 4) {
+    input.maxLength = 1000;
+    input.required = true;
+    input.placeholder = "What should the writer change?";
+    input.setAttribute("aria-label", "Correction for the writer");
+    form.append(input, node("button", "Ask for a correction", "primary"));
+    form.onsubmit = event => {
+      event.preventDefault();
+      void sendWork({ id: job.id, revision: job.revision, action: "revise", note: input.value.trim() });
+    };
+  } else form.append(node("p", "The writer has used all four attempts.", "hint"));
+  const keep = node("button", "Send both totals to review");
+  keep.type = "button";
+  keep.onclick = () => sendWork({ id: job.id, revision: job.revision, action: "keep" });
+  form.append(keep, node("p", "Neither choice approves the report.", "hint"));
+  return form;
+}
+
 function pendingCard(job, agents) {
   const item = node("li", null, "card");
   const { id, revision, calls, controls, hold, agentName } = job;
   const waiting = agentName ? "Waiting for " + agentName + "." : "Waiting for a matching agent.";
   const summary = hold === "cancelled" ? "You cancelled this request." :
     hold === "paused" ? "Work is paused. Resume when you’re ready." :
-    job.refusal || job.error || job.question || (job.checking ? "The table checker is checking the figures." : job.writing ? agentName + " is writing." : waiting);
+    job.refusal || job.error || job.question || (job.dispute ? "The totals disagree." : job.checking ? "The table checker is checking the figures." : job.writing ? agentName + " is writing." : waiting);
   item.append(node("h3", job.name), node("p", summary));
   for (const file of job.files ?? []) item.append(previewButton(file));
+  if (job.dialogue?.length) item.append(conversation({ job, thread: sharedThread(job) }));
+  if (job.dispute && !hold) item.append(disagreement(job));
   if (job.refusal) item.append(node("p", agentName + " declined. You can invite someone else.", "hint"));
   if (job.question && !hold) {
     const form = node("form");
@@ -491,10 +534,7 @@ function render(snapshot) {
     for (const run of runs) {
       run.job = workspace.jobs.find(job => job.name === run.name);
       if (!run.job || !run.thread) continue;
-      const { goal, clarifications } = run.job;
-      run.thread = [{ action: "goal", message: goal }, ...clarifications.flatMap(({ question, answer }) => [
-        { action: "question", message: question }, { action: "answer", message: answer },
-      ]), ...run.thread];
+      run.thread = sharedThread(run.job, run.thread);
     }
   }
   // Approval and a coordinator restart can both precede a recovery offer.
@@ -535,7 +575,7 @@ function render(snapshot) {
 async function checkReplies() {
   const previous = watching;
   const idle = () => previous && previous === watching && !busy && !document.hidden &&
-    !actionDialog.open;
+    !actionDialog.open && !get("queues").querySelector(".disagreement textarea:focus");
   if (!idle()) return;
   try {
     const response = await call("/inbox");

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkTable, compareTotal } from "./linda-agents.mjs";
+import { checkTable, compareTotals, consultingWriter } from "./linda-agents.mjs";
 
+const compareTotal = (report, count) => compareTotals(report, count).message;
 const count = material => checkTable({ independent: true, material, clarifications: [] });
 
 test("the separate count includes repeated labels and signed fractional amounts", () => {
@@ -19,4 +20,21 @@ test("ambiguous drafts and invalid rows cannot produce agreement", () => {
   for (const source of ["", "plain text", "Name,Amount\nA,2.001"]) {
     assert.match(compareTotal("Total: 2", count(source)), /^Couldn’t check/);
   }
+});
+
+test("the writer consults locally for tables, never for plain notes or questions", async () => {
+  const writer = consultingWriter(async context => ({ report: context.task, instruction: "Please review." }));
+  const base = { task: "Payments", material: "Name,Amount\nA,1.20", clarifications: [] };
+  assert.equal((await writer(base)).delegate, "table");
+  assert.equal((await writer({ ...base, material: "A paragraph of notes." })).delegate, undefined);
+  assert.equal((await writer({ ...base, task: "" })).delegate, undefined);
+  assert.equal((await writer({ ...base, files: [{ text: base.material }], material: "" })).delegate, "table");
+});
+
+test("only a conflicting amount holds a draft, including one conflict among several files", () => {
+  const files = [{ name: "sales.csv" }, { name: "budget.csv" }];
+  const result = { counts: [count("A,B\nx,1"), count("A,B\nx,2")] };
+  assert.equal(compareTotals("Total @sales.csv: 1\nTotal @budget.csv: 3", result, files).disputed, true);
+  assert.equal(compareTotals("Total @sales.csv: 1\nTotal @budget.csv: 2", result, files).disputed, false);
+  assert.equal(compareTotals("Unclear", result, files).disputed, false);
 });

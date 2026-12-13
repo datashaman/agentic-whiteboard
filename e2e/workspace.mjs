@@ -52,7 +52,7 @@ async function checkLateReplies() {
   const board = new Whiteboard((await snapshot()).runs[0].boardUrl, token);
   const instance = crypto.randomUUID();
   await board.post({ kind: "agent-available", agent: "independent", instance, capability: "report",
-    name: "Independent writer", description: "Writes sample reports." }, { expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    name: "Independent writer", description: "Writes sample reports." }, { expiresAt: new Date(Date.now() + 120_000).toISOString() });
   await expect.poll(async () => (await snapshot()).workspace.agents.some(agent => agent.id === "independent"), { timeout }).toBe(true);
   for (const action of ["assign", "cancel"]) {
     step = "ignoring a late reply after " + action;
@@ -83,20 +83,26 @@ async function checkLateReplies() {
   await page.locator("#saved-file").selectOption("sales.csv");
   await button(page, "Add to goal").click();
   await expect(page.locator("#goal")).toHaveValue("Verify the payments @sales.csv");
-  await page.getByLabel(/verify the total independently/).check();
   await page.locator("#agent").selectOption("independent");
   await button(page, "Start request").click();
   const invitation = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
-  assert.match(invitation.payload.context.format, /Total:/);
+  assert.equal(invitation.payload.context.format, undefined);
   const [fileRef] = invitation.payload.context.files;
   assert.equal(fileRef.name, "sales.csv");
   assert.match(fileRef.sha256, /^[a-f0-9]{64}$/);
   await board.post({ kind: "agent-response", turn: invitation.payload.turn, instance,
-    answer: { report: "Payments\nTotal: 4.00", instruction: "Please review." } });
+    answer: { delegate: "table", report: "Payments\nTotal: 4.00", instruction: "Please review." } });
   const item = page.locator("article").filter({ hasText: "Verify the payments" });
   const warning = "Totals differ. The draft says 4.00. The table adds up to 3.10.";
-  await expect(item.locator(".note").filter({ hasText: warning })).toBeVisible({ timeout });
+  const pending = page.locator("#pending-items").filter({ hasText: "Verify the payments" });
+  await expect(pending.locator(".note").filter({ hasText: warning })).toBeVisible({ timeout });
+  await expect(pending.getByText(/I’ve asked the table checker/)).toBeVisible();
+  const task = (await snapshot()).workspace.jobs.find(job => job.goal === "Verify the payments @sales.csv");
+  assert.equal(task.reports.length, 0);
+  assert.equal((await board.browse({ kind: "result", task: task.goal })).entries.length, 0);
   await restart();
+  await button(pending, "Send both totals to review").click();
+  await expect(item.locator(".note").filter({ hasText: warning })).toBeVisible({ timeout });
   await item.getByText("Read report · version 1").click({ timeout });
   await expect(item.locator("pre")).toContainText(warning);
   await expect(item.locator("pre")).toContainText("Repeated labels: 1");
@@ -114,10 +120,23 @@ async function checkLateReplies() {
   assert.deepEqual(revision.payload.context.files, [fileRef]);
   assert.equal(revision.payload.context.previousReport, "Payments\nTotal: 4.00");
   await board.post({ kind: "agent-response", turn: revision.payload.turn, instance,
+    answer: { report: "Payments\nTotal: 3.50", instruction: "Check again." } });
+  await page.bringToFront();
+  await expect(item.getByLabel("Correction for the writer")).toBeVisible({ timeout });
+  await restart();
+  await item.getByLabel("Correction for the writer").fill("Include all three rows.");
+  await button(item, "Ask for a correction").click();
+  const correction = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
+  assert.equal(correction.payload.context.previousReport, "Payments\nTotal: 3.50");
+  assert.equal(correction.payload.context.feedback, "Include all three rows.");
+  assert.match(correction.payload.context.conversation.at(-2).message, /3.50/);
+  await board.post({ kind: "agent-response", turn: correction.payload.turn, instance,
     answer: { report: "Payments\nTotal: 3.10", instruction: "Please check the correction." } });
   await page.bringToFront();
   await expect(item.locator(".note").filter({ hasText: "Totals agree at 3.10" })).toBeVisible({ timeout });
-  await expect(item.locator(".note").filter({ hasText: warning })).toHaveCount(0);
+  await expect(item.locator(".note").filter({ hasText: warning })).toBeHidden();
+  await expect(item.locator(".note").filter({ hasText: "Include all three rows." })).toBeVisible();
+  await expect(item.getByLabel("Correction for the writer")).toHaveCount(0);
   await expect(item.locator("pre").first()).toContainText(warning);
 }
 try {
@@ -267,6 +286,18 @@ try {
     await pasted.getByText("Read report · version 1").click({ timeout });
     await expect(pasted.locator("pre")).toContainText("Clipboard notes");
     await expect(pasted.locator("pre")).toContainText("Offline mode cannot interpret images.");
+    step = "correcting a first draft before publication";
+    await page.locator("#new-request summary").click();
+    await page.locator("#goal").fill("Summarise @sales.csv\nTotal: 4.00");
+    await page.locator("#agent").selectOption("writer");
+    await button(page, "Start request").click();
+    await page.getByLabel("Correction for the writer").fill("Total: 3.10", { timeout });
+    await button(page, "Ask for a correction").click();
+    const corrected = page.locator("article").filter({ hasText: "Summarise @sales.csv" });
+    await expect(corrected.locator(".note").filter({ hasText: "Totals agree at 3.10" })).toBeVisible({ timeout });
+    await corrected.getByText("Read report · version 1").click();
+    await expect(corrected.locator("pre")).not.toContainText("Total: 4.00");
+    await expect(corrected.locator("pre")).toContainText("Total: 3.10");
     await checkLateReplies();
   }
   console.log("Workspace retained the question, invitation, report and completed handoff across restarts.");
