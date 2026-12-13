@@ -142,7 +142,7 @@ node examples/linda-report-agent.mjs request 'Check that the report matches the 
 
 In the approver terminal, read `/run` with the approver credential. Copy the `reviewRequest` instruction and follow the `delegate` offer with that instruction. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. The complete link grants access to that duty for one hour.
 
-The participant opens the page, inspects the report, and chooses a response. The page displays the SHA-256 fingerprint and downloads only bytes that match it. The page displays a receipt after the response.
+The participant opens the page, inspects the report, and chooses a response. The page displays the SHA-256 fingerprint and downloads only bytes that match it. The page displays a receipt after the response. Repeating the same action with the same idempotency key and inputs returns the saved decision while the duty token is valid. HTTP 202 means its board entry is still pending. After publication, HTTP 200 includes the `acceptanceEntryId` for confirmation or the `eventEntryId` for another duty response. Use the operator’s Retry or Sync activity offer to finish a pending publication.
 
 | Response | What happens next |
 | --- | --- |

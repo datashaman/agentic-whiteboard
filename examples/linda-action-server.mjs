@@ -33,9 +33,19 @@ async function readInputs(request, fields) {
   return { body };
 }
 
+export function lockCoordinator(db) {
+  try {
+    // Hold the database lock through network requests and release it when the process exits.
+    db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT");
+  } catch (error) {
+    if (error.errcode === 5) throw new Error("Another process has the coordinator database open.");
+    throw error;
+  }
+}
+
 export async function serveLindaActions(db, {
   onDelegate,
-  boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current, prepare, apply, publish, report,
+  boardToken, requester, port, definitions, delegatedAction, dutyAlternatives = [], current, prepare, apply, publish, publication, report,
 }) {
   const operator = process.env.LINDA_OPERATOR_TOKEN ?? "";
   const approver = process.env.LINDA_APPROVER_TOKEN ?? "";
@@ -108,7 +118,10 @@ export async function serveLindaActions(db, {
   function issueDuty(roundId, instruction) {
     const secret = randomBytes(32).toString("base64url");
     const href = "/run/" + roundId + "/" + delegatedAction;
-    const expires = Date.now() + 60 * 60 * 1000;
+    const now = Date.now();
+    const expires = now + 60 * 60 * 1000;
+    db.prepare("DELETE FROM linda_action_receipts WHERE digest IN (SELECT digest FROM linda_duties WHERE expires <= ?)").run(now);
+    db.prepare("DELETE FROM linda_duties WHERE expires <= ?").run(now);
     db.prepare("DELETE FROM linda_duties WHERE href = ? AND used = 0").run(href);
     db.prepare("INSERT INTO linda_duties (digest, id, href, instruction, expires) VALUES (?, ?, ?, ?, ?)")
       .run(digest(secret), randomUUID(), href, instruction, expires);
@@ -224,9 +237,13 @@ export async function serveLindaActions(db, {
         }
       }
       const result = actor.duty ? {} : view(actor);
-      if (outcome.receipt) result.receipt = outcome.receipt;
-      if (failure && !actor.duty) result.error = "The coordinator could not finish. Check the available actions.";
-      return json(failure ? (actor.duty ? 202 : 502) : 200, result);
+      if (outcome.receipt) {
+        const entries = definition.publish ? publication(outcome.receipt) : {};
+        result.receipt = { ...outcome.receipt, ...entries };
+        return json(entries ? 200 : 202, result);
+      }
+      if (failure) result.error = "The coordinator could not finish. Check the available actions.";
+      return json(failure ? 502 : 200, result);
     } catch (error) {
       console.error(error.message);
       if (response.headersSent) return response.destroy();

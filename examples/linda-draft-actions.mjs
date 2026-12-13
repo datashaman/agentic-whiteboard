@@ -59,7 +59,13 @@ export function serveDraftActions(db, boardToken, port, finishDraft) {
     return { revisionEntryId, nextRoundId };
   }
 
+  function publication({ nextRoundId }) {
+    const run = readRun.get();
+    // A newer round can only have started after the requested round finished.
+    if (run.request_id !== nextRoundId || run.result_id) return {};
+  }
+
   return serveLindaActions(db, {
-    boardToken, port, definitions, delegatedAction: "approve", current, apply, publish: () => finishDraft(readRun.get()),
+    boardToken, port, definitions, delegatedAction: "approve", current, apply, publication, publish: () => finishDraft(readRun.get()),
   });
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { lockCoordinator } from "./linda-action-server.mjs";
 import { Whiteboard } from "../shared/whiteboard.mjs";
 import { serveFileControls } from "./linda-file-controls.mjs";
 
@@ -21,6 +22,7 @@ try {
   await (await open(path, "a", 0o600)).close();
   const db = new DatabaseSync(path);
   try {
+    lockCoordinator(db);
     const owner = createHash("sha256").update(boardToken).digest("hex");
     await serveFileControls(db, board, boardToken, owner, sourceId, Number(port));
   } finally {

@@ -33,7 +33,6 @@ function resultReport(entry) {
 export async function serveFileControls(db, board, boardToken, owner, sourceId, port) {
   const requester = process.env.LINDA_REQUESTER_TOKEN;
   db.exec(`
-    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS file_acceptance (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), id TEXT NOT NULL, board TEXT NOT NULL,
       owner TEXT NOT NULL, source_id TEXT NOT NULL, task TEXT NOT NULL, report TEXT NOT NULL,
@@ -82,6 +81,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
 
   const reviewRequest = db.prepare("SELECT instruction FROM file_review_request WHERE id = ?");
   const clearDisposition = () => db.exec("UPDATE file_controls SET disposition = NULL WHERE singleton = 1");
+  const eventEntry = db.prepare("SELECT board_entry_id FROM file_control_events WHERE id = ?");
   const outstandingEvent = db.prepare("SELECT id, payload FROM file_control_events WHERE board_entry_id IS NULL ORDER BY rowid LIMIT 1");
   const pending = (run, state) => (run.confirmation && !run.acceptance_id) || (state.handoff_requested && !state.handoff_entry_id);
 
@@ -202,6 +202,19 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     return { ...receipt, eventId };
   }
 
+  function publication(receipt) {
+    if (receipt.eventId) {
+      const entryId = eventEntry.get(receipt.eventId)?.board_entry_id;
+      return entryId ? { eventEntryId: entryId } : undefined;
+    }
+    if (receipt.action === "confirm") {
+      const run = readRun.get();
+      return run.id === receipt.roundId && run.acceptance_id ? { acceptanceEntryId: run.acceptance_id } : undefined;
+    }
+    const state = readControls.get();
+    return state.handoff_entry_id ? { handoffEntryId: state.handoff_entry_id } : undefined;
+  }
+
   async function publish(action) {
     try {
       if (action === "sync-activity") return;
@@ -234,7 +247,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
 
   return serveLindaActions(db, {
-    boardToken, requester, port, current, prepare, apply, publish, report, delegatedAction: "confirm",
+    boardToken, requester, port, current, prepare, apply, publish, publication, report, delegatedAction: "confirm",
     dutyAlternatives: ["decline", "request-changes", "raise-concern"],
     definitions: { ...controls, "replace-report": decision(requester ? "requester" : "approver", [field("entryId", true)], { prepare: true }) },
     onDelegate: clearDisposition,

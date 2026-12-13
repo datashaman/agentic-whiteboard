@@ -100,7 +100,7 @@ BOARD_TOKEN='<Coordinator token>' node examples/linda-draft-coordinator.mjs draf
 
 The coordinator prints the result entry ID. If it stops during the run, repeat the command with the same database path, board URL, and token. The coordinator saves each outgoing payload and the identity it uses for retries in its own SQLite database before sending a request. It can recover a Take whose reply was lost and retry a result Post without making a duplicate. Use a new database file for a new draft.
 
-This example processes one draft per database file. Keep the queued `revise-draft` job available for the coordinator. It posts revisions with the action `review-draft-as-coordinator` and takes them by entry ID. The standalone reviewer listens for `review-draft` jobs. Rounds saved by an older coordinator replay their original action so the board can recognize previously submitted requests. A process supervisor can restart the coordinator after a crash.
+This example processes one draft per database file. Keep the queued `revise-draft` job available for the coordinator. It posts revisions with the action `review-draft-as-coordinator` and takes them by entry ID. The standalone reviewer listens for `review-draft` jobs. Rounds saved by an older coordinator replay their original action so the board can recognize previously submitted requests. Each coordinator database belongs to one running process. Stop the API before running the CLI on the same file. SQLite releases the lock on exit, so a supervisor can restart a crashed coordinator.
 
 ### Follow the coordinator’s actions
 
@@ -133,11 +133,11 @@ curl --fail-with-body -X POST -H "Authorization: Bearer $LINDA_ACTION_TOKEN" \
   "http://127.0.0.1:8081$action_path"
 ```
 
-If the reply is lost, repeat the same request with the same key and body. The response includes the original `receipt` and the current run. The receipt for Request changes identifies the round it created. An old URL with a fresh key gives HTTP 409 when the action is no longer available. Calling an action assigned to the other role gives HTTP 403.
+If the reply is lost, repeat the same request with the same key and body. The response includes the saved `receipt` and the current run. The receipt for Request changes identifies the round it created. HTTP 202 means the decision is saved and the new round still needs publication. Use the operator’s Retry offer to finish the round, then replay the decision request for HTTP 200. An old URL with a fresh key gives HTTP 409 when the action is no longer available. Calling an action assigned to the other role gives HTTP 403.
 
 ### Delegate one duty
 
-Use the approver credential to follow the `delegate` offer. Send an `instruction` string describing what the participant should check. The response contains a token, a duty `href`, and an expiration time one hour from issuance. Issuing a replacement cancels the previous unused token for the same action.
+Use the approver credential to follow the `delegate` offer. Send an `instruction` string describing what the participant should check. The response contains a token, a duty `href`, and an expiration time one hour from issuance. Issuing a replacement cancels the previous unused token for the same action. Issuing a duty also clears expired tokens and their replay receipts. The coordinator retains decisions and role receipts.
 
 Share the duty URL and token with the participant through a private channel, and provide any material they need to inspect separately. They send the token as `Authorization: Bearer …` when reading the duty and when choosing one of its advertised responses. The token grants access only to that duty. After a response, a repeat with the same idempotency key can still return the original receipt before the token expires.
 

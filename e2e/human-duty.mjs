@@ -60,10 +60,10 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     }
   }
 
-  async function call(path, token, status, { method = "GET", body } = {}) {
+  async function call(path, token, status, { method = "GET", body, key = randomUUID() } = {}) {
     const response = await fetch(new URL(path, address), {
       method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(5_000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "Idempotency-Key": key },
     });
     const data = await response.json();
     assert.equal(response.status, status, JSON.stringify(data));
@@ -77,7 +77,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     error => error.status === 1 && error.stdout === "" && message.test(error.stderr));
   const offer = (state, name) => state.actions.find(action => action.action === name);
   const get = token => call("/run", token, 200);
-  const act = (action, token, body, status = 200) => call(action.href, token, status, { method: action.method, body });
+  const act = (action, token, body, status = 200, key) => call(action.href, token, status, { method: action.method, body, key });
 
   const instruction = "Check that the report matches the quarterly draft.";
   const invite = async () => act(offer(await get(approver), "delegate"), approver, { instruction }, 201);
@@ -213,7 +213,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
       assert.equal((await get(operator)).holdReason, "Wait for the release window.");
       await act(offer(heldAgain, "resume"), operator, { reason: "The release window is open." });
       await writeFile(path, "changed after approval");
-      await act(offer(await get(requester), "continue"), requester, {}, 502);
+      await act(offer(await get(requester), "continue"), requester, {}, 202);
       assert.equal((await board.browse({ kind: "handoff-ready" })).entries.length, 0);
       await writeFile(path, replacementText);
       await act(offer(await get(operator), "retry"), operator, {});
@@ -274,14 +274,18 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     assert.ok((await board.history()).events.some(event => event.entry.payload.action === "decline" &&
       event.entry.payload.sourceEntryId === raceReport.id));
     const continueOffer = offer(await get(requester), "continue");
-    const continuing = act(continueOffer, requester, {});
+    const key = randomUUID();
+    const continuing = act(continueOffer, requester, {}, 200, key);
     try {
       await expect.poll(async () => (await board.browse({
         kind: "handoff-ready", sourceEntryId: accepted.acceptanceEntryId,
       })).entries.length).toBe(1);
       const stopping = await get(operator);
       assert.equal(stopping.handoff, "outcome-unknown");
-      const stopped = await act(offer(stopping, "stop"), operator, { reason: "Hold all further work." });
+      const pending = await act(continueOffer, requester, {}, 202, key);
+      assert.equal(pending.receipt.handoffEntryId, undefined);
+      const stopped = await act(offer(stopping, "stop"), operator, { reason: "Hold all further work." }, 202);
+      assert.equal(stopped.receipt.eventEntryId, undefined);
       assert.equal(stopped.status, "stopped");
       assert.equal(stopped.handoff, "outcome-unknown");
     } finally {
@@ -291,6 +295,7 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
     const stopped = await get(operator);
     assert.equal(stopped.status, "stopped");
     assert.equal(stopped.handoff, "published");
+    assert.equal((await act(continueOffer, requester, {}, 200, key)).receipt.handoffEntryId, stopped.handoffEntryId);
     await act(continueOffer, requester, {}, 409);
   }, raceReport.id, join(scratch, "in-flight-duty.db"), ["--import", "data:text/javascript," + encodeURIComponent(delayReply)]);
   const failed = join(scratch, "first-send");
@@ -313,10 +318,10 @@ export async function testHumanDuty({ cli, origin, scratch, env, artifacts }) {
   `;
   await withCoordinator("0", async () => {
     const accepted = await act(offer(await get(approver), "confirm"), approver, {});
-    const sending = act(offer(await get(requester), "continue"), requester, {}, 502);
+    const sending = act(offer(await get(requester), "continue"), requester, {}, 202);
     try {
       await expect.poll(() => readFile(failed).then(() => true, () => false)).toBe(true);
-      await act(offer(await get(operator), "stop"), operator, { reason: "Cancel delivery." });
+      await act(offer(await get(operator), "stop"), operator, { reason: "Cancel delivery." }, 202);
     } finally {
       await writeFile(failed + ".release", "");
       await sending;
