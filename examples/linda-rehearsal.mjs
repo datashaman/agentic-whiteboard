@@ -11,14 +11,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Whiteboard } from "../shared/whiteboard.mjs";
 import { openAIReport } from "./openai-report.mjs";
+import { verifiedReport } from "./linda-report.mjs";
 import { writeReport } from "./linda-report-worker.mjs";
 import { requesterClient } from "./linda-requester.mjs";
 import { exitBeforeReply } from "./linda-interrupt.mjs";
 
 const [file, ...extra] = process.argv.slice(2);
 const live = extra[0] === "--live";
-if (!file || extra.length > 1 || (extra.length && !live)) {
-  console.error("Usage: node examples/linda-rehearsal.mjs dist/whiteboard-linda [--live]");
+const oversight = extra[0] === "--oversight";
+if (!file || extra.length > 1 || (extra.length && !live && !oversight)) {
+  console.error("Usage: node examples/linda-rehearsal.mjs dist/whiteboard-linda [--live | --oversight]");
   process.exit(1);
 }
 const binary = resolve(file);
@@ -93,10 +95,11 @@ async function rehearse() {
   const worker = { boardURL: board.url, boardToken: agent, taskId: task.id, generate, signal: interrupted.signal };
   const { entry: source, instruction } = await writeReport(worker);
   const operator = secret(), approver = secret(), requester = secret();
+  const monitor = oversight ? secret() : undefined;
   const start = (port, preload = []) => launch(process.execPath,
     [...preload, example("file-acceptance"), "run.db", source.id, port], {
       ...env, BOARD_URL: board.url, BOARD_TOKEN: coordinator, LINDA_OPERATOR_TOKEN: operator,
-      LINDA_APPROVER_TOKEN: approver, LINDA_REQUESTER_TOKEN: requester,
+      LINDA_OBSERVER_TOKEN: monitor, LINDA_APPROVER_TOKEN: approver, LINDA_REQUESTER_TOKEN: requester,
     });
   const first = start("0", exitBeforeReply("/entries", "handoff-ready"));
   const run = await address(first);
@@ -111,7 +114,8 @@ async function rehearse() {
   console.log("Choose Prepare my review, then Open review.");
   console.log("Check the total in the report. If it adds up, choose Looks good. Ctrl+C ends the rehearsal.");
 
-  console.log(live ? "Live mode sends review feedback to OpenAI. Use sample data only. Up to three revisions." :
+  console.log(oversight ? "Confirm the first report to let an independent checker inspect it before handoff." :
+    live ? "Live mode sends review feedback to OpenAI. Use sample data only. Up to three revisions." :
     "To try a revision, request changes and ask to see the calculation. The sample agent can add it once.");
   let revisions = live ? 3 : 1;
 
@@ -146,7 +150,22 @@ async function rehearse() {
     }
   }
 
-  const accepted = await waitFor("accepted");
+  let accepted = await waitFor("accepted");
+  if (accepted && oversight) {
+    // This checker has separate read access to the sample board.
+    const checker = requesterClient(run.origin, monitor);
+    const snapshot = await checker.read();
+    const result = await new Whiteboard(board.url, observer).entry(snapshot.sourceEntryId);
+    const bytes = await verifiedReport({ uri: result.payload.report.uri, sha256: snapshot.sha256 }, board.url, observer, {});
+    if (!bytes.toString().includes("Calculation:")) {
+      await checker.act(snapshot, "challenge", {
+        reason: "The report omits the calculation.",
+        evidence: "The report lists 12, 18 and 30 but has no calculation line.",
+      });
+      console.log("An independent checker suspended handoff. Under Needs attention, choose Ask for a revision and request the calculation, dismiss the objection, or uphold it to stop.");
+      accepted = await waitFor("accepted");
+    }
+  }
   if (!accepted) return;
   const exit = once(first, "exit", { signal: AbortSignal.timeout(20_000) });
   // Only the rehearsal child has the interruption installed. A lost reply is expected here.

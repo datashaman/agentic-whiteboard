@@ -23,7 +23,7 @@ export function requesterClient(address, token) {
     if (!offer) throw new Error("The coordinator does not offer " + action + " while the run is " + state.status + ".");
     return call(offer.href, {
       method: offer.method, body: JSON.stringify(input),
-      headers: { "Content-Type": "application/json", "Idempotency-Key": action + ":" + (state.terms?.id ?? state.roundId) },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": action + ":" + (state.objection?.id ?? state.terms?.id ?? state.roundId) },
     });
   }
   return { read, act };
