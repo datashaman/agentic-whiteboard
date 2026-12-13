@@ -19,8 +19,6 @@ const explanations = {
   "decline-duty": "Your reason is optional and stays private.",
   delegate: "Create a private, one-use link for yourself or another reviewer. A new link replaces the previous invitation for this duty.",
   "escalate-duty": "This pauses the run and shares your reason with the operator.",
-  retry: "Retry asks the coordinator to reconcile or finish the pending work.",
-  "sync-activity": "Sync Activity publishes the recorded interventions to the board.",
   stop: "Stopping blocks future work on this run. A handoff already in progress may still complete.",
 };
 const dutyStates = {
@@ -84,8 +82,10 @@ function card(run, labels, state, kind) {
   if (run.reviewRequest) article.append(node("p", run.reviewRequest, "note"));
   const details = node("dl", null, "facts");
   const fact = (label, value) => {
-    if (value) details.append(node("dt", label), node("dd"));
-    if (value) details.lastChild.append(value);
+    if (!value) return;
+    const description = node("dd");
+    description.append(value);
+    details.append(node("dt", label), description);
   };
   if (kind !== "duty") fact("Run state", runStates[run.status]);
   for (const [title, id] of [["Source entry", run.sourceEntryId], ["Acceptance entry", run.acceptanceEntryId],
@@ -121,7 +121,7 @@ function card(run, labels, state, kind) {
   const controls = node("div", null, "controls");
   for (const offer of run.actions ?? []) {
     const { action, href, method, inputs } = offer;
-    if (!Object.hasOwn(labels, action) || method !== "POST" || !Array.isArray(inputs) ||
+    if (!Object.hasOwn(labels, action) || method !== "POST" || !Array.isArray(inputs) || typeof href !== "string" ||
         !/^\/inbox\/\d+\/run\/[\da-f-]+\/[a-z-]+$/.test(href) || !href.endsWith("/" + action)) continue;
     const button = node("button", labels[action],
       action === "accept-duty" || action === "retry" ? "primary" : action === "stop" ? "danger" : "");
@@ -162,29 +162,30 @@ function start(text) {
 async function refresh(outcome) {
   const keepFocus = document.activeElement === refreshButton;
   if (!busy) start("Refreshing inbox…");
+  let refreshError = "Could not load the inbox. Refresh to try again.";
   try {
     const response = await call("/inbox");
-    if ([401, 403].includes(response.status)) throw new Error("Open the original inbox link to connect.");
-    if (!response.ok) throw new Error("Could not load the inbox. Refresh to try again.");
+    if ([401, 403].includes(response.status)) refreshError = "Open the original inbox link to connect.";
+    if (!response.ok) throw new Error(refreshError);
     const { runs } = await response.json();
     render(runs);
     message(outcome?.text ?? "Inbox up to date.", outcome?.error);
-  } catch (error) {
+  } catch {
     get("queues").hidden = true;
     get("unavailable").hidden = true;
-    message((outcome ? outcome.text + " " : "") + (error instanceof TypeError
-      ? "Could not load the inbox. Refresh to try again." : error.message), true);
+    message((outcome ? outcome.text + " " : "") + refreshError, true);
   } finally {
     busy = false;
     refreshButton.disabled = false;
     if (keepFocus) refreshButton.focus();
+    else if (outcome && document.activeElement === document.body) get("status").focus();
   }
 }
 
 function choose(choice) {
   if (busy) return;
   const { run, offer, label } = choice;
-  if (!offer.inputs.length && !explanations[offer.action]) {
+  if (!offer.inputs.length && offer.action !== "stop") {
     void submit(choice, {});
     return;
   }
