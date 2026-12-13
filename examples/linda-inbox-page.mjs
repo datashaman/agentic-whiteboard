@@ -259,6 +259,10 @@ function card(run, labels, state, kind) {
   return item;
 }
 
+function fileLocation(file) {
+  return file.uri ? "Shared on board" : file.uploading ? "Board copy unconfirmed" : "Workspace only";
+}
+
 function previewButton(file) {
   const button = node("button", "Preview @" + file.name);
   button.type = "button";
@@ -268,7 +272,7 @@ function previewButton(file) {
 
 async function preview(file) {
   get("file-title").textContent = "@" + file.name;
-  get("file-digest").textContent = file.size + " bytes · SHA-256 " + file.sha256;
+  get("file-digest").textContent = fileLocation(file) + " · " + file.size + " bytes · SHA-256 " + file.sha256;
   const content = get("file-content");
   const picture = get("file-image");
   picture.hidden = true;
@@ -308,7 +312,7 @@ function library(files) {
   const select = get("saved-file");
   const current = select.value;
   get("library").hidden = !files.length;
-  select.replaceChildren(...files.map(file => new Option("@" + file.name + " · " + file.size + " bytes", file.name)));
+  select.replaceChildren(...files.map(file => new Option("@" + file.name + " · " + fileLocation(file) + " · " + file.size + " bytes", file.name)));
   if (files.some(file => file.name === current)) select.value = current;
   get("preview-file").onclick = () => preview(files[select.selectedIndex]);
   get("insert-file").onclick = () => {
@@ -426,6 +430,12 @@ function permissionPanel(job) {
     panel.append(node("strong", "May I share this with " + label + " to " + purpose + "?"));
     panel.append(node("p", "This includes your goal, source text, answers, earlier draft and feedback when available."));
     if (job.files?.length) panel.append(node("p", "Files and their contents · " + job.files.map(file => "@" + file.name).join(", ")));
+    if (job.permission.key !== "openai") {
+      panel.append(node("p", "This worker receives the request through the shared board. All board readers can read the invitation and reply."));
+      if (job.files?.some(file => !file.uri)) {
+        panel.append(node("strong", "Allowing this creates a lasting copy of the listed files for all board readers. Revoking permission cannot remove it."));
+      }
+    }
     panel.append(node("p", "Request access covers later answers and revisions with this recipient. You can revoke it.", "hint"));
     choice("once", "Allow once");
     choice("request", "Allow for this request");
@@ -566,7 +576,7 @@ function render(snapshot) {
     updateChoices();
     get("mode").textContent = (workspace.live ? "The live report agent asks before sending to OpenAI. " :
       "The offline report agent collects notes and cannot read images. ") +
-      "Connected workers require consent. Anyone with board read access can already read board files and entries.";
+      "Connected workers require consent. Board readers see the goal and published reports, which may include source text.";
     const cancelled = workspace.jobs.filter(job => job.hold === "cancelled");
     get("cancelled").hidden = !cancelled.length;
     get("cancelled-items").replaceChildren(...cancelled.map(job => pendingCard(job, workspace.agents)));

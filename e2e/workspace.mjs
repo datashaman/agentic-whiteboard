@@ -50,6 +50,12 @@ async function checkLateReplies() {
   const snapshot = () => fetch(link.origin + "/inbox", { headers }).then(response => response.json());
   const submit = body => fetch(link.origin + "/work", { method: "POST", headers, body: JSON.stringify(body) });
   const board = new Whiteboard((await snapshot()).runs[0].boardUrl, token);
+  const inventory = async () => {
+    const response = await fetch(new URL("/files/work", board.url), { headers: { Authorization: "Bearer " + token } });
+    assert.equal(response.status, 200);
+    return (await response.json()).filter(name => name.endsWith(".csv") || name.endsWith(".png"));
+  };
+  assert.deepEqual(await inventory(), []);
   const instance = crypto.randomUUID();
   await board.post({ kind: "agent-available", agent: "independent", instance, capability: "report",
     name: "Independent writer", description: "Writes sample reports." }, { expiresAt: new Date(Date.now() + 120_000).toISOString() });
@@ -98,11 +104,19 @@ async function checkLateReplies() {
   await page.locator("#agent").selectOption("independent");
   await button(page, "Start request").click();
   await expect(page.locator(".permission").filter({ hasText: "@sales.csv" })).toBeVisible({ timeout });
+  await expect(page.getByText(/lasting copy/)).toBeVisible();
+  await button(page, "Don’t share").click();
+  await expect(button(page, "Reconsider")).toBeVisible();
+  assert.deepEqual(await inventory(), []);
+  await button(page, "Reconsider").click();
   await button(page, "Allow for this request").click();
   const invitation = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
   assert.equal(invitation.payload.context.format, undefined);
   const [fileRef] = invitation.payload.context.files;
   assert.equal(fileRef.name, "sales.csv");
+  assert.deepEqual(await inventory(), [new URL(fileRef.uri).pathname.split("/").at(-1)]);
+  const source = await fetch(fileRef.uri, { headers: { Authorization: "Bearer " + token } });
+  assert.match(await source.text(), /Alice,2.15/);
   assert.match(fileRef.sha256, /^[a-f0-9]{64}$/);
   await board.post({ kind: "agent-response", turn: invitation.payload.turn, instance,
     answer: { delegate: "table", report: "Payments\nTotal: 4.00", instruction: "Please review." } });
@@ -138,6 +152,7 @@ async function checkLateReplies() {
   await button(item, "Allow once").click();
   const revision = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
   assert.deepEqual(revision.payload.context.files, [fileRef]);
+  assert.equal((await inventory()).length, 1);
   assert.equal(revision.payload.context.previousReport, "Payments\nTotal: 4.00");
   await board.post({ kind: "agent-response", turn: revision.payload.turn, instance,
     answer: { report: "Payments\nTotal: 3.50", instruction: "Check again." } });
