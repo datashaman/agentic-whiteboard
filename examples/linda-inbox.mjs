@@ -46,11 +46,12 @@ function recovery(run) {
   return null;
 }
 
-function call(source, path, body, key) {
+function call(source, path, body, key, expires) {
   return fetch(source.origin + path, {
     method: body ? "POST" : "GET", body, redirect: "error", signal: AbortSignal.timeout(10_000),
     headers: { Authorization: "Bearer " + source.token, "Content-Type": "application/json",
-      ...(key && { "Idempotency-Key": key }) },
+      ...(key && { "Idempotency-Key": key }),
+      ...(expires && { "If-Delegation-Expires": expires }) },
   });
 }
 
@@ -62,7 +63,7 @@ async function inspect(source, index) {
     const run = await response.json();
     if (typeof run.status !== "string" || !Array.isArray(run.actions)) throw new Error();
     const reason = role === "operator" ? recovery(run) : null;
-    if (role === "operator" ? !reason : !run.reviewRequest || run.status !== "awaiting-confirmation") return null;
+    if (role === "operator" ? !reason : !run.reviewRequest || (run.status !== "awaiting-confirmation" && !run.thread?.length)) return null;
     const actions = run.actions.filter(({ action, href, method }) =>
       allowed[role].includes(action) && method === "POST" &&
       /^\/run\/[a-f0-9-]+\/[a-z-]+$/.test(href) && href.endsWith("/" + action)
@@ -118,7 +119,8 @@ async function start() {
       if (run?.unavailable) return json(503, { error: "Coordinator unavailable. Refresh before acting." });
       const offer = run?.actions.find(item => item.href === request.url);
       if (!offer) return json(409, { error: "That action is no longer available. Refresh the inbox." });
-      const result = await call(source, match[2], Buffer.concat(chunks), request.headers["idempotency-key"]);
+      const result = await call(source, match[2], Buffer.concat(chunks), request.headers["idempotency-key"],
+        request.headers["if-delegation-expires"]);
       const data = await result.json();
       if (!result.ok) return json(result.status, { error: data.error });
       if (offer.action === "delegate") {

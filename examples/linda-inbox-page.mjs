@@ -1,12 +1,22 @@
 const get = id => document.getElementById(id);
-const token = location.hash.slice(1);
+const sessionKey = "linda-inbox";
+let token = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
+try {
+  if (!token && performance.getEntriesByType("navigation")[0]?.type === "reload") {
+    token = sessionStorage.getItem(sessionKey) ?? "";
+  } else {
+    sessionStorage.removeItem(sessionKey);
+  }
+} catch {
+  // Private browsing may restrict storage. The original link still works.
+}
 
 const duties = {
-  "accept-duty": "Accept responsibility",
-  "decline-duty": "Decline duty",
-  delegate: "Delegate review",
-  "escalate-duty": "Escalate to operator",
+  "accept-duty": "I’ll review it later",
+  "decline-duty": "I can’t help",
+  delegate: "Ask someone else",
+  "escalate-duty": "Ask an operator to step in",
 };
 const recovery = {
   retry: "Retry",
@@ -16,13 +26,13 @@ const recovery = {
   stop: "Stop run",
 };
 const explanations = {
-  "decline-duty": "Your reason is optional and stays private.",
+  "decline-duty": "Someone else can take this on. Your reason is optional and stays private.",
   delegate: "Create a private, one-use link for yourself or another reviewer. A new link replaces the previous invitation for this duty.",
-  "escalate-duty": "This pauses the run and shares your reason with the operator.",
+  "escalate-duty": "This pauses work and shares your reason on the board for an operator to review.",
   stop: "Stopping blocks future work on this run. A handoff already in progress may still complete.",
 };
 const dutyStates = {
-  pending: "Awaiting response", accepted: "Responsibility accepted", delegated: "Delegated",
+  pending: "New request", accepted: "Review saved for later", delegated: "Awaiting a reply",
   declined: "Declined", escalated: "Escalated", expired: "Delegation expired",
 };
 const runStates = {
@@ -72,14 +82,67 @@ function boardActivity(run, entryId) {
   return link;
 }
 
+const turns = {
+  "request-review": "Report agent",
+  "accept-duty": "A reviewer took this on",
+  "request-changes": "Reviewer requested changes",
+  "replace-report": "Report agent · Revised report",
+  decline: "A reviewer declined",
+  "raise-concern": "Reviewer raised a concern",
+  pause: "Operator paused work",
+  resume: "Operator resumed work",
+  stop: "Operator stopped work",
+  confirm: "Reviewer confirmed the report",
+  continue: "Agent requested handoff",
+};
+
+function conversation(run) {
+  const thread = node("div", null, "thread");
+  const earlier = node("details");
+  earlier.append(node("summary", "Earlier replies"));
+  if (run.thread.length > 4) thread.append(earlier);
+  run.thread.forEach(({ action, at, message, sourceEntryId }, index) => {
+    const turn = node("div", null, "turn");
+    const heading = node("div", null, "turn-heading");
+    heading.append(node("strong", turns[action] ?? "Workflow update"));
+    if (at) {
+      const date = new Date(at);
+      const time = node("time", date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
+      time.dateTime = at;
+      heading.append(time);
+    }
+    turn.append(heading);
+    if (message) turn.append(node("p", message, "note"));
+    if (["request-review", "replace-report"].includes(action)) {
+      const link = boardActivity(run, sourceEntryId);
+      if (link) {
+        link.textContent = "Report entry " + sourceEntryId;
+        turn.append(link);
+      }
+    }
+    (index < run.thread.length - 4 ? earlier : thread).append(turn);
+  });
+  if (run.handoffEntryId) {
+    const link = boardActivity(run, run.handoffEntryId);
+    if (link) {
+      link.textContent = "View completed handoff";
+      thread.append(link);
+    }
+  }
+  return thread;
+}
+
 function card(run, labels, state, kind) {
   const item = node("li");
   const article = node("article", null, "card");
   const head = node("header");
   head.append(node("h3", run.name), node("span", state, "tag " + kind));
   article.append(head);
-  if (run.task) article.append(node("p", run.task, "hint"));
-  if (run.reviewRequest) article.append(node("p", run.reviewRequest, "note"));
+  const inspector = node("details");
+  inspector.append(node("summary", "Inspect run"));
+  if (run.task) inspector.append(node("p", run.task, "hint"));
+  if (run.thread?.length) article.append(conversation(run));
+  else if (run.reviewRequest) article.append(node("p", run.reviewRequest, "note"));
   const details = node("dl", null, "facts");
   const fact = (label, value) => {
     if (!value) return;
@@ -93,10 +156,12 @@ function card(run, labels, state, kind) {
     if (id) fact(title, boardActivity(run, id) ?? String(id));
   }
   if (run.activeDelegation?.expiresAt) fact("Link expires", new Date(run.activeDelegation.expiresAt).toLocaleString());
-  if (details.childElementCount) article.append(details);
+  if (details.childElementCount) inspector.append(details);
+  const activity = boardActivity(run);
+  if (activity && run.handoff !== "outcome-unknown") inspector.append(activity);
 
   if (run.handoff === "outcome-unknown") {
-    const summary = node("p", "The handoff started and its outcome is unknown. Check Activity for a handoff record before taking further action.", "hint");
+    const summary = node("p", "The handoff started. We don’t yet know whether the board received it. Check Activity for a handoff before retrying. A retry uses the same request so the board can recognise it.", "hint");
     const link = boardActivity(run);
     if (link) summary.append(" ", link);
     article.append(summary);
@@ -104,55 +169,122 @@ function card(run, labels, state, kind) {
   if (run.activityPending || run.actions?.some(action => action.action === "sync-activity")) {
     article.append(node("p", "An intervention is saved locally and still needs to be published to Activity.", "hint"));
   }
-  if (kind !== "duty" && (run.holdReason || run.changesReason)) {
+  if (!run.thread?.length && kind !== "duty" && (run.holdReason || run.changesReason)) {
     article.append(node("p", run.holdReason || run.changesReason, "note"));
   }
   if (kind !== "duty" && (run.dutyDisposition === "declined" || run.disposition === "declined")) {
-    article.append(node("p", "The reviewer declined the duty.", "hint"));
+    article.append(node("p", "The reviewer couldn’t take this on. An approver can ask someone else.", "hint"));
   }
   if (kind !== "duty" && run.dutyDisposition === "expired") {
     article.append(node("p", "The delegated review link has expired.", "hint"));
   }
-  if (kind === "duty" && run.dutyDisposition === "accepted") {
-    article.append(node("p", "Use Delegate review to create a private link so you or another reviewer can inspect and confirm the report.", "hint"));
+  if (kind === "duty") {
+    const story = {
+      pending: "An agent is waiting for your review. Opening the report won’t approve it.",
+      accepted: "You took this on. The agent will wait until someone confirms the report.",
+      delegated: "A private link is active until " + new Date(run.activeDelegation?.expiresAt).toLocaleString() + ". A new link cancels it.",
+      expired: "The link expired without a reply. You can review the report or invite someone else.",
+      declined: "The request is still open for another reviewer.",
+    };
+    article.append(node("p", story[run.dutyDisposition] ?? "The agent is waiting for a review.", "hint"));
   }
+  if (run.status === "paused") article.append(node("p", "Work is on hold until an operator resumes or stops it.", "hint"));
+  if (run.status === "changes-requested") article.append(node("p", "The agent needs to send a revised report.", "hint"));
+  if (run.status === "stopped") article.append(node("p", "Work has stopped. Anything already sent may still arrive.", "hint"));
   if (run.publishing) article.append(node("p", "The coordinator is publishing.", "hint"));
 
   const controls = node("div", null, "controls");
+  const more = node("details");
+  more.append(node("summary", "More options"));
+  const alternatives = node("div", null, "controls");
   for (const offer of run.actions ?? []) {
     const { action, href, method, inputs } = offer;
     if (!Object.hasOwn(labels, action) || method !== "POST" || !Array.isArray(inputs) || typeof href !== "string" ||
         !/^\/inbox\/\d+\/run\/[\da-f-]+\/[a-z-]+$/.test(href) || !href.endsWith("/" + action)) continue;
-    const button = node("button", labels[action],
-      action === "accept-duty" || action === "retry" ? "primary" : action === "stop" ? "danger" : "");
+    const primary = ["retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
+    const label = action === "delegate" && run.activeDelegation ? "Replace review link" : labels[action];
+    const button = node("button", label, primary ? "primary" : action === "stop" ? "danger" : "");
     button.type = "button";
-    button.onclick = () => choose({ run, offer, label: labels[action] });
-    controls.append(button);
+    button.onclick = () => choose({ run, offer, label });
+    (primary ? controls : alternatives).append(button);
+    if (action === "delegate" && !run.activeDelegation && inputs.length === 1 && inputs[0].name === "instruction") {
+      const review = node("button", "Prepare my review", "primary");
+      review.onclick = () => submit({ run, offer, label: review.textContent, personal: true }, { instruction: run.reviewRequest });
+      controls.append(review);
+    }
   }
   if (controls.childElementCount) article.append(controls);
-  else if (!run.publishing) article.append(node("p", "The coordinator offers no actions for this state.", "hint"));
+  if (alternatives.childElementCount) {
+    more.append(alternatives);
+    article.append(more);
+  }
+  article.append(inspector);
   item.append(article);
   return item;
 }
 
+let watching;
 function render(runs) {
+  // Approval and a coordinator restart can both precede a recovery offer.
+  watching = runs;
   const unavailable = [...new Set(runs.filter(run => run.unavailable).map(run => run.name))];
-  const human = runs.filter(run => !run.unavailable && run.role === "approver" && run.reviewRequest);
+  const reviews = runs.filter(run => !run.unavailable && run.role === "approver" && run.reviewRequest);
+  const human = reviews.filter(run => run.status === "awaiting-confirmation");
   const operators = runs.filter(run => !run.unavailable && run.role === "operator" && Object.hasOwn(recoveryStates, run.recovery));
+  const sameRun = (a, b) => a.name === b.name && a.roundId === b.roundId && a.status === b.status;
+  const following = reviews.filter(run => run.status !== "awaiting-confirmation" &&
+    !operators.some(operator => sameRun(operator, run)));
+  get("following").hidden = !following.length;
+  get("following-items").replaceChildren(...following.map(run => card(run, {}, runStates[run.status], "following")));
   const priority = Object.keys(recoveryStates);
   operators.sort((a, b) => priority.indexOf(a.recovery) - priority.indexOf(b.recovery));
   get("unavailable-list").replaceChildren(...unavailable.map(name => node("li", name)));
   get("unavailable").hidden = unavailable.length === 0;
   get("duty-items").replaceChildren(...human.map(run => card(run, duties, dutyStates[run.dutyDisposition] ?? "Review requested", "duty")));
-  get("recovery-items").replaceChildren(...operators.map(run => card(run, recovery, recoveryStates[run.recovery], run.recovery)));
+  get("recovery-items").replaceChildren(...operators.map(run => {
+    const review = reviews.find(item => sameRun(item, run));
+    return card({ ...run, thread: review?.thread }, recovery, recoveryStates[run.recovery], run.recovery);
+  }));
   for (const [queue, items] of [["duty", human], ["recovery", operators]]) {
     get(queue + "-empty").hidden = items.length > 0;
     get(queue + "-count").textContent = items.length;
   }
   get("queues").hidden = false;
+  get("human-duties").hidden = !human.length && (operators.length > 0 || following.length > 0);
+  get("operator-recovery").hidden = !operators.length;
+  for (const entry of Array.from(get("delegation-links").children)) {
+    const run = runs.find(run => run.name === entry.dataset.name && run.role === "approver");
+    if (!run?.unavailable && run?.activeDelegation?.expiresAt !== entry.dataset.expires) entry.remove();
+  }
+  get("delegation").hidden = !get("delegation-links").childElementCount;
+}
+
+// A late background read must never replace a newer response or interrupt a decision.
+async function checkReplies() {
+  const previous = watching;
+  const idle = () => previous && previous === watching && !busy && !document.hidden &&
+    !actionDialog.open;
+  if (!idle()) return;
+  try {
+    const response = await call("/inbox");
+    if (!response.ok) throw new Error();
+    const { runs } = await response.json();
+    if (!idle() || JSON.stringify(previous) === JSON.stringify(runs)) return;
+    if (get("queues").querySelector("details[open], :focus") || get("delegation").querySelector("input:focus")) {
+      message("New activity is waiting. Choose Refresh to see it.");
+      return;
+    }
+    render(runs);
+    message(runs.some(run => run.recovery === "uncertain")
+      ? "A handoff needs your attention. Check Activity before retrying."
+      : "Your inbox has new activity.");
+  } catch {
+    if (idle()) message("Couldn’t check for replies. Refresh to try again.", true);
+  }
 }
 
 function start(text) {
+  watching = undefined;
   busy = true;
   refreshButton.disabled = true;
   for (const button of get("queues").querySelectorAll("button")) button.disabled = true;
@@ -165,14 +297,21 @@ async function refresh(outcome) {
   let refreshError = "Could not load the inbox. Refresh to try again.";
   try {
     const response = await call("/inbox");
-    if ([401, 403].includes(response.status)) refreshError = "Open the original inbox link to connect.";
+    if ([401, 403].includes(response.status)) {
+      refreshError = "Open the original inbox link to connect.";
+      get("queues").hidden = true;
+      get("unavailable").hidden = true;
+      get("delegation").hidden = true;
+      try { sessionStorage.removeItem(sessionKey); } catch {}
+    }
     if (!response.ok) throw new Error(refreshError);
     const { runs } = await response.json();
     render(runs);
-    message(outcome?.text ?? "Inbox up to date.", outcome?.error);
+    try { sessionStorage.setItem(sessionKey, token); } catch {}
+    message(outcome?.text ?? "Updated at " + new Date().toLocaleTimeString(), outcome?.error);
   } catch {
-    get("queues").hidden = true;
-    get("unavailable").hidden = true;
+    // start() disabled the old offers. Keep their context until a fresh read succeeds.
+    if (!get("queues").hidden) refreshError = "Showing the last update. Refresh to reconnect before acting.";
     message((outcome ? outcome.text + " " : "") + refreshError, true);
   } finally {
     busy = false;
@@ -199,6 +338,7 @@ function choose(choice) {
     const title = node("label", (name === "instruction" ? "Instructions for the reviewer" : "Reason") + (required ? "" : " (optional)"));
     const input = node("textarea");
     input.name = name;
+    if (name === "instruction") input.value = run.reviewRequest;
     input.id = "action-input-" + index;
     input.rows = 3;
     input.maxLength = 4000;
@@ -225,9 +365,24 @@ function showDelegation(choice, data) {
   const previous = Array.from(container.children).find(entry => entry.dataset.offer === key);
   const entry = node("div", null, "delegation-entry");
   entry.dataset.offer = key;
+  entry.dataset.name = choice.run.name;
+  entry.dataset.expires = data.expiresAt;
   const expires = node("p", "Expires " + new Date(data.expiresAt).toLocaleString() + ".", "hint");
+  const open = node("a", "Open review");
+  open.href = link.href;
+  open.target = "_blank";
+  open.rel = "noreferrer";
+  entry.append(node("h3", choice.run.name), expires, open);
+  if (!choice.personal) appendSharing(entry, previous, link);
+  if (previous) previous.replaceWith(entry);
+  else container.append(entry);
+  get("delegation").hidden = false;
+}
+
+function appendSharing(entry, previous, link) {
+  const container = get("delegation-links");
   const value = node("input");
-  value.id = previous?.querySelector("input").id ?? (get("delegated-link") ? "delegated-link-" + crypto.randomUUID() : "delegated-link");
+  value.id = previous?.querySelector("input")?.id ?? (get("delegated-link") ? "delegated-link-" + crypto.randomUUID() : "delegated-link");
   value.readOnly = true;
   value.value = link.href;
   const label = node("label", "One-shot review link");
@@ -254,10 +409,7 @@ function showDelegation(choice, data) {
   };
   const controls = node("div", null, "controls");
   controls.append(copy, dismiss);
-  entry.append(node("h3", choice.run.name), expires, label, value, controls, result);
-  if (previous) previous.replaceWith(entry);
-  else container.append(entry);
-  get("delegation").hidden = false;
+  entry.append(label, value, controls, result);
 }
 
 async function submit(choice, body) {
@@ -268,7 +420,9 @@ async function submit(choice, body) {
   try {
     const response = await call(offer.href, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(offer.idempotencyKey && { "Idempotency-Key": crypto.randomUUID() }) },
+      headers: { "Content-Type": "application/json",
+        ...(offer.action === "delegate" && { "If-Delegation-Expires": choice.run.activeDelegation?.expiresAt ?? "none" }),
+        ...(offer.idempotencyKey && { "Idempotency-Key": crypto.randomUUID() }) },
       body: JSON.stringify(body),
     });
     if (response.status >= 500) throw new Error("The action outcome is uncertain.");
@@ -280,7 +434,14 @@ async function submit(choice, body) {
     } else if (response.status === 202) {
       outcome = { text: "Action saved. Publication is still pending." };
     } else {
-      outcome = { text: "Action completed." };
+      const replies = {
+        "accept-duty": "You can come back to this review later.",
+        "decline-duty": "You declined. Someone else can take this on.",
+        "escalate-duty": "Work is paused for an operator to review.",
+        pause: "Work is paused.", resume: "Work can continue.", stop: "Work has stopped.",
+        retry: "The retry finished.", "sync-activity": "Activity is up to date.",
+      };
+      outcome = { text: replies[offer.action] };
     }
   } catch {
     outcome = {
@@ -309,5 +470,11 @@ actionForm.onsubmit = event => {
 };
 refreshButton.onclick = () => void refresh();
 
-if (validToken) void refresh();
-else message("Open the original inbox link to connect.", true);
+if (validToken) {
+  void refresh();
+  async function poll() {
+    await checkReplies();
+    setTimeout(poll, 3000);
+  }
+  setTimeout(poll, 3000);
+} else message("Open the original inbox link to connect.", true);

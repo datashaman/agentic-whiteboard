@@ -14,7 +14,7 @@
   </header>
   <main class="frame">
     <header class="page-head">
-      <h1>Workflow inbox</h1>
+      <h1>Your inbox</h1>
       <button type="button" id="refresh" disabled>Refresh</button>
     </header>
     <p id="status" role="status" tabindex="-1">Opening inbox…</p>
@@ -26,7 +26,7 @@
     </section>
 
     <section id="delegation" aria-labelledby="delegation-title" hidden>
-      <h2 id="delegation-title">Delegated review links</h2>
+      <h2 id="delegation-title">Ready for review</h2>
       <div id="delegation-links"></div>
     </section>
 
@@ -34,25 +34,27 @@
       <section id="human-duties" class="queue" aria-labelledby="duty-title">
         <header>
           <div>
-            <h2 id="duty-title">Human duties</h2>
-            <p>Review requests from agents</p>
+            <h2 id="duty-title">Review requests</h2>
           </div>
           <span class="count" id="duty-count" aria-hidden="true"></span>
         </header>
-        <p class="empty" id="duty-empty">No human duties are waiting.</p>
+        <p class="empty" id="duty-empty">No reviews are waiting.</p>
         <ul class="queue-items" id="duty-items" role="list"></ul>
       </section>
 
       <section id="operator-recovery" class="queue" aria-labelledby="recovery-title">
         <header>
           <div>
-            <h2 id="recovery-title">Operator recovery</h2>
-            <p>Runs that need attention</p>
+            <h2 id="recovery-title">Needs attention</h2>
           </div>
           <span class="count" id="recovery-count" aria-hidden="true"></span>
         </header>
-        <p class="empty" id="recovery-empty">No runs need recovery.</p>
+        <p class="empty" id="recovery-empty">Nothing needs your attention.</p>
         <ul class="queue-items" id="recovery-items" role="list"></ul>
+      </section>
+      <section id="following" class="queue" aria-labelledby="following-title" hidden>
+        <header><h2 id="following-title">Following</h2></header>
+        <ul class="queue-items" id="following-items" role="list"></ul>
       </section>
     </div>
   </main>

@@ -2,3 +2,5 @@
 /files/
 /dist/
 /whiteboard.toml
+
+/.env.local

@@ -153,14 +153,14 @@ Read `/run` with the approver credential to see the `reviewRequest` instruction 
 | **Delegate** (`delegate`) | Send the `instruction` for the participant. Share the returned `pageHref` privately, resolved against the coordinator origin. Use an HTTPS endpoint for a participant on another machine. |
 | **Escalate duty** (`escalate-duty`) | Send a `reason` to pause the run. An operator can resume or stop it. |
 
-Accept, decline and escalate require an `Idempotency-Key`. Repeating the same action and inputs with the same key returns the saved receipt. A delegation link grants access to a single response for one hour. While it is usable, `activeDelegation.expiresAt` shows when it expires. Issuing a replacement invitation cancels the previous unused link.
+Accept, decline and escalate require an `Idempotency-Key`. Repeating the same action and inputs with the same key returns the saved receipt. A delegation link grants access to a single response for one hour. While it is usable, `activeDelegation.expiresAt` shows when it expires. Issuing a replacement invitation cancels the previous unused link. The inbox sends the last observed expiry or `none` in `If-Delegation-Expires` when delegating. A mismatch returns HTTP 409 and preserves the current invitation.
 
-The participant opens the page, inspects the report, and chooses a response. The page displays the SHA-256 fingerprint and downloads only bytes that match it. The page displays a receipt after the response. Repeating the same action with the same idempotency key and inputs returns the saved decision while the duty token is valid. HTTP 202 means its board entry is still pending. After publication, HTTP 200 includes the `acceptanceEntryId` for confirmation or the `eventEntryId` for another duty response. Use the operator’s Retry or Sync activity offer to finish a pending publication.
+The participant opens the page, inspects the report, and chooses a response. The page previews verified UTF-8 `.txt` reports up to 64 KiB. **Review details** shows the SHA-256 fingerprint. Downloads use the same verification. The page displays a receipt after the response. Repeating the same action with the same idempotency key and inputs returns the saved decision while the duty token is valid. HTTP 202 means its board entry is still pending. After publication, HTTP 200 includes the `acceptanceEntryId` for confirmation or the `eventEntryId` for another duty response. Use the operator’s Retry or Sync activity offer to finish a pending publication.
 
 | Response | What happens next |
 | --- | --- |
-| **Confirm review** | The coordinator records the acceptance and offers **Continue** to the agent. |
-| **Decline invitation** | The invitation closes and the approver can send a new one. Reassigning or confirming clears the current declined disposition and keeps the decline in Activity. The reviewer’s reason is optional and stays in the coordinator database. |
+| **Looks good** | The coordinator records the acceptance and offers **Continue** to the agent. |
+| **I can’t help** | The invitation closes and the approver can send a new one. Reassigning or confirming clears the current declined disposition and keeps the decline in Activity. The reviewer’s reason is optional and stays in the coordinator database. |
 | **Request changes** | The agent can read the reason and submit a newer result entry for the same task with a new URL and different file contents. The coordinator opens a new round and the approver can issue a new invitation. |
 | **Raise a concern** | The run pauses until an operator explicitly resumes or stops it. |
 
@@ -172,8 +172,10 @@ Back in the agent terminal, run the agent again with its requester credential. A
 node examples/linda-report-agent.mjs resume
 
 # After posting a revised report to the board, register its result entry.
-node examples/linda-report-agent.mjs replace '<replacement result entry ID>'
+node examples/linda-report-agent.mjs replace '<replacement result entry ID>' 'I included the calculation. Could you check it again?'
 ```
+
+The replacement opens a new round in the [same review thread](linda-inbox.md#follow-a-review-thread). The optional final argument supplies the next review instruction. Omit it to reuse the prior request. Each round needs its own review link.
 
 ### Verify the reviewed bytes
 

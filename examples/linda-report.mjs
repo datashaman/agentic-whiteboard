@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 
 // Only operator-configured roots may receive credentials. A result supplies one filename.
-export async function readReport(uri, boardURL, boardToken, download = false) {
+export async function readReport(uri, boardURL, boardToken, download = false, storage = process.env) {
   const url = new URL(uri);
   const board = new URL(boardURL);
   const local = new URL("/files/" + board.pathname.split("/").at(-1) + "/", board);
-  const { FILE_STORE_URL, FILE_STORE_USER, FILE_STORE_PASSWORD } = process.env;
+  const { FILE_STORE_URL, FILE_STORE_USER, FILE_STORE_PASSWORD } = storage;
   const root = FILE_STORE_URL ? new URL(FILE_STORE_URL) : local;
   if (!root.pathname.endsWith("/")) root.pathname += "/";
   const name = decodeURIComponent(url.pathname.slice(root.pathname.length));
@@ -41,8 +41,8 @@ export async function readReport(uri, boardURL, boardToken, download = false) {
 }
 
 // Consumers must use these verified bytes without fetching the mutable URL again.
-export async function verifiedReport(report, boardURL, boardToken) {
-  const { sha256, bytes } = await readReport(report.uri, boardURL, boardToken, true);
+export async function verifiedReport(report, boardURL, boardToken, storage) {
+  const { sha256, bytes } = await readReport(report.uri, boardURL, boardToken, true, storage);
   if (sha256 !== report.sha256) throw new Error("Report differs from the reviewed content.");
   return bytes;
 }
