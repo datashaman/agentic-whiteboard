@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { destination, permits, liveTurns } from "./linda-permissions.mjs";
+import { destination, permits, privateTurns } from "./linda-permissions.mjs";
 
 test("only built-in local instances can run without consent", () => {
   const instances = { writer: "live", table: "count", offline: "notes", live: true };
@@ -20,18 +20,22 @@ test("only built-in local instances can run without consent", () => {
   assert.equal(permits({ ...remote, scope: "denied" }, remote), false);
 });
 
-test("the live worker consumes only an authorized turn with its original context", async () => {
-  const turns = liveTurns();
+test("built-in agents exchange private context and answers only on authorized turns", async () => {
+  const turns = privateTurns();
   const controller = new AbortController();
   const received = [];
-  const worker = turns.receive(async context => received.push(context));
+  const worker = turns.receive(async context => {
+    received.push(context);
+    return { report: "private" };
+  });
   const invoke = () => worker({ task: "substituted" }, undefined, "turn");
   await assert.rejects(invoke(), /No permission/);
-  await turns.send("turn", { task: "original" }, controller.signal, async () => {
-    await invoke();
+  const answer = await turns.send("turn", { task: "original" }, controller.signal, async () => {
+    assert.deepEqual(await invoke(), { completed: true });
     await assert.rejects(invoke(), /No permission/);
   });
-  await turns.send("turn", {}, controller.signal, async () => {});
+  assert.deepEqual(answer, { report: "private" });
+  await assert.rejects(turns.send("turn", {}, controller.signal, async () => {}), /did not finish/);
   await assert.rejects(invoke(), /No permission/);
   controller.abort();
   await assert.rejects(turns.send("turn", {}, controller.signal, invoke), { name: "AbortError" });

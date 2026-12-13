@@ -14,8 +14,8 @@ import { inboxSources, serveInbox } from "./linda-inbox.mjs";
 import { writeReport } from "./linda-report-worker.mjs";
 import { requesterClient } from "./linda-requester.mjs";
 import { checkTable, compareTotals, consultingWriter, totalFormat, discoverAgents, invite, serveAgent } from "./linda-agents.mjs";
-import { attachments, imageLimit, references, readSource, sourcesNote, withSources } from "./linda-attachments.mjs";
-import { destination, permits, liveTurns } from "./linda-permissions.mjs";
+import { attachments, imageLimit, references, sourcesNote, withSources } from "./linda-attachments.mjs";
+import { destination, permits, privateTurns } from "./linda-permissions.mjs";
 import { openAIReport } from "./openai-report.mjs";
 
 const [binary, ...args] = process.argv.slice(2);
@@ -58,7 +58,7 @@ await once(probe, "listening");
 probe.close();
 const host = "127.0.0.1:" + settings.port;
 const boardURL = "http://" + host + "/api/boards/work";
-const { files, upload } = attachments(settings, save, boardURL);
+const { files, upload, read, share } = attachments(settings, db, boardURL);
 const human = new Whiteboard(boardURL, settings.human);
 const coordinator = new Whiteboard(boardURL, settings.coordinator);
 const service = spawn(resolve(binary), ["serve"], { ...options, env: { ...env, WHITEBOARD_ADDR: host }, stdio: ["ignore", "ignore", "inherit"] });
@@ -119,7 +119,11 @@ function status(agent) {
   return occupied.has(agent.agent) ? "busy" : "available";
 }
 
-const authorizedTurns = liveTurns();
+const builtins = new Map();
+async function localTurn(instance, context, signal) {
+  const turn = randomUUID();
+  return builtins.get(instance).send(turn, context, signal, () => invite(human, instance, {}, signal, turn));
+}
 const recipient = agent => destination(agent, { writer: writerInstance, offline: offlineInstance, table: tableInstance, live });
 
 function canSend(job, agent) {
@@ -174,8 +178,8 @@ async function advance(job, signal) {
       save(job);
     }
     if (!canSend(job, agent)) return;
-    const request = await human.post({ kind: "report-request", task: job.goal, material: job.material,
-      clarifications: job.clarifications, agent: job.agent, ...(job.files?.length && { files: job.files }) }, { key: job.id + ":assignment:" + job.version + ":" + turn, signal });
+    const request = await human.post({ kind: "report-request", task: job.goal, material: "",
+      clarifications: [], agent: job.agent }, { key: job.id + ":assignment:" + job.version + ":" + turn, signal });
     signal.throwIfAborted();
     job.taskId = request.id;
     await draft(job, "first-" + turn, signal);
@@ -221,9 +225,19 @@ async function produce(job, round, agent, signal, requester) {
     // Persist before the network call. Restarting must not silently buy another generation.
     job.error = "Writing was interrupted. Try again to start another draft.";
     save(job);
-    const turn = randomUUID();
-    const send = () => invite(human, agent.instance, context, signal, turn);
-    const answer = target?.key === "openai" ? await authorizedTurns.send(turn, context, signal, send) : await send();
+    const connected = target && target.key !== "openai";
+    if (connected && job.files?.length) {
+      try {
+        context.files = await share(job.files, signal);
+      } catch {
+        throw new Error("Board sharing was interrupted. Some files may already be visible. Retry to check each copy before sending.");
+      }
+      signal.throwIfAborted();
+      job.events.push("Shared on the board for " + target.label + " · " + context.files.map(file => "@" + file.name).join(", "));
+      save(job);
+    }
+    const answer = connected ? await invite(human, agent.instance, context, signal) :
+      await localTurn(agent.instance, context, signal);
     signal.throwIfAborted();
     if (typeof answer.refusal === "string" && answer.refusal.trim()) {
       if (job.source) throw new Error(answer.refusal);
@@ -242,7 +256,9 @@ async function produce(job, round, agent, signal, requester) {
     if (job.pending?.round === round) return job.pending.output;
     const sources = sourcesNote(job.files);
     const previous = job.reports.at(-1);
-    const writer = { ...context };
+    const writer = { ...context, material: job.material, clarifications: job.clarifications };
+    if (job.files?.length) writer.files = job.files;
+    if (Buffer.byteLength(JSON.stringify(writer)) > 32768) throw new Error("Review context exceeds the input budget.");
     if (previous && previous.text === context.previousReport) {
       const suffix = (previous.check ? appendix(previous.check) : "") + sources;
       if (suffix && previous.text.endsWith(suffix)) writer.previousReport = previous.text.slice(0, -suffix.length);
@@ -277,9 +293,9 @@ async function produce(job, round, agent, signal, requester) {
     occupied.set("table", job.id);
     let result;
     try {
-      result = await invite(human, tableInstance, {
+      result = await localTurn(tableInstance, {
         independent: true, ...(job.files?.length ? { files: job.files } :
-          { material: context.material || context.clarifications.at(-1)?.answer || "" }), clarifications: [],
+          { material: job.material || job.clarifications.at(-1)?.answer || "" }), clarifications: [],
       }, signal);
     } finally {
       occupied.delete("table");
@@ -356,7 +372,7 @@ function view() {
   return { live, files, agents: [...agents.values()].map(agent => ({
     local: !recipient(agent), id: agent.agent, capability: agent.capability, name: agent.name, description: agent.description, status: status(agent),
   })), jobs: jobs.map(job => ({
-    id: job.id, name: job.name, files: job.files, goal: job.goal, clarifications: job.clarifications,
+    id: job.id, name: job.name, files: job.files?.map(ref => files.find(file => file.name === ref.name) ?? ref), goal: job.goal, clarifications: job.clarifications,
     localOnly: job.localOnly, permission: job.permission, dialogue: job.dialogue, dispute: job.dispute?.output.report,
     question: job.question, error: running.has(job.id) ? undefined : job.error,
     calls: job.calls, canRetry: job.calls < 4 || !!job.pending || !!job.unchecked, reports: job.reports, revision: job.version,
@@ -371,7 +387,7 @@ async function submit(input, json) {
   if (input?.action === "preview") {
     const file = files.find(file => file.name === input.name);
     if (!file) return json(404, { error: "Unknown source file." });
-    return json(200, await readSource(file, boardURL, settings.human));
+    return json(200, await read(file));
   }
   const valid = text => typeof text === "string" && !text.includes("\0");
   if (typeof input?.id !== "string" || !/^[a-f0-9-]{36}$/.test(input.id)) return json(400, { error: "Invalid request ID." });
@@ -490,21 +506,26 @@ for (;;) {
     await delay(50);
   }
 }
-const agentBoard = token => new Whiteboard(boardURL, token);
-const writer = withSources(boardURL, settings.workers.writer, consultingWriter(live
-  ? (...args) => openAIReport(process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL)(...args) : offline));
-const writerInstance = await serveAgent(agentBoard(settings.workers.writer), {
+async function builtin(profile, respond) {
+  const token = profile.agent === "table" ? settings.workers.table : settings.workers.writer;
+  const turns = privateTurns();
+  const worker = turns.receive(withSources(boardURL, token, respond, read));
+  const instance = await serveAgent(new Whiteboard(boardURL, token), profile, worker, stopping.signal);
+  builtins.set(instance, turns);
+  return instance;
+}
+const writerInstance = await builtin({
   agent: "writer", name: "Report agent", capability: "report",
   description: live ? "Drafts and revises reports using OpenAI." : "Assembles notes and review comments offline.",
-}, live ? authorizedTurns.receive(writer) : writer, stopping.signal);
-const offlineInstance = live ? await serveAgent(agentBoard(settings.workers.writer), {
+}, consultingWriter(live ? (...args) => openAIReport(process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL)(...args) : offline));
+const offlineInstance = live ? await builtin({
   agent: "offline", name: "Offline writer", capability: "report",
   description: "Assembles notes and review comments locally without sending to OpenAI.",
-}, withSources(boardURL, settings.workers.writer, consultingWriter(offline)), stopping.signal) : null;
-const tableInstance = await serveAgent(agentBoard(settings.workers.table), {
+}, consultingWriter(offline)) : null;
+const tableInstance = await builtin({
   agent: "table", name: "Table checker", capability: "table",
   description: "Totals two-column CSV and flags repeated labels locally.",
-}, withSources(boardURL, settings.workers.table, checkTable), stopping.signal);
+}, checkTable);
 async function discover() {
   for (const [id, agent] of await discoverAgents(human)) agents.set(id, agent);
 }

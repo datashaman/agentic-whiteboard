@@ -28,17 +28,25 @@ Select **Only use built-in local agents for this request** to restrict assignmen
 
 Open **Request history** before publication or **Inspect run** afterwards to see decisions and which permission each external attempt used. Consent to share never approves a report.
 
-**Board access is separate.** Uploads go onto the board immediately. Anyone with board read access can read entries and files even when you select local agents or refuse a send. Only give board access to trusted participants. The workspace cannot control how another worker uses data it can already read.
+**What board readers see** depends on where the work runs.
+
+- Built-in agents exchange inputs and drafts inside the workspace process. The board carries the goal, invitations, receipts and published reports. Keep sensitive details out of the goal. Reports become visible on the board before human approval and can include source text. The offline writer copies text into its report.
+- Consenting to OpenAI sends the selected material to OpenAI without creating a separate board copy of the original files.
+- Consenting to a connected worker shares its invitation, reply and referenced files with **all board readers**. Even **Allow once** creates lasting board copies. Declining prevents a new send. Revoking cannot withdraw an existing copy.
+
+Only give board access to trusted participants. Anyone with the private workspace link can preview the entire source library.
 
 ### Attach files and paste screenshots
 
 Open **New request**. Choose files, drop them onto the form, or paste a screenshot while the form has focus. To turn copied text into a file, click **Paste as file** and paste. Ordinary text pastes into the goal or source material as usual. A paste over 500 characters in the goal becomes a text file automatically.
 
-Uploads go straight to the workspace board and insert an `@filename` into your goal. Spaces in filenames become underscores. You can edit the goal, for example **Compare @sales.csv with @budget.csv and explain the difference.** Only names in the goal select files. Remove a reference to leave it out of the request. Under **Reuse a file**, select an earlier workspace upload and choose **Preview** or **Add to goal**. A different file with the same name needs a new name.
+New uploads go into the private workspace SQLite database and insert an `@filename` into your goal. Spaces in filenames become underscores. You can edit the goal, for example **Compare @sales.csv with @budget.csv and explain the difference.** Only names in the goal select files. Remove a reference to leave it out of the request. Under **Reuse a file**, select an earlier workspace upload and choose **Preview** or **Add to goal**. A different file with the same name needs a new name.
 
 Use up to five files per request. UTF-8 CSV, TXT and Markdown share a 12,000-byte limit with pasted source material. PNG and JPEG images share a separate 5 MiB limit. The offline writer includes text and lists images. With consent, the live report writer sends referenced text and images to OpenAI when drafting or revising. The table checker only reads simple text tables. For several files, ask for an independent check and put each total on its own line, such as `Total @sales.csv: 3.10`.
 
-Each request pins its filenames, board URLs and SHA-256 hashes. Built-in agents fetch and verify their own copies. Use the workspace card to preview the sources. Each report includes the filenames and hashes for review and handoff. A one-shot reviewer sees the report, which may quote source content. The link grants no additional access to the file library.
+The library and preview show where each file is stored. **Workspace only** means the original file has no known board copy. **Shared on board** includes uploads from earlier versions. **Board copy unconfirmed** means sharing started and the workspace has yet to verify the result. A retry checks for the original destination and verifies its checksum before reuse.
+
+Each request pins its filenames and SHA-256 hashes. Built-in agents verify the local bytes or read legacy files from their existing board URLs. Use the workspace card to preview the sources. Each report includes the filenames and hashes for review and handoff. A one-shot reviewer sees the report, which may quote source content. The link grants no additional access to the file library.
 
 ### Choose an agent
 
@@ -87,7 +95,7 @@ For requests with attachments, the invitation includes `context.files` with name
 
 Workers Post ordinary `agent-available` entries every 30 seconds with a 75-second expiry. The workspace checks the board every five seconds and uses the newest advertisement per ID. Busy means the workspace has assigned an active turn. A worker Takes an `agent-invitation` for its current instance and Posts an `agent-response` with the matching turn ID. The workspace waits up to 60 seconds. Assignment, refusal and human decisions are saved in workspace SQLite. Worker discovery adds no special board types.
 
-Only grant worker credentials to trusted participants. Board permissions apply to the entire board, including source material, invitations and replies. Agent names and capabilities are self-reported. Assignment routes work and provides no access isolation.
+Only grant worker credentials to trusted participants. Board permissions apply to the entire board, including shared files, invitations and replies. Agent names and capabilities are self-reported. Assignment routes work and provides no access isolation.
 
 ### Privacy and limits
 

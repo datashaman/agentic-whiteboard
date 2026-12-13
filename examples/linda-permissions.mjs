@@ -13,14 +13,19 @@ export function permits(permission, target) {
   return !target || (permission?.key === target.key && ["once", "request"].includes(permission.scope));
 }
 
-// Board entries alone cannot authorize a paid call. Only dispatch the original
-// context for a pending turn and consume the turn before reading any files.
-export function liveTurns() {
+// Each built-in agent has a private channel for context and drafts. Only the
+// invitation and receipt cross the board. Consume a turn before opening files.
+export function privateTurns() {
   const pending = new Map();
   return {
     async send(turn, context, signal, invite) {
-      pending.set(turn, { context, signal });
-      try { return await invite(); }
+      const exchange = { context, signal };
+      pending.set(turn, exchange);
+      try {
+        await invite();
+        if (!exchange.answer) throw new Error("The worker did not finish this turn.");
+        return exchange.answer;
+      }
       finally { pending.delete(turn); }
     },
     receive: write => async (_context, _signal, turn) => {
@@ -28,7 +33,8 @@ export function liveTurns() {
       if (!authorized) throw new Error("No permission for this writer turn.");
       pending.delete(turn);
       authorized.signal.throwIfAborted();
-      return write(authorized.context, authorized.signal);
+      authorized.answer = await write(authorized.context, authorized.signal);
+      return { completed: true };
     },
   };
 }
