@@ -13,7 +13,7 @@ node --env-file=.env.local examples/linda-workspace.mjs dist/whiteboard-linda --
 For a separate offline workspace, run `node examples/linda-workspace.mjs dist/whiteboard-linda`. The offline writer collects notes and records revision requests verbatim. It makes no model calls.
 
 1. Open the **Private inbox** link printed in the terminal. Describe a goal such as “Compare sales by region and flag duplicate transaction IDs.” Paste text or CSV into **Source material** and choose **Start request**. Each request has its own review thread.
-2. Respond to any sharing request. If the agent needs more information, answer its question in **In progress**. Once ready, choose **Prepare my review** and **Open review**. Request changes or confirm. Confirmation leaves the report private.
+2. Respond to any sharing request. If the agent needs more information, answer its question in **In progress**. Once ready, choose **Review now**. Request changes or confirm. Confirmation leaves the report private.
 3. Under **Needs attention**, open **Preview publication** and check the goal, report and checksum. Choose **Publish to board** to share the confirmed version, or cancel to keep it private.
 4. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
 5. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
@@ -216,7 +216,7 @@ Open the printed link on the same machine. Anyone with that link can exercise th
 
 Use `node examples/linda-report-agent.mjs request 'Check the figures against the draft.'` in the configured agent terminal. A file coordinator with a pending request appears under **Review requests**.
 
-Choose **Prepare my review**, then **Open review**. The agent’s instructions carry over to a private invitation lasting up to one hour. Opening it leaves the decision pending. Read the report and write a reply if you like. **Looks good** confirms the report. **Request changes** sends your feedback for a revision. For standalone coordinators both publish your words on the configured board. The persistent workspace keeps new reviews on its separate review board. If you leave without responding, the link expires and an approver can issue another.
+Choose **Review now** to open the report in a new tab. If your browser blocks the tab, choose **Open review** in the inbox. The agent’s instructions carry over to a private invitation lasting up to one hour. Opening it leaves the decision pending. Read the report and write a reply if you like. **Looks good** confirms the report. **Request changes** sends your feedback for a revision. For standalone coordinators both publish your words on the configured board. The persistent workspace keeps new reviews on its separate review board. If you leave without responding, the link expires and an approver can issue another.
 
 The inbox also offers **More options**.
 
@@ -304,8 +304,8 @@ node examples/linda-rehearsal.mjs dist/whiteboard-linda
 
 The rehearsal uses a temporary local board, fresh credentials, a sample report and its own coordinator database. Keep the terminal open and its output private. It waits for you to make each decision.
 
-1. Open the printed **Private inbox** link. Choose **Prepare my review** for the regional report.
-2. Select **Open review**. In the new tab, ask “Please show the calculation” and choose **Request changes**. Return to the inbox. The sample agent adds the calculation once, regardless of your wording. Read the reply in the same thread, prepare a fresh review and check that 12 plus 18 equals 30. Choose **Looks good**. You can also approve the first report directly.
+1. Open the printed **Private inbox** link. Choose **Review now** for the regional report.
+2. In the new tab, ask “Please show the calculation” and choose **Request changes**. Return to the inbox. The sample agent adds the calculation once, regardless of your wording. Read the reply in the same thread, choose **Review now** again and check that 12 plus 18 equals 30. Choose **Looks good**. You can also approve the first report directly.
 3. Watch the terminal. The agent requests a handoff. After the board commits it, the rehearsal exits the coordinator before it can save the reply. It restarts the coordinator on the same database and port.
 4. Return to the original inbox tab and wait a few seconds. If needed, use the page’s **Refresh** button. Under **Needs attention**, find **Uncertain**, open board Activity and paste the temporary read-only board token from the terminal. Find the handoff and check its source against the printed acceptance ID.
 5. Return to the inbox and select **Retry**. The coordinator sends the saved request with its original key. The rehearsal checks the recovered ID and counts handoffs in Activity. Expect `Recovered exactly one handoff`.
@@ -320,7 +320,7 @@ With Node.js 24, the Linda binary and `OPENAI_API_KEY` in the ignored project fi
 node --env-file=.env.local examples/linda-rehearsal.mjs dist/whiteboard-linda --live
 ```
 
-The first draft takes a few seconds. Open the private inbox link, choose **Prepare my review**, then **Open review**. Try asking “Show each region’s share of the total, rounded to one decimal place” and choose **Request changes**. Return to the inbox to read the agent’s reply. Check the revised report before approving it. The sample contains regional counts only. An agent would need transaction records to check for duplicates.
+The first draft takes a few seconds. Open the private inbox link, choose **Review now**. Try asking “Show each region’s share of the total, rounded to one decimal place” and choose **Request changes**. Return to the inbox to read the agent’s reply. Check the revised report before approving it. The sample contains regional counts only. An agent would need transaction records to check for duplicates.
 
 Live mode uses the OpenAI Responses API and incurs API charges. Use sample data only and tell anyone you invite that feedback goes to OpenAI. The worker sends the task, regional counts, calculated total, previous verified report, latest change request and up to eight recent review instructions and change requests. It excludes operator notes, private decline reasons and credentials. The adapter sets `store: false`. The default model is `gpt-4.1-mini`. Set `OPENAI_MODEL` to use another compatible model.
 

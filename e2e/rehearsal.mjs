@@ -48,11 +48,10 @@ try {
     await expect(button(duties, "I can’t help")).toHaveCount(0);
     await duties.getByText("Inspect run").click();
     await expect(duties.getByRole("link", { name: "Open board Activity" })).toBeVisible();
-    await button(duties, "Prepare my review").click();
     step = "opening the private review";
     const [review] = await Promise.all([
       inbox.waitForEvent("popup"),
-      inbox.getByRole("link", { name: "Open review" }).click(),
+      button(duties, "Review now").click(),
     ]);
     review.setDefaultTimeout(10_000);
     const invitation = review.locator("#instruction");
@@ -96,10 +95,9 @@ try {
     ]);
     if (oversight) await duties.getByText("Earlier replies").click();
     await expect(duties.getByRole("link", { name: /Report entry/ })).toHaveCount(2);
-    await button(duties, "Prepare my review").click();
     const [revision] = await Promise.all([
       inbox.waitForEvent("popup"),
-      inbox.getByRole("link", { name: "Open review" }).click(),
+      button(duties, "Review now").click(),
     ]);
     await expect(revision.locator("#preview")).toContainText(live ? "Checksum 12 + 18 = 30" : "Calculation: 12 + 18 = 30");
     await expect(revision.getByText(feedback)).toHaveCount(0);

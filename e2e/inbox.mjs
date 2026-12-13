@@ -55,7 +55,7 @@ export async function testInbox(url, operator, approver) {
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const stale = await browser.newPage();
       await stale.goto(link.href);
-      await expect(button(stale, "Prepare my review")).toBeVisible();
+      await expect(button(stale, "Review now")).toBeVisible();
       await duties.getByText("More options").click();
       await button(duties, "I’ll review it later").click();
       await expect(duties.getByText("Review saved for later")).toBeVisible();
@@ -69,7 +69,7 @@ export async function testInbox(url, operator, approver) {
       await expect(field).toBeVisible();
       const invitation = new URL(await field.inputValue());
       assert.equal(invitation.origin, url);
-      await button(stale, "Prepare my review").click();
+      await button(stale, "Review now").click();
       await expect(stale.getByText(/The review link changed/)).toBeVisible();
       const response = await fetch(url + "/duty", { headers: { Authorization: "Bearer " + invitation.hash.slice(1) } });
       assert.equal((await response.json()).instruction, "Check the totals before confirming.");

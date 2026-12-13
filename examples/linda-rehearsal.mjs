@@ -111,7 +111,7 @@ async function rehearse() {
   const inbox = launch(process.execPath, [example("inbox")], env);
   inbox.stdin.end(JSON.stringify([{ name: live ? "Regional report · Change requests go to OpenAI" : "Regional report", url: run.origin, operator, approver }]));
   console.log("Private inbox " + (await address(inbox)).href);
-  console.log("Choose Prepare my review, then Open review.");
+  console.log("Choose Review now to open the report in a new tab.");
   console.log("Check the total in the report. If it adds up, choose Looks good. Ctrl+C ends the rehearsal.");
 
   console.log(oversight ? "Confirm the first report to let an independent checker inspect it before handoff." :

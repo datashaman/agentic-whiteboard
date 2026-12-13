@@ -51,6 +51,15 @@ async function restart(oversight = false) {
   return monitor;
 }
 
+async function reviewNow(scope) {
+  const opened = page.waitForEvent("popup", { timeout });
+  await button(scope, "Review now").click({ timeout });
+  const review = await opened;
+  await expect(review.locator("#preview")).toBeVisible({ timeout });
+  assert.equal(await review.evaluate(() => window.opener), null);
+  return review;
+}
+
 async function checkMalformedOffers(snapshot, action, otherPath, label) {
   const data = await snapshot();
   const sources = [...data.runs, ...data.workspace.triggers.rules];
@@ -192,10 +201,7 @@ async function checkLateReplies() {
   step = "correcting a disputed total after restart";
   await button(item, "Revoke permission").click({ timeout });
   await expect(button(item, "Revoke permission")).toHaveCount(0);
-  await button(item, "Prepare my review").click({ timeout });
-  const review = await browser.newPage();
-  const linkToReview = page.getByRole("link", { name: "Open review" });
-  await review.goto(await linkToReview.getAttribute("href"));
+  const review = await reviewNow(item);
   await expect(review.locator("#preview")).toContainText(warning);
   await expect(review.locator("#preview")).toContainText(fileRef.sha256);
   await review.getByLabel("What do you think?").fill("Count the refund too.");
@@ -384,9 +390,7 @@ async function checkLateReplies() {
   await expect(button(chain, "Pause trigger")).toBeVisible();
   const forged = await board.post({ kind: "handoff-ready", task: goal });
   const parent = page.locator("article").filter({ hasText: goal });
-  await button(parent, "Prepare my review").click({ timeout });
-  const reviewer = await browser.newPage();
-  await reviewer.goto(await page.getByRole("link", { name: "Open review" }).getAttribute("href"));
+  const reviewer = await reviewNow(parent);
   await button(reviewer, "Looks good").click();
   await expect(reviewer.getByText("Confirmation recorded")).toBeVisible();
   await reviewer.close();
@@ -424,7 +428,7 @@ try {
   await page.getByLabel("Your answer").fill("North 12, South 18. These are all the regions. Please draft now.");
   await button(page, "Send answer").click();
   step = "preparing a report";
-  await expect(button(page, "Prepare my review")).toBeVisible({ timeout });
+  await expect(button(page, "Review now")).toBeVisible({ timeout });
   const agreed = "Check the regional total only. Leave individual transactions out of scope.";
   if (!live) {
     step = "negotiating the review before creating a link";
@@ -440,24 +444,27 @@ try {
     await button(dialog, "Suggest different terms").click();
     await expect(duty).toContainText("Due within 24 hours");
     await expect(button(duty, "Agree as requester")).toBeVisible();
-    await expect(button(duty, "Prepare my review")).toHaveCount(0);
+    await expect(button(duty, "Review now")).toHaveCount(0);
     await restart();
     await button(duty, "Make a counteroffer").click();
     await dialog.getByLabel("Proposed review instructions").fill(agreed);
     await button(dialog, "Make a counteroffer").click();
     await button(duty, "Agree to review").click();
     await expect(button(page, "Verify prerequisite")).toBeVisible();
-    await expect(button(duty, "Prepare my review")).toHaveCount(0);
+    await expect(button(duty, "Review now")).toHaveCount(0);
     await restart();
     await button(page, "Verify prerequisite").click();
     await expect(dialog).toContainText("Accountant verified the figures");
     await dialog.getByLabel("Evidence checked").fill("Signed reconciliation received.");
     await button(dialog, "Verify prerequisite").click();
     await expect(duty).toContainText("Signed reconciliation received.");
-    await expect(button(duty, "Prepare my review")).toBeVisible();
+    await expect(button(duty, "Review now")).toBeVisible();
     await expect(button(page, "Preview publication")).toHaveCount(0);
   }
-  await button(page, "Prepare my review").click();
+  step = "recovering a review when the browser blocks the new tab";
+  await page.evaluate(() => { window.open = () => null; });
+  await button(page, "Review now").click();
+  await expect(page.locator("#status")).toContainText("Choose Open review");
   const reviewLink = page.getByRole("link", { name: "Open review" });
   await expect(reviewLink).toBeVisible();
   let invitation = await reviewLink.getAttribute("href");
@@ -474,11 +481,8 @@ try {
     await expect(review.getByText("Changes requested")).toBeVisible();
     await page.bringToFront();
     await expect(page.getByText("Read report · version 2")).toBeVisible({ timeout });
-    await button(page, "Prepare my review").click();
-    await expect(reviewLink).toBeVisible();
-    review = await browser.newPage();
+    review = await reviewNow(page);
     invitation = await reviewLink.getAttribute("href");
-    await review.goto(invitation);
     await expect(review.locator("#preview")).toContainText("Check the northern figure.");
   }
   const snapshot = () => fetch(link.origin + "/inbox", { headers: { Authorization: "Bearer " + link.hash.slice(1) } }).then(response => response.json());
@@ -625,7 +629,7 @@ try {
     await restart();
     await page.getByLabel("Reassign to").selectOption("writer");
     await button(page, "Reassign").click();
-    await expect(button(page, "Prepare my review")).toBeVisible({ timeout });
+    await expect(button(page, "Review now")).toBeVisible({ timeout });
     await expect(page.locator(".tag", { hasText: "Completed" })).toBeVisible();
     step = "checking a table with repeated labels";
     await page.locator("#new-request summary").click();

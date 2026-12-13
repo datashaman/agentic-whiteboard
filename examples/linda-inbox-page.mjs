@@ -362,7 +362,7 @@ function card(run, labels, state, kind) {
     button.onclick = () => choose({ run, offer, label });
     (primary || ((negotiating || reopen) && ["counter-terms", "propose-terms"].includes(action)) ? controls : alternatives).append(button);
     if (action === "delegate" && !run.activeDelegation && inputs.length === 1 && inputs[0].name === "instruction") {
-      const review = node("button", "Prepare my review", "primary");
+      const review = node("button", "Review now", "primary");
       review.onclick = () => submit({ run, offer, label: review.textContent, personal: true }, { instruction: run.reviewRequest });
       controls.append(review);
     }
@@ -1255,6 +1255,7 @@ function showDelegation(choice, data) {
   if (previous) previous.replaceWith(entry);
   else container.append(entry);
   get("delegation").hidden = false;
+  return link.href;
 }
 
 function appendSharing(entry, previous, link) {
@@ -1292,6 +1293,13 @@ function appendSharing(entry, previous, link) {
 
 async function submit(choice, body) {
   if (busy) return;
+  // Reserve the tab during the click, before waiting for the one-shot link.
+  const tab = choice.personal ? window.open("about:blank", "_blank") : null;
+  if (tab) {
+    tab.opener = null;
+    try { tab.sessionStorage.removeItem(sessionKey); } catch {}
+    tab.document.body.textContent = "Opening review…";
+  }
   start("Sending “" + choice.label + "”…");
   const { offer } = choice;
   let outcome;
@@ -1307,8 +1315,13 @@ async function submit(choice, body) {
     const data = await response.json();
     if (!response.ok) outcome = { text: data.error ?? "The coordinator rejected this action.", error: true };
     else if (offer.action === "delegate") {
-      showDelegation(choice, data);
-      outcome = { text: "Review link created." };
+      const href = showDelegation(choice, data);
+      if (tab && !tab.closed) {
+        tab.location.replace(href);
+        outcome = { text: "Review opened in a new tab." };
+      } else {
+        outcome = { text: choice.personal ? "Choose Open review to continue." : "Review link created." };
+      }
     } else if (response.status === 202) {
       outcome = { text: "Action saved. Publication is still pending." };
     } else {
@@ -1341,6 +1354,7 @@ async function submit(choice, body) {
       error: true,
     };
   }
+  if (outcome?.error) tab?.close();
   await refresh(outcome);
 }
 
