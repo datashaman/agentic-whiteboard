@@ -19,6 +19,7 @@ const duties = {
   "escalate-duty": "Ask an operator to step in",
 };
 const recovery = {
+  "publish-report": "Preview publication",
   retry: "Retry",
   "sync-activity": "Sync Activity",
   pause: "Pause run",
@@ -40,7 +41,7 @@ const runStates = {
   "needs-retry": "Needs retry", "changes-requested": "Changes requested",
   paused: "Paused", stopped: "Stopped", completed: "Completed", accepted: "Report accepted", approved: "Approved",
 };
-const recoveryStates = { uncertain: "Uncertain", disputed: "Disputed", stalled: "Stalled" };
+const recoveryStates = { uncertain: "Uncertain", disputed: "Disputed", stalled: "Stalled", ready: "Ready to publish" };
 const refreshButton = get("refresh");
 const actionDialog = get("action-dialog");
 const actionForm = get("action-form");
@@ -69,7 +70,8 @@ function call(path, options = {}) {
 }
 
 function boardActivity(run, entryId) {
-  const url = URL.parse(run.boardUrl);
+  if (run.privateDraft && entryId && entryId !== run.handoffEntryId) return;
+  const url = URL.parse(run.publicationBoard ?? run.boardUrl);
   if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password ||
       !/^\/api\/boards\/[^/]+$/.test(url.pathname)) return;
   url.pathname = url.pathname.replace(/^\/api/, "") + (entryId ? "" : "/activity");
@@ -95,6 +97,7 @@ const turns = {
   stop: "Operator stopped work",
   confirm: "Reviewer confirmed the report",
   continue: "Agent requested handoff",
+  "publish-report": "Operator authorised publication",
 };
 
 function sharedThread(job, thread = []) {
@@ -133,7 +136,7 @@ function conversation(run) {
     }
     turn.append(heading);
     if (message) turn.append(node("p", message, "note"));
-    if (["request-review", "replace-report"].includes(action)) {
+    if (!run.privateDraft && ["request-review", "replace-report"].includes(action)) {
       const link = boardActivity(run, sourceEntryId);
       if (link) {
         link.textContent = "Report entry " + sourceEntryId;
@@ -189,13 +192,17 @@ function card(run, labels, state, kind) {
   if (kind !== "duty") fact("Run state", runStates[run.status]);
   for (const [title, id] of [["Source entry", run.sourceEntryId], ["Acceptance entry", run.acceptanceEntryId],
     ["Handoff entry", run.handoffEntryId], ["Result entry", run.resultEntryId]]) {
-    if (id) fact(title, boardActivity(run, id) ?? String(id));
+    if (id && (!run.privateDraft || title === "Handoff entry")) fact(title, boardActivity(run, id) ?? String(id));
   }
   if (run.activeDelegation?.expiresAt) fact("Link expires", new Date(run.activeDelegation.expiresAt).toLocaleString());
   if (details.childElementCount) inspector.append(details);
   const activity = boardActivity(run);
   if (activity && run.handoff !== "outcome-unknown") inspector.append(activity);
 
+  if (run.recovery === "ready") {
+    article.append(node("p", run.privateDraft ? "The reviewer confirmed this version. It’s still private. Check what everyone on the work board will see." :
+      "The reviewer confirmed this version. This older report is already on the board. You can publish the handoff now.", "hint"));
+  }
   if (run.handoff === "outcome-unknown") {
     const summary = node("p", "The handoff started. We don’t yet know whether the board received it. Check Activity for a handoff before retrying. A retry uses the same request so the board can recognise it.", "hint");
     const link = boardActivity(run);
@@ -237,7 +244,7 @@ function card(run, labels, state, kind) {
     const { action, href, method, inputs } = offer;
     if (!Object.hasOwn(labels, action) || method !== "POST" || !Array.isArray(inputs) || typeof href !== "string" ||
         !/^\/inbox\/\d+\/run\/[\da-f-]+\/[a-z-]+$/.test(href) || !href.endsWith("/" + action)) continue;
-    const primary = ["retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
+    const primary = ["publish-report", "retry", "resume", "sync-activity"].includes(action) && !controls.childElementCount;
     const label = action === "delegate" && run.activeDelegation ? "Replace review link" : labels[action];
     const button = node("button", label, primary ? "primary" : action === "stop" ? "danger" : "");
     button.type = "button";
@@ -431,7 +438,7 @@ function permissionPanel(job) {
     panel.append(node("p", "This includes your goal, source text, answers, earlier draft and feedback when available."));
     if (job.files?.length) panel.append(node("p", "Files and their contents · " + job.files.map(file => "@" + file.name).join(", ")));
     if (job.permission.key !== "openai") {
-      panel.append(node("p", "This worker receives the request through the shared board. All board readers can read the invitation and reply."));
+      panel.append(node("p", "This connected worker receives the draft and feedback. Its name is self-reported. Only share with workers you trust."));
       if (job.files?.some(file => !file.uri)) {
         panel.append(node("strong", "Allowing this creates a lasting copy of the listed files for all board readers. Revoking permission cannot remove it."));
       }
@@ -576,7 +583,7 @@ function render(snapshot) {
     updateChoices();
     get("mode").textContent = (workspace.live ? "The live report agent asks before sending to OpenAI. " :
       "The offline report agent collects notes and cannot read images. ") +
-      "Connected workers require consent. Board readers see the goal and published reports, which may include source text.";
+      "Connected workers require consent. Publication shares the goal and confirmed report with all board readers.";
     const cancelled = workspace.jobs.filter(job => job.hold === "cancelled");
     get("cancelled").hidden = !cancelled.length;
     get("cancelled-items").replaceChildren(...cancelled.map(job => pendingCard(job, workspace.agents)));
@@ -690,6 +697,23 @@ async function refresh(outcome) {
 function choose(choice) {
   if (busy) return;
   const { run, offer, label } = choice;
+  if (offer.action === "publish-report") {
+    const report = run.job?.reports.find(item => item.entry === run.sourceEntryId);
+    if (!report || offer.inputs.length !== 1 || offer.inputs[0].name !== "reportText") {
+      message("Refresh to load the confirmed report before publishing.", true);
+      return;
+    }
+    selected = { ...choice, reportText: report.text };
+    get("action-title").textContent = "Publish to the work board?";
+    get("action-context").textContent = "Goal · " + run.task;
+    get("action-hint").hidden = false;
+    get("action-hint").textContent = "All board readers will see the goal, report below and its checksum. You cannot take back copies they save.";
+    get("action-fields").replaceChildren(node("pre", report.text), node("p", "SHA-256 " + run.report.sha256));
+    get("submit-action").textContent = "Publish to board";
+    get("submit-action").className = "primary";
+    actionDialog.showModal();
+    return;
+  }
   if (!offer.inputs.length && offer.action !== "stop") {
     void submit(choice, {});
     return;
@@ -805,6 +829,7 @@ async function submit(choice, body) {
         "decline-duty": "You declined. Someone else can take this on.",
         "escalate-duty": "Work is paused for an operator to review.",
         pause: "Work is paused.", resume: "Work can continue.", stop: "Work has stopped.",
+        "publish-report": "Report published to the work board.",
         retry: "The retry finished.", "sync-activity": "Activity is up to date.",
       };
       outcome = { text: replies[offer.action] };
@@ -831,6 +856,7 @@ actionForm.onsubmit = event => {
     return;
   }
   const body = Object.fromEntries(fields.filter(field => field.value.trim()).map(field => [field.name, field.value.trim()]));
+  if (selected.offer.action === "publish-report") body.reportText = selected.reportText;
   actionDialog.close();
   void submit(selected, body);
 };

@@ -1,10 +1,12 @@
+import { exchange } from "./linda-exchange.mjs";
 import { randomUUID } from "node:crypto";
 
 const expires = seconds => new Date(Date.now() + seconds * 1000).toISOString();
 
 // An invitation addresses one incarnation of an agent. A restart must not pick up old work.
 export async function serveAgent(board, profile, respond, signal) {
-  const instance = randomUUID();
+  const worker = exchange();
+  const instance = worker.publicKey;
   const advertise = () => board.post({ ...profile, kind: "agent-available", instance }, { expiresAt: expires(75), signal });
   await advertise();
   const timer = setInterval(() => advertise().catch(() => {}), 30_000);
@@ -13,7 +15,12 @@ export async function serveAgent(board, profile, respond, signal) {
       while (!signal.aborted) {
         const entry = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 10_000 }, { signal });
         if (!entry || Date.parse(entry.expiresAt) <= Date.now()) continue;
-        const { context, turn } = entry.payload;
+        const { sender, turn } = entry.payload;
+        let channel, context;
+        try {
+          channel = worker.channel(sender, turn);
+          context = await channel.open("context", entry.payload.context);
+        } catch { continue; }
         const cancelled = () => board.read({ kind: "agent-cancelled", turn }, { signal });
         if (await cancelled()) continue;
         let answer;
@@ -23,7 +30,7 @@ export async function serveAgent(board, profile, respond, signal) {
           answer = { error: "The agent couldn’t finish this draft. Check its configuration or try again." };
         }
         if (signal.aborted || await cancelled()) continue;
-        await board.post({ kind: "agent-response", turn, instance, answer }, { expiresAt: expires(90), signal });
+        await board.post({ kind: "agent-response", turn, instance, answer: await channel.seal("answer", answer) }, { expiresAt: expires(90), signal });
       }
     } finally {
       clearInterval(timer);
@@ -41,7 +48,7 @@ export async function discoverAgents(board) {
     for (const { id, payload, expiresAt } of page.entries) {
       const { agent, instance, name, capability, description } = payload;
       if (![agent, instance, name, description].every(value => typeof value === "string" && value.trim() && value.length <= 200) ||
-          !["report", "table"].includes(capability) || !(Date.parse(expiresAt) > Date.now())) continue;
+          !/^[A-Za-z0-9_-]{44}$/.test(instance) || !["report", "table"].includes(capability) || !(Date.parse(expiresAt) > Date.now())) continue;
       if (!newest.has(agent) || BigInt(id) > BigInt(newest.get(agent).id)) {
         newest.set(agent, { id, agent, instance, name, capability, description, expiresAt });
       }
@@ -54,11 +61,14 @@ export async function discoverAgents(board) {
 export async function invite(board, instance, context, signal, turn = randomUUID()) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
   try {
-    await board.post({ kind: "agent-invitation", instance, turn, context }, { signal: deadline, expiresAt: expires(60) });
+    const sender = exchange();
+    const channel = sender.channel(instance, turn);
+    await board.post({ kind: "agent-invitation", instance, turn, sender: sender.publicKey,
+      context: await channel.seal("context", context) }, { signal: deadline, expiresAt: expires(60) });
     for (;;) {
       const entry = await board.read({ kind: "agent-response", instance, turn }, { waitMs: 10_000, signal: deadline });
       if (!entry) continue;
-      const { answer } = entry.payload;
+      const answer = await channel.open("answer", entry.payload.answer);
       if (answer.error) throw new Error(answer.error);
       return answer;
     }

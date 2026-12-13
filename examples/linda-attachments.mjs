@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { verifiedReport } from "./linda-report.mjs";
+import { copyToBoard, verifiedReport } from "./linda-report.mjs";
 
 const filename = /^[a-z0-9][a-z0-9._-]{0,79}\.(csv|txt|md|png|jpe?g)$/i;
 export const imageLimit = 5 * 1024 * 1024;
@@ -44,23 +44,7 @@ export function attachments(settings, db, boardURL) {
           file.uploading = randomUUID() + "-" + file.name;
           update.run(JSON.stringify(file), file.name);
         }
-        const root = new URL("/files/work", boardURL);
-        const uri = root.href + "/" + encodeURIComponent(file.uploading);
-        const options = { redirect: "error", headers: { Authorization: "Bearer " + settings.human },
-          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) };
-        let exists = false;
-        if (retry) {
-          const list = await fetch(root, options);
-          if (!list.ok) throw new Error("Could not check the previous board copy.");
-          exists = (await list.json()).includes(file.uploading);
-        }
-        if (!exists) {
-          const response = await fetch(uri, { ...options, method: "PUT", body: bytes });
-          await response.body?.cancel();
-          if (![201, 409].includes(response.status)) throw new Error("Could not share the source file.");
-        }
-        await verifiedReport({ uri, sha256: file.sha256 }, boardURL, settings.human, {});
-        file.uri = uri;
+        file.uri = await copyToBoard(boardURL, settings.human, file.uploading, bytes, file.sha256, retry, signal);
         delete file.uploading;
         update.run(JSON.stringify(file), file.name);
       }

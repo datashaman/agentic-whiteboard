@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { readReport, verifiedReport } from "./linda-report.mjs";
+import { createHash, randomUUID } from "node:crypto";
+import { copyToBoard, readReport, verifiedReport } from "./linda-report.mjs";
 import { serveLindaActions } from "./linda-action-server.mjs";
 import { postStoredEntry, publicationSchemas } from "./publication-schemas.mjs";
 
@@ -34,7 +34,9 @@ function resultReport(entry) {
   return { id: entry.id, task: payload.task, uri };
 }
 
-export async function serveFileControls(db, board, boardToken, owner, sourceId, port, details, credentials) {
+export async function serveFileControls(db, board, boardToken, owner, sourceId, port, details, credentials, destination) {
+  const privateDraft = destination && destination.board.url !== board.url;
+  let copying;
   const requester = credentials?.requester ?? process.env.LINDA_REQUESTER_TOKEN;
   const storage = credentials ? {} : process.env;
   db.exec(`
@@ -96,7 +98,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   function report() {
     const run = readRun.get();
     return {
-      href: "/duty/report", sha256: run.sha256,
+      ...(destination && { separatePublication: true }), href: "/duty/report", sha256: run.sha256,
       filename: "report" + (/\.[a-z0-9]{1,8}$/i.exec(run.report)?.[0] ?? ""),
       download: () => verifiedReport(artifact(run), board.url, boardToken, storage),
     };
@@ -134,7 +136,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     if (!state.hold && !complete) {
       if (state.changes) available.push("replace-report");
       else if (pending(run, state)) available.push("retry");
-      else if (run.acceptance_id) available.push("continue");
+      else if (run.acceptance_id) available.push(destination ? "publish-report" : "continue");
       else {
         available.push("confirm", "decline", "request-changes", "raise-concern");
         if (requester && !request) available.push("request-review");
@@ -147,6 +149,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
 
     return {
       roundId: run.id, task: run.task, report: artifact(run), boardUrl: run.board, sourceEntryId: run.source_id,
+      ...(destination && { publicationBoard: destination.board.url, privateDraft }),
       acceptanceEntryId: run.acceptance_id,
       handoffEntryId: state.handoff_entry_id,
       handoff: state.handoff_entry_id ? "published" : state.handoff_started ? "outcome-unknown" :
@@ -163,9 +166,12 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     };
   }
 
-  async function prepare({ entryId }, action) {
+  async function prepare({ entryId, reportText }, action) {
     const run = readRun.get();
-    if (action === "confirm") {
+    if (action === "publish-report" && createHash("sha256").update(reportText).digest("hex") !== run.sha256) {
+      return { status: 409, error: "The preview does not match the confirmed report. Refresh before publishing." };
+    }
+    if (action === "confirm" || action === "publish-report") {
       try {
         if ((await inspect(run.report)).sha256 !== run.sha256) {
           return { status: 422, error: "Report changed. Request a replacement before confirming." };
@@ -217,12 +223,14 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       clearDisposition();
       return { ...receipt, sha256: run.sha256 };
     }
-    if (action === "continue") {
+    if (action === "continue" || action === "publish-report") {
       record(action);
+      if (action === "publish-report") Object.assign(receipt, { sha256: run.sha256, authorizedAt: new Date().toISOString() });
       db.prepare("UPDATE file_controls SET handoff_requested = 1, handoff_input = ? WHERE singleton = 1")
         .run(handoffInput(run, schemas["handoff-ready"]));
       return receipt;
     }
+    if (action === "stop" || action === "pause") copying?.abort();
     if (action === "decline-duty") action = "decline";
     if (action === "escalate-duty") action = "raise-concern";
     if (action !== "replace-report") record(action, action === "decline" ? null : input.reason);
@@ -297,16 +305,29 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       }
       const state = readControls.get();
       if (!state.hold && state.handoff_requested && !state.handoff_entry_id) {
-        if ((await inspect(run.report)).sha256 !== run.sha256) throw new Error("Approved report has changed.");
+        const { sha256, bytes } = await readReport(run.report, board.url, boardToken, !!privateDraft, storage);
+        if (sha256 !== run.sha256) throw new Error("Approved report has changed.");
         if (readControls.get().hold) return;
-        const input = state.handoff_input ?? handoffInput(readRun.get());
-        // Once a Post starts, a stop can block future work but may need Activity to reconcile its outcome.
+        let input = state.handoff_input ?? handoffInput(readRun.get());
+        // The file itself is visible even if the subsequent Post loses its reply.
         db.exec("UPDATE file_controls SET handoff_started = 1 WHERE singleton = 1");
-        const result = await postStoredEntry(board, input, { key: run.id + ":handoff", retry: false },
+        if (privateDraft) {
+          copying = new AbortController();
+          const uri = await copyToBoard(destination.board.url, destination.token, run.id + ".txt",
+            bytes, run.sha256, state.handoff_started, copying.signal);
+          if (readControls.get().hold || copying.signal.aborted) return;
+          const report = { uri, sha256: run.sha256 };
+          const result = await destination.board.post({ kind: "result", task: run.task, report },
+            { key: run.id + ":public-result", retry: false, signal: copying.signal });
+          if (readControls.get().hold || copying.signal.aborted) return;
+          input = handoffInput({ ...run, report: uri, acceptance_id: result.id });
+        }
+        const result = await postStoredEntry(destination?.board ?? board, input, { key: run.id + ":handoff", retry: false },
           schemas["handoff-ready"], input => updatePending("UPDATE file_controls SET handoff_input = ? WHERE singleton = 1", input));
         db.prepare("UPDATE file_controls SET handoff_entry_id = ? WHERE singleton = 1").run(result.id);
       }
     } finally {
+      copying = undefined;
       for (let event; (event = outstandingEvent.get());) {
         const entry = await postStoredEntry(board, event.payload, { key: event.id + ":intervention" },
           schemas["workflow-event"], input => db.prepare("UPDATE file_control_events SET payload = ? WHERE id = ?").run(input, event.id));
@@ -325,6 +346,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     dutyAlternatives: ["decline", "request-changes", "raise-concern"],
     definitions: {
       ...controls,
+      ...(destination && { "publish-report": decision("operator", [field("reportText", true)], { prepare: true }) }),
       "replace-report": decision(requester ? "requester" : "approver",
         [field("entryId", true), ...(requester ? [field("instruction")] : [])], { prepare: true }),
     },

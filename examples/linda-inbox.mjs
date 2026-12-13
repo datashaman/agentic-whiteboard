@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const allowed = {
-  operator: ["pause", "resume", "stop", "retry", "sync-activity"],
+  operator: ["publish-report", "pause", "resume", "stop", "retry", "sync-activity"],
   approver: ["accept-duty", "decline-duty", "delegate", "escalate-duty"],
 };
 
@@ -47,6 +47,7 @@ function recovery(run) {
   if (run.status === "needs-retry" || run.activityPending ||
       (run.status === "awaiting-confirmation" && run.dutyDisposition === "expired") ||
       run.actions.some(offer => offer.action === "sync-activity")) return "stalled";
+  if (run.actions.some(offer => offer.action === "publish-report")) return "ready";
   return null;
 }
 

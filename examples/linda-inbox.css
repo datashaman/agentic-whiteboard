@@ -115,7 +115,7 @@ summary { width: fit-content; padding-block: .55rem; cursor: pointer; color: var
 #compose { padding-block: .75rem; }
 #compose label:first-child { font-size: 1.2rem; }
 #compose textarea, #pending textarea { margin-block: .5rem 1rem; }
-.card pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: var(--wall); }
+.card pre, #action-fields pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: var(--wall); }
 
 #directory { margin-bottom: 1rem; }
 select { font: inherit; color: inherit; background: var(--paper); padding: .6rem; border: 1px solid var(--edge); border-radius: .45rem; width: 100%; min-width: 0; }

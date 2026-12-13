@@ -178,7 +178,7 @@ export async function serveLindaActions(db, {
           });
           return response.end(file);
         }
-        const artifact = attachment && { href: attachment.href, filename: attachment.filename, sha256: attachment.sha256 };
+        const artifact = attachment && { href: attachment.href, filename: attachment.filename, sha256: attachment.sha256, separatePublication: attachment.separatePublication };
         return json(200, { instruction: actor.duty.instruction, expiresAt: new Date(actor.duty.expires).toISOString(),
           actions: available, artifact });
       }

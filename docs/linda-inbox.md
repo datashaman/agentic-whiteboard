@@ -13,9 +13,20 @@ node --env-file=.env.local examples/linda-workspace.mjs dist/whiteboard-linda --
 For a separate offline workspace, run `node examples/linda-workspace.mjs dist/whiteboard-linda`. The offline writer collects notes and records revision requests verbatim. It makes no model calls.
 
 1. Open the **Private inbox** link printed in the terminal. Describe a goal such as “Compare sales by region and flag duplicate transaction IDs.” Paste text or CSV into **Source material** and choose **Start request**. Each request has its own review thread.
-2. Respond to any sharing request. If the agent needs more information, answer its question in **In progress**. Once ready, choose **Prepare my review** and **Open review**. Request changes or confirm. The agent follows the coordinator’s handoff offer after confirmation. This workspace runs without a deliberate interruption.
-3. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
-4. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
+2. Respond to any sharing request. If the agent needs more information, answer its question in **In progress**. Once ready, choose **Prepare my review** and **Open review**. Request changes or confirm. Confirmation leaves the report private.
+3. Under **Needs attention**, open **Preview publication** and check the goal, report and checksum. Choose **Publish to board** to share the confirmed version, or cancel to keep it private.
+4. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
+5. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
+
+### Review privately and publish deliberately
+
+New requests use a separate review board. The workspace operator has access to all versions. A one-hour review link grants access to the current draft and a single response. It cannot publish, browse other versions or open the file library. After a response the link is spent. Requesting changes starts another review round with a fresh invitation.
+
+**Looks good** confirms the reviewed bytes. The operator can pause, stop or publish after confirmation. Publication checks the preview against the confirmed SHA-256 hash and verifies the stored bytes again. All readers of the work board then see the goal, confirmed file, result entry and handoff. The review history and earlier drafts stay on the review board. **Inspect run** links to shared Activity. The workspace keeps the operator decision, time and digest in its local receipt.
+
+A file can become visible before the handoff entry arrives. If publication is uncertain, check Files and Activity. A retry checks the existing destination and reuses the same entry keys. Stopping cannot recall a file already copied.
+
+Older requests continue on their original board. Existing copies and revisions of those requests remain accessible there. Start a new request for private review. Standalone file coordinators outside the workspace retain their original handoff flow.
 
 ### Control what the workspace sends
 
@@ -30,9 +41,9 @@ Open **Request history** before publication or **Inspect run** afterwards to see
 
 **What board readers see** depends on where the work runs.
 
-- Built-in agents exchange inputs and drafts inside the workspace process. The board carries the goal, invitations, receipts and published reports. Keep sensitive details out of the goal. Reports become visible on the board before human approval and can include source text. The offline writer copies text into its report.
+- Built-in agents exchange inputs and drafts inside the workspace process. The shared board carries worker advertisements and encrypted exchanges. Check the goal and report for sensitive material before publication. The offline writer copies text into its report.
 - Consenting to OpenAI sends the selected material to OpenAI without creating a separate board copy of the original files.
-- Consenting to a connected worker shares its invitation, reply and referenced files with **all board readers**. Even **Allow once** creates lasting board copies. Declining prevents a new send. Revoking cannot withdraw an existing copy.
+- Consenting to a connected worker shares the request and draft with that worker. Referenced files are copied for **all board readers**. Even **Allow once** creates lasting board copies. Declining prevents a new send. Revoking cannot withdraw an existing copy.
 
 Only give board access to trusted participants. Anyone with the private workspace link can preview the entire source library.
 
@@ -95,7 +106,9 @@ For requests with attachments, the invitation includes `context.files` with name
 
 Workers Post ordinary `agent-available` entries every 30 seconds with a 75-second expiry. The workspace checks the board every five seconds and uses the newest advertisement per ID. Busy means the workspace has assigned an active turn. A worker Takes an `agent-invitation` for its current instance and Posts an `agent-response` with the matching turn ID. The workspace waits up to 60 seconds. Assignment, refusal and human decisions are saved in workspace SQLite. Worker discovery adds no special board types.
 
-Only grant worker credentials to trusted participants. Board permissions apply to the entire board, including shared files, invitations and replies. Agent names and capabilities are self-reported. Assignment routes work and provides no access isolation.
+Restart connected workers using the updated `serveAgent` helper. The instance identifier is now a public key. Older UUID advertisements are ignored. The sender uses a fresh key for each turn. The [exchange helper](../examples/linda-exchange.mjs) encrypts the context and response separately. Other readers can see the routing metadata and any explicitly shared files.
+
+Only grant credentials to trusted workers. Names and capabilities are self-reported. Encryption protects message contents from other board readers. It does not verify an advertised identity or restrict what the selected worker does with the material.
 
 ### Privacy and limits
 
@@ -128,7 +141,7 @@ Open the printed link on the same machine. Anyone with that link can exercise th
 
 Use `node examples/linda-report-agent.mjs request 'Check the figures against the draft.'` in the configured agent terminal. A file coordinator with a pending request appears under **Review requests**.
 
-Choose **Prepare my review**, then **Open review**. The agent’s instructions carry over to a private, one-hour invitation. Opening it leaves the decision pending. Read the report and write a reply if you like. **Looks good** confirms the report. **Request changes** sends your feedback for a revision. Both publish your words on the board. If you leave without responding, the link expires and an approver can issue another.
+Choose **Prepare my review**, then **Open review**. The agent’s instructions carry over to a private, one-hour invitation. Opening it leaves the decision pending. Read the report and write a reply if you like. **Looks good** confirms the report. **Request changes** sends your feedback for a revision. For standalone coordinators both publish your words on the configured board. The persistent workspace keeps new reviews on its separate review board. If you leave without responding, the link expires and an approver can issue another.
 
 The inbox also offers **More options**.
 

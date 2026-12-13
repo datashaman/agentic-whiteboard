@@ -46,3 +46,25 @@ export async function verifiedReport(report, boardURL, boardToken, storage) {
   if (sha256 !== report.sha256) throw new Error("Report differs from the reviewed content.");
   return bytes;
 }
+
+// Reconcile a lost PUT reply at the same destination before attempting another upload.
+export async function copyToBoard(boardURL, token, name, bytes, sha256, retry, signal) {
+  const board = new URL(boardURL);
+  const root = new URL("/files/" + board.pathname.split("/").at(-1), board);
+  const uri = root.href + "/" + encodeURIComponent(name);
+  const options = { redirect: "error", headers: { Authorization: "Bearer " + token },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) };
+  let exists = false;
+  if (retry) {
+    const list = await fetch(root, options);
+    if (!list.ok) throw new Error("Could not check the previous board copy.");
+    exists = (await list.json()).includes(name);
+  }
+  if (!exists) {
+    const response = await fetch(uri, { ...options, method: "PUT", body: bytes });
+    await response.body?.cancel();
+    if (![201, 409].includes(response.status)) throw new Error("Could not share the file.");
+  }
+  await verifiedReport({ uri, sha256 }, boardURL, token, {});
+  return uri;
+}

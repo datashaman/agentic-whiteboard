@@ -52,6 +52,13 @@ if (!settings.workers) {
   settings.workers = { writer: issue("Report writer", "read,post,take"), table: issue("Table checker", "read,post,take") };
   save(settings);
 }
+if (!settings.drafts) {
+  const id = "drafts-" + randomUUID();
+  cli("board", "create", id, "Private workspace reviews");
+  const token = JSON.parse(cli("access", "issue", id, "Private review coordinator", "read,post")).token;
+  settings.drafts = { id, token };
+  save(settings);
+}
 // A restored board must reclaim its original port before receiving any credentials.
 const probe = createServer().listen(settings.port, "127.0.0.1");
 await once(probe, "listening");
@@ -61,6 +68,7 @@ const boardURL = "http://" + host + "/api/boards/work";
 const { files, upload, read, share } = attachments(settings, db, boardURL);
 const human = new Whiteboard(boardURL, settings.human);
 const coordinator = new Whiteboard(boardURL, settings.coordinator);
+const drafts = new Whiteboard("http://" + host + "/api/boards/" + settings.drafts.id, settings.drafts.token);
 const service = spawn(resolve(binary), ["serve"], { ...options, env: { ...env, WHITEBOARD_ADDR: host }, stdio: ["ignore", "ignore", "inherit"] });
 const stopping = new AbortController();
 const stop = () => {
@@ -79,9 +87,11 @@ async function connect(job) {
   const state = new DatabaseSync(join(folder, job.id + ".db"));
   try {
     lockCoordinator(state);
-    const owner = createHash("sha256").update(settings.coordinator).digest("hex");
-    const server = await serveFileControls(state, coordinator, settings.coordinator, owner, job.source,
-      job.port ?? 0, await coordinator.details(), job.credentials);
+    const board = job.privateDrafts ? drafts : coordinator;
+    const token = job.privateDrafts ? settings.drafts.token : settings.coordinator;
+    const owner = createHash("sha256").update(token).digest("hex");
+    const server = await serveFileControls(state, board, token, owner, job.source,
+      job.port ?? 0, await board.details(), job.credentials, { board: coordinator, token: settings.coordinator });
     job.port = server.address().port;
     save(job);
     const url = "http://127.0.0.1:" + job.port;
@@ -162,10 +172,6 @@ async function advance(job, signal) {
       await client.act(run, "request-review", { instruction: job.firstInstruction });
       return;
     }
-    if (run.actions.some(action => action.action === "continue")) {
-      await client.act(run, "continue");
-      return;
-    }
     if (!run.actions.some(action => action.action === "replace-report")) return;
     await draft(job, run.roundId, signal, client);
   } else {
@@ -178,7 +184,7 @@ async function advance(job, signal) {
       save(job);
     }
     if (!canSend(job, agent)) return;
-    const request = await human.post({ kind: "report-request", task: job.goal, material: "",
+    const request = await (job.privateDrafts ? drafts : human).post({ kind: "report-request", task: job.goal, material: "",
       clarifications: [], agent: job.agent }, { key: job.id + ":assignment:" + job.version + ":" + turn, signal });
     signal.throwIfAborted();
     job.taskId = request.id;
@@ -308,7 +314,8 @@ async function produce(job, round, agent, signal, requester) {
     return { ...answer, report: answer.report + appendix(check) + sources };
   };
   const result = await writeReport({
-    boardURL, boardToken: settings.agent, taskId: job.taskId, requester, signal,
+    boardURL: job.privateDrafts ? drafts.url : boardURL, boardToken: job.privateDrafts ? settings.drafts.token : settings.agent,
+    taskId: job.taskId, requester, signal,
     publicationId: key, generate,
     onDraft(output) {
       signal.throwIfAborted();
@@ -417,7 +424,7 @@ async function submit(input, json) {
     if (job) return job.goal === input.goal && job.material === input.material && job.invited === target && !!job.localOnly === localOnly && !!job.independent === independent
       ? json(200, { id: job.id }) : json(409, { error: "This request ID is already in use." });
     job = { id: input.id, name: "#" + (jobs.length + 1) + " " + (input.goal.length > 80 ? input.goal.slice(0, 79) + "…" : input.goal),
-      version: 0, localOnly, independent, files: selected, invited: target, agent: target, events: [],
+      version: 0, privateDrafts: true, localOnly, independent, files: selected, invited: target, agent: target, events: [],
       goal: input.goal, material: input.material, calls: 0, clarifications: [], reports: [],
       credentials: { requester: secret(), approver: secret(), operator: secret() } };
     jobs.push(job);

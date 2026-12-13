@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { exchange } from "../examples/linda-exchange.mjs";
 import { Whiteboard } from "../shared/whiteboard.mjs";
 import { chromium, expect } from "@playwright/test";
 
@@ -18,7 +19,7 @@ const browser = await chromium.launch({ env: browserEnv });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const timeout = live ? 60_000 : 15_000;
-let child, step, link;
+let child, step, link, observer;
 async function stop() {
   if (!child || child.exitCode !== null || child.signalCode) return;
   const done = once(child, "exit");
@@ -31,8 +32,10 @@ async function restart() {
     cwd, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...(live && { OPENAI_API_KEY }) },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  const lines = createInterface({ input: child.stdout });
-  const [line] = await once(lines, "line", { signal: AbortSignal.timeout(10_000) });
+  const lines = createInterface({ input: child.stdout, signal: AbortSignal.timeout(10_000) });
+  const output = lines[Symbol.asyncIterator]();
+  const line = (await output.next()).value;
+  observer = (await output.next()).value.split(" ").at(-1);
   lines.close();
   link = new URL(line.split(" ").at(-1));
   assert.equal((await fetch(link.origin + "/work", { method: "POST" })).status, 401);
@@ -49,14 +52,23 @@ async function checkLateReplies() {
   const headers = { Authorization: "Bearer " + link.hash.slice(1) };
   const snapshot = () => fetch(link.origin + "/inbox", { headers }).then(response => response.json());
   const submit = body => fetch(link.origin + "/work", { method: "POST", headers, body: JSON.stringify(body) });
-  const board = new Whiteboard((await snapshot()).runs[0].boardUrl, token);
+  const board = new Whiteboard((await snapshot()).runs[0].publicationBoard, token);
   const inventory = async () => {
     const response = await fetch(new URL("/files/work", board.url), { headers: { Authorization: "Bearer " + token } });
     assert.equal(response.status, 200);
     return (await response.json()).filter(name => name.endsWith(".csv") || name.endsWith(".png"));
   };
   assert.deepEqual(await inventory(), []);
-  const instance = crypto.randomUUID();
+  const worker = exchange();
+  const instance = worker.publicKey;
+  async function takeInvitation() {
+    const { payload } = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
+    assert.equal(typeof payload.context, "string");
+    const channel = worker.channel(payload.sender, payload.turn);
+    const context = await channel.open("context", payload.context);
+    return { context, reply: async answer => board.post({ kind: "agent-response", turn: payload.turn,
+      instance, answer: await channel.seal("answer", answer) }) };
+  }
   await board.post({ kind: "agent-available", agent: "independent", instance, capability: "report",
     name: "Independent writer", description: "Writes sample reports." }, { expiresAt: new Date(Date.now() + 120_000).toISOString() });
   await expect.poll(async () => (await snapshot()).workspace.agents.some(agent => agent.id === "independent"), { timeout }).toBe(true);
@@ -75,21 +87,20 @@ async function checkLateReplies() {
     assert.equal((await job()).permission.scope, "denied");
     assert.equal((await submit({ action: "reconsider", id, revision: (await job()).revision })).status, 202);
     assert.equal((await submit({ action: "once", id, revision: (await job()).revision })).status, 202);
-    const invitation = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
+    const invitation = await takeInvitation();
     assert.equal((await job()).permission, undefined);
-    assert.equal(invitation.payload.context.task, goal);
+    assert.equal(invitation.context.task, goal);
     const decision = { action, id, agent: "writer", revision: (await job()).revision };
     assert.equal((await submit(decision)).status, 202);
     assert.equal((await submit(decision)).status, 409);
-    await board.post({ kind: "agent-response", turn: invitation.payload.turn, instance,
-      answer: { report: "Obsolete", instruction: "Please review." } });
+    await invitation.reply({ report: "Obsolete", instruction: "Please review." });
     if (action === "assign") {
       await expect.poll(async () => (await job()).reports.length, { timeout }).toBe(1);
       assert.match((await job()).reports[0].text, /New data/);
     } else {
       assert.equal((await job()).hold, "cancelled");
     }
-    assert.equal((await board.browse({ kind: "result", task: goal })).entries.length, action === "assign" ? 1 : 0);
+    assert.equal((await board.browse({ kind: "result", task: goal })).entries.length, 0);
   }
   step = "enforcing local-only assignment";
   assert.equal((await submit({ action: "start", id: crypto.randomUUID(), goal: "Local", material: "", localOnly: true, agent: "independent" })).status, 400);
@@ -110,16 +121,15 @@ async function checkLateReplies() {
   assert.deepEqual(await inventory(), []);
   await button(page, "Reconsider").click();
   await button(page, "Allow for this request").click();
-  const invitation = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
-  assert.equal(invitation.payload.context.format, undefined);
-  const [fileRef] = invitation.payload.context.files;
+  const invitation = await takeInvitation();
+  assert.equal(invitation.context.format, undefined);
+  const [fileRef] = invitation.context.files;
   assert.equal(fileRef.name, "sales.csv");
   assert.deepEqual(await inventory(), [new URL(fileRef.uri).pathname.split("/").at(-1)]);
   const source = await fetch(fileRef.uri, { headers: { Authorization: "Bearer " + token } });
   assert.match(await source.text(), /Alice,2.15/);
   assert.match(fileRef.sha256, /^[a-f0-9]{64}$/);
-  await board.post({ kind: "agent-response", turn: invitation.payload.turn, instance,
-    answer: { delegate: "table", report: "Payments\nTotal: 4.00", instruction: "Please review." } });
+  await invitation.reply({ delegate: "table", report: "Payments\nTotal: 4.00", instruction: "Please review." });
   const item = page.locator("article").filter({ hasText: "Verify the payments" });
   const warning = "Totals differ. The draft says 4.00. The table adds up to 3.10.";
   const pending = page.locator("#pending-items").filter({ hasText: "Verify the payments" });
@@ -150,24 +160,22 @@ async function checkLateReplies() {
   await expect(button(item, "Allow once")).toBeVisible({ timeout });
   assert.equal((await board.browse({ kind: "agent-invitation", instance })).entries.length, 0);
   await button(item, "Allow once").click();
-  const revision = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
-  assert.deepEqual(revision.payload.context.files, [fileRef]);
+  const revision = await takeInvitation();
+  assert.deepEqual(revision.context.files, [fileRef]);
   assert.equal((await inventory()).length, 1);
-  assert.equal(revision.payload.context.previousReport, "Payments\nTotal: 4.00");
-  await board.post({ kind: "agent-response", turn: revision.payload.turn, instance,
-    answer: { report: "Payments\nTotal: 3.50", instruction: "Check again." } });
+  assert.equal(revision.context.previousReport, "Payments\nTotal: 4.00");
+  await revision.reply({ report: "Payments\nTotal: 3.50", instruction: "Check again." });
   await page.bringToFront();
   await expect(item.getByLabel("Correction for the writer")).toBeVisible({ timeout });
   await restart();
   await item.getByLabel("Correction for the writer").fill("Include all three rows.");
   await button(item, "Ask for a correction").click();
   await button(item, "Allow once").click({ timeout });
-  const correction = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 5000 });
-  assert.equal(correction.payload.context.previousReport, "Payments\nTotal: 3.50");
-  assert.equal(correction.payload.context.feedback, "Include all three rows.");
-  assert.match(correction.payload.context.conversation.at(-2).message, /3.50/);
-  await board.post({ kind: "agent-response", turn: correction.payload.turn, instance,
-    answer: { report: "Payments\nTotal: 3.10", instruction: "Please check the correction." } });
+  const correction = await takeInvitation();
+  assert.equal(correction.context.previousReport, "Payments\nTotal: 3.50");
+  assert.equal(correction.context.feedback, "Include all three rows.");
+  assert.match(correction.context.conversation.at(-2).message, /3.50/);
+  await correction.reply({ report: "Payments\nTotal: 3.10", instruction: "Please check the correction." });
   await page.bringToFront();
   await expect(item.locator(".note").filter({ hasText: "Totals agree at 3.10" })).toBeVisible({ timeout });
   await expect(item.locator(".note").filter({ hasText: warning })).toBeHidden();
@@ -200,9 +208,9 @@ try {
   step = "preparing a report";
   await expect(button(page, "Prepare my review")).toBeVisible({ timeout });
   await button(page, "Prepare my review").click();
-  const link = page.getByRole("link", { name: "Open review" });
-  await expect(link).toBeVisible();
-  const invitation = await link.getAttribute("href");
+  const reviewLink = page.getByRole("link", { name: "Open review" });
+  await expect(reviewLink).toBeVisible();
+  let invitation = await reviewLink.getAttribute("href");
   step = "restoring a one-shot invitation";
   await restart();
   let review = await browser.newPage();
@@ -216,15 +224,59 @@ try {
     await page.bringToFront();
     await expect(page.getByText("Read report · version 2")).toBeVisible({ timeout });
     await button(page, "Prepare my review").click();
-    await expect(link).toBeVisible();
+    await expect(reviewLink).toBeVisible();
     review = await browser.newPage();
-    await review.goto(await link.getAttribute("href"));
+    invitation = await reviewLink.getAttribute("href");
+    await review.goto(invitation);
     await expect(review.locator("#preview")).toContainText("Check the northern figure.");
   }
+  const snapshot = () => fetch(link.origin + "/inbox", { headers: { Authorization: "Bearer " + link.hash.slice(1) } }).then(response => response.json());
+  const before = (await snapshot()).runs[0];
+  const board = new Whiteboard(before.publicationBoard, observer);
+  const inventory = () => fetch(new URL("/files/work", board.url), { headers: { Authorization: "Bearer " + observer } }).then(response => response.json());
+  assert.deepEqual(await inventory(), []);
+  assert.equal((await board.browse({ task: goal })).entries.length, 0);
+  assert.ok([401, 403, 404].includes((await fetch(before.report.uri, { headers: { Authorization: "Bearer " + observer } })).status));
+  assert.equal((await snapshot()).runs.some(run => run.actions.some(action => action.action === "publish-report")), false);
+  const duty = new URL(invitation);
+  const dutyHeaders = { Authorization: "Bearer " + duty.hash.slice(1) };
+  assert.equal((await fetch(duty.origin + "/run", { headers: dutyHeaders })).status, 403);
+  const approved = await review.locator("#preview").textContent();
   await button(review, "Looks good").click();
   await expect(review.getByText("Confirmation recorded")).toBeVisible();
-  step = "completing the handoff";
+  assert.equal((await fetch(duty.origin + "/duty/report", { headers: dutyHeaders })).status, 401);
+  step = "checking private confirmation across restart";
+  await restart();
+  await expect(button(page, "Preview publication")).toBeVisible({ timeout });
+  assert.deepEqual(await inventory(), []);
+  assert.equal((await board.browse({ task: goal })).entries.length, 0);
+  const publish = (await snapshot()).runs.flatMap(run => run.actions).find(action => action.action === "publish-report");
+  const send = reportText => fetch(link.origin + publish.href, {
+    method: publish.method, headers: { Authorization: "Bearer " + link.hash.slice(1), "Idempotency-Key": crypto.randomUUID(),
+      "Content-Type": "application/json" }, body: JSON.stringify({ reportText }),
+  });
+  assert.equal((await send("changed preview")).status, 409);
+  await button(page, "Preview publication").click();
+  assert.equal(await page.locator("#action-fields pre").textContent(), approved);
+  await page.locator("#cancel-action").click();
+  assert.deepEqual(await inventory(), []);
+  step = "losing the publication reply after the operator confirms";
+  let publicationStatus;
+  await page.route("**/publish-report", async route => {
+    publicationStatus = (await route.fetch()).status();
+    await route.abort();
+  }, { times: 1 });
+  await button(page, "Preview publication").click();
+  await button(page, "Publish to board").click();
   await expect(page.locator(".tag", { hasText: "Completed" })).toBeVisible({ timeout });
+  assert.equal(publicationStatus, 200);
+  assert.equal((await send(approved)).status, 409);
+  assert.equal((await inventory()).length, 1);
+  const published = (await board.browse({ kind: "handoff-ready", task: goal })).entries;
+  assert.equal(published.length, 1);
+  const response = await fetch(published[0].payload.report.uri, { headers: { Authorization: "Bearer " + observer } });
+  assert.equal(await response.text(), approved);
+  assert.equal((await board.browse({ kind: "result", task: goal })).entries.length, 1);
   step = "reopening the completed thread";
   await restart();
   await expect(page.locator(".tag", { hasText: "Completed" })).toBeVisible();
