@@ -2,19 +2,31 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore: ['**/*.md']
   push:
     branches: [main]
+    paths-ignore: ['**/*.md']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  api:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [standard, linda]
+        database: [postgres]
     services:
-      postgres:
-        image: postgres:18-alpine
+      postgres: &postgres
+        # An empty image skips the service for the SQLite browser job.
+        image: ${{ matrix.database == 'postgres' && 'postgres:18-alpine' || '' }}
         env:
           POSTGRES_DB: whiteboard_test
           POSTGRES_USER: whiteboard
@@ -27,13 +39,37 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
-      TEST_DATABASE_URL: postgresql://whiteboard:whiteboard@127.0.0.1:5432/whiteboard_test?sslmode=disable
+      TEST_DATABASE_URL: &database postgresql://whiteboard:whiteboard@127.0.0.1:5432/whiteboard_test?sslmode=disable
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # Keep race-instrumented dependencies separate from release builds.
+          cache-dependency-path: |
+            go.mod
+            go.sum
       - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Vet Go packages
+        if: matrix.profile == 'standard'
+        run: go vet ./...
+      - name: Test API and worker against PostgreSQL
+        run: |
+          test -n "$TEST_DATABASE_URL"
+          go test -race -count=1 -tags "${{ matrix.profile == 'linda' && 'linda' || '' }}" ./...
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - &node
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -41,39 +77,80 @@ jobs:
             web/package-lock.json
             e2e/package-lock.json
             mcp/package-lock.json
-      - name: Test API and worker against PostgreSQL
+      - name: Test and build web assets
         run: |
-          test -n "$TEST_DATABASE_URL"
-          go vet ./...
-          go test -race -count=1 ./...
-          go test -race -count=1 -tags linda ./...
-      - name: Install browser and file handoff dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y rclone openssl
-          rclone version
-          openssl version
           npm --prefix web ci
-          npm --prefix e2e ci
-          npm --prefix e2e exec -- playwright install --with-deps chromium
-      - name: Test browser and private file handoff
-        run: |
           npm --prefix web test
-          npm --prefix e2e test
-          TEST_DATABASE_URL='' npm --prefix e2e test
-      - name: Test bundled standalone handoffs and restore
+          npm --prefix web run build
+      - name: Build test executables
         run: |
-          CGO_ENABLED=0 go build -tags bundled -o "$RUNNER_TEMP/whiteboard" .
-          node e2e/standalone.mjs "$RUNNER_TEMP/whiteboard"
-          CGO_ENABLED=0 go build -tags bundled,linda -o "$RUNNER_TEMP/whiteboard-linda" .
-          node e2e/standalone.mjs "$RUNNER_TEMP/whiteboard-linda" --linda
-      - name: Test MCP and operator CLI
-        run: |
-          npm --prefix mcp ci
-          npm --prefix mcp test -- "$RUNNER_TEMP/whiteboard"
+          go build -o dist/server .
+          CGO_ENABLED=0 go build -tags bundled -o dist/whiteboard .
+          CGO_ENABLED=0 go build -tags bundled,linda -o dist/whiteboard-linda .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-build
+          path: |
+            dist/
+            web/dist/
+          retention-days: 1
+          compression-level: 1
       - name: Validate Compose
         env:
           POSTGRES_PASSWORD: test
           FILE_STORE_WORKER_PASSWORD: test
           FILE_STORE_REVIEWER_PASSWORD: test
         run: docker compose --profile worker config --quiet
+
+  browser:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [postgres, sqlite]
+    services:
+      postgres: *postgres
+    steps:
+      - uses: actions/checkout@v6
+      - *node
+      - &download
+        uses: actions/download-artifact@v4
+        with:
+          name: test-build
+      - name: Install browser and file handoff dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rclone openssl
+          rclone version
+          openssl version
+          npm --prefix e2e ci
+          npm --prefix e2e exec -- playwright install --with-deps --only-shell chromium
+      - name: Test browser and private file handoff
+        env:
+          TEST_DATABASE_URL: *database
+        run: |
+          chmod +x dist/server
+          if [[ "${{ matrix.database }}" == sqlite ]]; then unset TEST_DATABASE_URL; fi
+          node e2e/run.mjs --prebuilt
+
+  standalone:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - *node
+      - *download
+      - name: Test bundled standalone handoffs and restore
+        run: |
+          chmod +x dist/whiteboard dist/whiteboard-linda
+          npm --prefix e2e ci
+          npm --prefix e2e exec -- playwright install --with-deps --only-shell chromium
+          node e2e/standalone.mjs dist/whiteboard
+          node e2e/standalone.mjs dist/whiteboard-linda --linda
+      - name: Test MCP and operator CLI
+        run: |
+          npm --prefix mcp ci
+          npm --prefix mcp test -- "$GITHUB_WORKSPACE/dist/whiteboard"

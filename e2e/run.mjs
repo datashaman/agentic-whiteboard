@@ -12,7 +12,8 @@ const databaseURL = process.env.TEST_DATABASE_URL;
 const e2e = fileURLToPath(new URL(".", import.meta.url));
 const root = fileURLToPath(new URL("..", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "whiteboard-e2e-"));
-const binary = join(scratch, "whiteboard");
+const prebuilt = process.argv.includes("--prebuilt");
+const binary = prebuilt ? join(root, "dist", "server") : join(scratch, "whiteboard");
 const board = `e2e-${randomUUID()}`;
 
 function run(command, args, capture = false) {
@@ -40,8 +41,10 @@ function issueToken(actor, permissions, target = board) {
 
 try {
   writeFileSync(join(scratch, "whiteboard.toml"), '[files]\ndirectory = "artifacts"\n');
-  run("go", ["build", "-o", binary, "."]);
-  run("npm", ["--prefix", "web", "run", "build"]);
+  if (!prebuilt) {
+    run("go", ["build", "-o", binary, "."]);
+    run("npm", ["--prefix", "web", "run", "build"]);
+  }
   run(binary, ["migrate"]);
   run(binary, ["board", "create", board, "Whiteboard browser test"]);
   run(binary, ["board", "task-view", board, "legacy"]);
