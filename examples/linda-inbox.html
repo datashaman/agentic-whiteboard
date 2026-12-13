@@ -15,7 +15,10 @@
   <main class="frame">
     <header class="page-head">
       <h1>Your inbox</h1>
-      <button type="button" id="refresh" disabled>Refresh</button>
+      <div>
+        <button type="button" id="history" hidden>Run history</button>
+        <button type="button" id="refresh" disabled>Refresh</button>
+      </div>
     </header>
     <p id="status" role="status" tabindex="-1">Opening inbox…</p>
 
@@ -103,6 +106,16 @@
     </div>
   </main>
 
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <header class="page-head">
+      <h2 id="history-title">Run history</h2>
+      <form method="dialog"><button>Close history</button></form>
+    </header>
+    <label for="history-search">Search by request, participant, file or outcome</label>
+    <input type="search" id="history-search" autofocus>
+    <p id="history-count" role="status"></p>
+    <ol id="history-list" class="queue-items"></ol>
+  </dialog>
   <dialog id="action-dialog" aria-labelledby="action-title" aria-describedby="action-context action-hint">
     <h2 id="action-title"></h2>
     <p id="action-context"></p>

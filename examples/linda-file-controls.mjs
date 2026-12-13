@@ -65,12 +65,12 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
       id TEXT PRIMARY KEY, instruction TEXT NOT NULL, disposition TEXT, terms TEXT
     );
     CREATE TABLE IF NOT EXISTS file_thread (
-      seq INTEGER PRIMARY KEY, at TEXT, action TEXT NOT NULL, sourceEntryId TEXT NOT NULL, message TEXT
+      seq INTEGER PRIMARY KEY, at TEXT, action TEXT NOT NULL, sourceEntryId TEXT NOT NULL, message TEXT, role TEXT
     );
     CREATE TABLE IF NOT EXISTS file_controls (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1), original_source TEXT NOT NULL, hold TEXT, reason TEXT,
       changes TEXT, disposition TEXT, handoff_requested INTEGER NOT NULL DEFAULT 0,
-      handoff_started INTEGER NOT NULL DEFAULT 0, handoff_entry_id TEXT, handoff_input TEXT
+      handoff_started INTEGER NOT NULL DEFAULT 0, handoff_entry_id TEXT, handoff_input TEXT, handoff_at TEXT
     );
     CREATE TABLE IF NOT EXISTS file_objections (
       id TEXT PRIMARY KEY, sourceEntryId TEXT NOT NULL, reason TEXT NOT NULL, evidence TEXT NOT NULL,
@@ -85,6 +85,9 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
   if (!db.prepare("PRAGMA table_info(file_controls)").all().some(column => column.name === "handoff_input")) {
     db.exec("ALTER TABLE file_controls ADD COLUMN handoff_input TEXT");
+  }
+  if (!db.prepare("PRAGMA table_info(file_controls)").all().some(column => column.name === "handoff_at")) {
+    db.exec("ALTER TABLE file_controls ADD COLUMN handoff_at TEXT");
   }
   if (!db.prepare("PRAGMA table_info(file_review_request)").all().some(column => column.name === "disposition")) {
     db.exec("ALTER TABLE file_review_request ADD COLUMN disposition TEXT");
@@ -129,8 +132,11 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
 
   const reviewRequest = db.prepare("SELECT instruction, disposition, terms FROM file_review_request WHERE id = ?");
   const addRequest = db.prepare("INSERT INTO file_review_request (id, instruction) VALUES (?, ?)");
-  const append = db.prepare("INSERT INTO file_thread (at, action, sourceEntryId, message) VALUES (?, ?, ?, ?)");
-  const thread = db.prepare("SELECT * FROM file_thread ORDER BY seq");
+  if (!db.prepare("PRAGMA table_info(file_thread)").all().some(column => column.name === "role")) {
+    db.exec("ALTER TABLE file_thread ADD COLUMN role TEXT");
+  }
+  const append = db.prepare("INSERT INTO file_thread (at, action, sourceEntryId, message, role) VALUES (?, ?, ?, ?, ?)");
+  const thread = db.prepare("SELECT seq, at, action, sourceEntryId, message FROM file_thread WHERE action NOT IN ('delegate', 'retry', 'sync-activity') ORDER BY seq");
   // An existing request may predate threads. Its original timestamp is unknown.
   db.exec(`INSERT INTO file_thread (action, sourceEntryId, message)
     SELECT 'request-review', source_id, instruction FROM file_acceptance JOIN file_review_request USING (id)
@@ -246,7 +252,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     // The action server commits this turn and the decision in the same receipt transaction.
     const request = reviewRequest.get(run.id);
     function record(kind, message = null, source = run.source_id) {
-      if (request || input.instruction) append.run(new Date().toISOString(), kind, source, message);
+      if (request || input.instruction) append.run(new Date().toISOString(), kind, source, message, actor.split(":")[0]);
     }
     if (action === "request-review") {
       addRequest.run(run.id, input.instruction);
@@ -384,6 +390,9 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
   }
 
   async function publish(action) {
+    if (action === "retry" || action === "sync-activity") {
+      append.run(new Date().toISOString(), action, readRun.get().source_id, null, "operator");
+    }
     const updatePending = (query, input) => {
       if (readControls.get().hold) throw new Error("The run is on hold.");
       db.prepare(query).run(input);
@@ -418,7 +427,8 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         }
         const result = await postStoredEntry(destination?.board ?? board, input, { key: run.id + ":handoff", retry: false },
           schemas["handoff-ready"], input => updatePending("UPDATE file_controls SET handoff_input = ? WHERE singleton = 1", input));
-        db.prepare("UPDATE file_controls SET handoff_entry_id = ? WHERE singleton = 1").run(result.id);
+        db.prepare("UPDATE file_controls SET handoff_entry_id = ?, handoff_at = ? WHERE singleton = 1")
+          .run(result.id, new Date().toISOString());
       }
     } finally {
       copying = undefined;
@@ -430,7 +440,7 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
     }
   }
 
-  return serveLindaActions(db, {
+  const server = await serveLindaActions(db, {
     credentials, boardToken, requester, observer, port, current, prepare, validate: validateDeadline, apply, publish, publication, report, delegatedAction: "confirm",
     thread(role) {
       if (role === "approver") return thread.all();
@@ -445,8 +455,19 @@ export async function serveFileControls(db, board, boardToken, owner, sourceId, 
         [field("entryId", true), ...(requester ? [field("instruction")] : [])], { prepare: true }),
     },
     onDelegate: () => {
+      append.run(new Date().toISOString(), "delegate", readRun.get().source_id, null, "approver");
       setDutyDisposition.run("delegated", readRun.get().id);
       clearDisposition();
     },
   });
+  // Only the owning workspace can inspect past evidence. Never include it in a review thread.
+  function history() {
+    const { status, handoff, handoffEntryId, publicationBoard } = current(() => undefined);
+    return {
+      status, handoff, handoffEntryId, publicationBoard, publishedAt: readControls.get().handoff_at,
+      thread: db.prepare("SELECT * FROM file_thread ORDER BY seq").all(),
+      objections: db.prepare("SELECT sourceEntryId, reason, evidence, resolution, rationale FROM file_objections ORDER BY rowid").all(),
+    };
+  }
+  return { server, history };
 }

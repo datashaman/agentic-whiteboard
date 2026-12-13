@@ -18,6 +18,16 @@ For a separate offline workspace, run `node examples/linda-workspace.mjs dist/wh
 4. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
 5. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
 
+### Find a past run
+
+Open **Run history** in the persistent workspace. Search by request, file, participant or outcome, including **Cancelled**, **Stopped** and **Uncertain**. Each row shows the writer, start time and elapsed duration. Reopen the dialog to refresh its snapshot. Older requests may have undated events and no recorded start time.
+
+Expand a row to inspect the original inputs, report versions, disclosure records, objection evidence and decision timeline. The handoff link opens the published entry when one exists. A publication attempt alone does not establish delivery. For an uncertain outcome, check board Activity and follow the current recovery offers in **Needs attention**.
+
+**Run again** opens an editable copy of the original goal, source material, file references and assignment preferences. For a limited disclosure, this restores the full original inputs. Check the selection before choosing **Start request**. The new request has its own identity and needs fresh sharing decisions. Answers, agreements, review links, approvals and publication decisions stay with the previous run.
+
+Anyone with the private workspace link can read this history, including original inputs and evidence. Keep it private. The separate observer inbox and one-shot links have no access to the workspace history. Temporary rehearsals remove their data on exit.
+
 ### Review privately and publish deliberately
 
 New requests use a separate review board. The workspace operator has access to all versions. A review link lasting up to one hour grants access to the current draft and a single response. It cannot publish, browse other versions or open the file library. After a response the link is spent. Requesting changes starts another review round with a fresh invitation.
