@@ -91,11 +91,13 @@ async function inspect(source, index) {
   }
 }
 
-export async function serveInbox(sources = new Map(configure().entries()), workspace, observerTriggers) {
+export async function serveInbox(sources = configure(), workspace, observerTriggers) {
+  if (Array.isArray(sources)) sources = new Map(sources.entries());
   const session = randomBytes(32).toString("base64url");
   const assets = new Map([
     ["/", ["text/html", "linda-inbox.html"]],
-    ["/linda-inbox-page.mjs", ["text/javascript", "linda-inbox-page.mjs"]],
+    ...["page", "ui", "files", "triggers", "history"].map(name =>
+      ["/linda-inbox-" + name + ".mjs", ["text/javascript", "linda-inbox-" + name + ".mjs"]]),
     ["/linda-inbox.css", ["text/css", "linda-inbox.css"]],
   ]);
   const server = createServer({ requestTimeout: 15_000 }, async (request, response) => {

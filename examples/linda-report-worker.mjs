@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Whiteboard, numberText } from "../shared/whiteboard.mjs";
-import { verifiedReport } from "./linda-report.mjs";
+import { copyToBoard, verifiedReport } from "./linda-report.mjs";
 
 function parseCount(text) {
   return /^\d+$/.test(text) ? Number(text) : NaN;
 }
 
-export async function writeReport({ boardURL, boardToken, taskId, generate, signal, requester, publicationId = randomUUID(), onDraft }) {
+export async function writeReport({ boardURL, boardToken, taskId, generate, signal, requester, publicationId = randomUUID(), retryUpload = false, onDraft }) {
   const board = new Whiteboard(boardURL, boardToken);
   const { payload } = await board.entry(taskId, { signal });
   const { task } = payload;
@@ -48,17 +48,11 @@ export async function writeReport({ boardURL, boardToken, taskId, generate, sign
   // A human may have intervened while the model was writing.
   signal.throwIfAborted();
   if (run && !canRevise(await requester.read())) return;
-  const uri = new URL("/files/" + new URL(board.url).pathname.split("/").at(-1) + "/" + publicationId + ".txt", board.url);
-  const upload = await fetch(uri, {
-    method: "PUT", body: report, redirect: "error", headers: { Authorization: "Bearer " + boardToken },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-  });
-  if (upload.status === 409) {
-    const sha256 = createHash("sha256").update(report).digest("hex");
-    await verifiedReport({ uri: uri.href, sha256 }, board.url, boardToken, {});
-  } else if (upload.status !== 201) throw new Error("Report upload failed.");
+  const sha256 = createHash("sha256").update(report).digest("hex");
+  const uri = await copyToBoard(board.url, boardToken, publicationId + ".txt", report, sha256, retryUpload, signal);
+  signal.throwIfAborted();
   if (run && !canRevise(await requester.read())) return;
-  const entry = await board.post({ kind: "result", task, report: { uri: uri.href } }, { signal, key: publicationId });
+  const entry = await board.post({ kind: "result", task, report: { uri } }, { signal, key: publicationId });
   if (run) await requester.act(run, "replace-report", { entryId: entry.id, instruction });
   return { entry, instruction };
 }

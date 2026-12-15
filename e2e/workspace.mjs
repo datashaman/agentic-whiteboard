@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
@@ -568,8 +569,17 @@ try {
   const response = await fetch(published[0].payload.report.uri, { headers: { Authorization: "Bearer " + observer } });
   assert.equal(await response.text(), approved);
   assert.equal((await board.browse({ kind: "result", task: goal })).entries.length, 1);
-  step = "keeping completed work out of inbox polling after restart";
-  await restart();
+  step = "restarting without reclaiming a completed coordinator's port";
+  await stop();
+  const folder = join(cwd, ".whiteboard/workspace", live ? "live" : "offline");
+  const storage = new DatabaseSync(join(folder, "workspace.db"), { readOnly: true });
+  const completed = JSON.parse(storage.prepare("SELECT data FROM records WHERE id != 'settings'").get().data);
+  storage.close();
+  assert.equal(completed.closedReview.status, "completed");
+  const occupied = createServer().listen(completed.port, "127.0.0.1");
+  await once(occupied, "listening");
+  try { await restart(); }
+  finally { occupied.close(); }
   await expect(page.locator("#finished")).toBeVisible();
   const finished = await snapshot();
   assert.deepEqual(finished.workspace.jobs, []);
@@ -604,7 +614,6 @@ try {
     await button(log, "Close history").click();
     step = "reading an older workspace without inventing timestamps";
     await stop();
-    const folder = join(cwd, ".whiteboard/workspace/offline");
     const state = new DatabaseSync(join(folder, "workspace.db"));
     const legacy = JSON.parse(state.prepare("SELECT data FROM records WHERE id = ?").get(saved.id).data);
     delete legacy.startedAt;
