@@ -104,6 +104,7 @@ try {
       WHITEBOARD_E2E_REMOTE_CREATE_TOKEN: randomBytes(32).toString("hex"),
       WHITEBOARD_E2E_BOARD: board,
       WHITEBOARD_E2E_MANAGER_TOKEN: managerToken,
+      WHITEBOARD_E2E_WEBHOOK_MANAGER_TOKEN: issueToken("Webhook manager", "manage"),
       WHITEBOARD_E2E_BROWSER_TOKEN: browserToken,
       WHITEBOARD_E2E_AGENT_TOKEN: agentToken,
       WHITEBOARD_E2E_OBSERVER_TOKEN: observerToken,
