@@ -153,7 +153,7 @@ test("Access manages both UI-issued and CLI-issued credentials", async ({ page, 
 
 test("a board manager manages outbound webhooks from Access", async ({ page, request }) => {
   const path = "/boards/" + process.env.WHITEBOARD_E2E_BOARD;
-  const manager = process.env.WHITEBOARD_E2E_MANAGER_TOKEN;
+  const manager = process.env.WHITEBOARD_E2E_WEBHOOK_MANAGER_TOKEN;
   const headers = { Authorization: "Bearer " + manager };
   const url = "https://relay.example.com/inbox";
   const pattern = '{"priority":9007199254740993}';

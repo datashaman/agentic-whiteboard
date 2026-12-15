@@ -92,3 +92,29 @@ test("a lost upload reply is recovered from the board without sending the file t
   assert.equal(await copy(true), uri);
   assert.equal(writes, 1);
 });
+
+test("a draft retry verifies the saved upload before posting its result", async t => {
+  const { writeReport } = await import("./linda-report-worker.mjs");
+  const boardURL = "http://127.0.0.1:8080/api/boards/drafts";
+  const uri = "http://127.0.0.1:8080/files/drafts/draft.txt";
+  let saved = "Different draft";
+  let posts = 0;
+  t.mock.method(globalThis, "fetch", async (address, options) => {
+    assert.notEqual(options.method, "PUT");
+    if (String(address) === uri) return new Response(saved);
+    if (String(address) === "http://127.0.0.1:8080/files/drafts") return Response.json(["draft.txt"]);
+    if (options.method === "POST") {
+      posts++;
+      assert.equal(JSON.parse(options.body).payload.report.uri, uri);
+      return Response.json({ id: "2" });
+    }
+    return Response.json({ payload: { kind: "report-request", task: "Check", material: "Notes" } });
+  });
+  const retry = () => writeReport({ boardURL, boardToken: "test", taskId: "1", publicationId: "draft",
+    signal: new AbortController().signal, retryUpload: true, generate: () => ({ report: "Draft", instruction: "Review" }) });
+  await assert.rejects(retry(), /differs/);
+  assert.equal(posts, 0);
+  saved = "Draft";
+  await retry();
+  assert.equal(posts, 1);
+});

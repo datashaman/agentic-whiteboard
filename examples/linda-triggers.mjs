@@ -149,11 +149,12 @@ export function triggerWorker(db, board, { start, publications, priorRuns = [], 
       }
     }
     const batch = [];
-    const kinds = new Set(["schedule", "trigger"]);
-    for (const rule of rules.values()) if (rule.spec.on) kinds.add(rule.spec.on.kind);
     let page, next, newest;
     do {
       page = await board.history({ cursor: next });
+      // Rules may have been approved while history was in flight.
+      const kinds = new Set(["schedule", "trigger"]);
+      for (const rule of rules.values()) if (rule.spec.on) kinds.add(rule.spec.on.kind);
       newest ??= page.events[0]?.id;
       const stop = page.events.findIndex(event => event.id === cursor);
       for (const event of stop < 0 ? page.events : page.events.slice(0, stop)) {

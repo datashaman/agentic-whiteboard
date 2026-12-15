@@ -15,7 +15,7 @@ For a separate offline workspace, run `node examples/linda-workspace.mjs dist/wh
 1. Open the **Private inbox** link printed in the terminal. Describe a goal such as “Compare sales by region and flag duplicate transaction IDs.” Paste text or CSV into **Source material** and choose **Start request**. Each request has its own review thread.
 2. Respond to any sharing request. If the agent needs more information, answer its question in **In progress**. Once ready, choose **Review now**. Request changes or confirm. Confirmation leaves the report private.
 3. Under **Needs attention**, open **Preview publication** and check the goal, report and checksum. Choose **Publish to board** to share the confirmed version, or cancel to keep it private.
-4. Look under **Following** to read saved report versions. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
+4. Use **Run history** to read saved report versions. Completed, cancelled and fully stopped requests leave the inbox. An uncertain handoff or pending Activity stays visible until resolved. **Inspect run** links to Activity. Use the read-only board token printed in the terminal when prompted. Open **New request** to start more work.
 5. Stop with Ctrl+C. Run the same command from the same directory and open the newly printed private link. Pending questions, decisions, unexpired invitations, reports and handoffs survive restart. If you lost an invitation, choose **More options** and **Replace review link**.
 
 ### Schedule work or react to an event
@@ -191,7 +191,7 @@ Keep the terminal, private links and workspace directory private. Anyone with th
 
 ### Storage
 
-The local supervisor stores the board, uploaded files, credentials, saved model output and coordinator databases under `.whiteboard/workspace/live/` or `.whiteboard/workspace/offline/`. Stop the process before backing up the entire directory. Restore it as a unit on the same machine with its loopback ports free. The workspace is for small, trusted local projects. It keeps one coordinator open per request and serves saved reports to the private inbox. The board and Linda operations are unchanged.
+The local supervisor stores the board, uploaded files, credentials, saved model output and coordinator databases under `.whiteboard/workspace/live/` or `.whiteboard/workspace/offline/`. Stop the process before backing up the entire directory. Restore it as a unit on the same machine with its loopback ports free. The workspace is for small, trusted local projects. Each active review has a coordinator. Once a review ends and its outcome and Activity are settled, the workspace saves its final history and closes the coordinator. Opening Run history reads the saved versions without restarting finished coordinators. The board and Linda operations are unchanged.
 
 ## Open a private inbox
 
@@ -254,7 +254,7 @@ If renegotiation fails, the duty stays blocked until a new agreement or an opera
 
 The approver’s inbox keeps each report and its revisions together. Each request links to the corresponding board entry. Follow the conversation through changes, pauses, confirmation and handoff. Open **Earlier replies** to read older messages. The visible inbox checks for updates every three seconds, including after approval and while a coordinator restarts. Close expanded details and dialogs or use **Refresh** to catch up.
 
-When the review no longer needs a decision, look under **Following**. If you also have operator access, a recovery may appear under **Needs attention** with the same conversation. The coordinator saves messages alongside decisions in SQLite. An existing database starts with its current request. Previous events remain in board Activity. Private decline reasons stay out of the thread. A one-shot reviewer sees only the current invitation and report.
+In the standalone inbox, look under **Following** when a review no longer needs a decision. In the persistent workspace, find finished requests in **Run history**. If you also have operator access, a recovery may appear under **Needs attention** with the same conversation. The coordinator saves messages alongside decisions in SQLite. An existing database starts with its current request. Previous events remain in board Activity. Private decline reasons stay out of the thread. A one-shot reviewer sees only the current invitation and report.
 
 ## Challenge a report independently
 

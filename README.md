@@ -246,7 +246,13 @@ Repost copies the stored JSON exactly and returns the new entry with HTTP 201. H
 
 Board details include an `archived` boolean. On an archived board, new Post, Take, and Repost requests return HTTP 409 with code `board_archived`. A Take already waiting returns the same code when the board is archived. Reusing the key and input of a previously committed mutation still returns its recorded result.
 
+## Architecture
+
+The [glossary](GLOSSARY.md) defines the terms used by the board and workspace. Three decisions explain [the Linda profile](docs/adr/0001-generic-linda.md), [coordinator actions](docs/adr/0002-coordinator-actions.md) and [the separate decisions to disclose, confirm and publish](docs/adr/0003-separate-decisions.md).
+
 ## Run the tests
+
+Run these commands from the repository root with Node.js 24. The web test command includes the shared client, adapters and all example unit suites. For a quick worker-only check, run `node --test examples/*.test.mjs`.
 
 The Go suite exercises SQLite in temporary directories. Set `TEST_DATABASE_URL` to a dedicated PostgreSQL database to include the PostgreSQL tests. Browser tests use temporary SQLite storage by default, or create boards in the supplied test database. CI exercises both backends.
 
@@ -254,9 +260,20 @@ Install rclone and OpenSSL to include the private-file browser test.
 
 ```sh
 go test -race ./...
+go test -race -tags linda ./...
 npm --prefix web ci
 npm --prefix web test
 npm --prefix e2e ci
 npm --prefix e2e exec -- playwright install chromium
 npm --prefix e2e test
+```
+
+Use the bundled Linda binary to test private reviews, restart recovery and independent oversight. These checks use isolated temporary workspaces and make no live model calls. Install the browser dependencies above first.
+
+```sh
+make standalone-linda
+node e2e/standalone.mjs dist/whiteboard-linda --linda
+node e2e/workspace.mjs dist/whiteboard-linda
+node e2e/rehearsal.mjs dist/whiteboard-linda
+node e2e/rehearsal.mjs dist/whiteboard-linda --oversight
 ```

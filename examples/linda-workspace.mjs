@@ -1,6 +1,6 @@
 // Local supervisor. Each request owns a durable file coordinator and a separate set of roles.
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
@@ -11,13 +11,14 @@ import { Whiteboard } from "../shared/whiteboard.mjs";
 import { lockCoordinator } from "./linda-action-server.mjs";
 import { serveFileControls } from "./linda-file-controls.mjs";
 import { inboxSources, serveInbox } from "./linda-inbox.mjs";
+import { requestLifecycle, secret, note, say, appendix, earlyControls } from "./linda-requests.mjs";
 import { writeReport } from "./linda-report-worker.mjs";
 import { triggerWorker } from "./linda-triggers.mjs";
 import { requesterClient } from "./linda-requester.mjs";
 import { checkTable, compareTotals, consultingWriter, totalFormat, discoverAgents, invite, serveAgent } from "./linda-agents.mjs";
-import { attachments, imageLimit, references, sourcesNote, withSources } from "./linda-attachments.mjs";
+import { attachments, references, sourcesNote, withSources } from "./linda-attachments.mjs";
 import { destination, permits, privateTurns } from "./linda-permissions.mjs";
-import { selectScope, describeScope, scopeDigest } from "./linda-scope.mjs";
+import { scopeDigest } from "./linda-scope.mjs";
 import { openAIReport } from "./openai-report.mjs";
 
 const [binary, ...args] = process.argv.slice(2);
@@ -35,7 +36,6 @@ const put = db.prepare("INSERT OR REPLACE INTO records VALUES (?, ?)");
 const save = job => put.run(job.id, JSON.stringify(job));
 const records = db.prepare("SELECT data FROM records").all().map(row => JSON.parse(row.data));
 const jobs = records.filter(row => row.id !== "settings");
-const secret = () => randomBytes(32).toString("base64url");
 const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
 const options = { cwd: folder, env };
 const cli = (...args) => execFileSync(resolve(binary), args, { ...options, encoding: "utf8", stdio: "pipe" });
@@ -82,13 +82,10 @@ process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 process.on("exit", () => service.kill());
 service.once("exit", () => process.exit(stopping.signal.aborted ? 0 : 1));
-const sources = [];
-const observers = [];
+const sources = new Map();
+const observers = new Map();
+let nextSource = 0;
 const clients = new Map();
-
-function note(job, message) {
-  job.events.push({ at: new Date().toISOString(), message });
-}
 
 async function connect(job) {
   if (clients.has(job.id)) return clients.get(job.id);
@@ -104,9 +101,16 @@ async function connect(job) {
     job.port = server.address().port;
     save(job);
     const url = "http://127.0.0.1:" + job.port;
-    if (observer) observers.push(...inboxSources([{ name: job.name.split(" ")[0], url, observer }]));
-    sources.push(...inboxSources([{ name: job.name, url, ...job.credentials }]));
-    const client = { ...requesterClient(url, job.credentials.requester), history };
+    // Never reuse an inbox URL for a different coordinator in this session.
+    const first = nextSource;
+    for (const source of inboxSources([{ name: job.name, url, ...job.credentials }])) sources.set(nextSource++, source);
+    const end = nextSource;
+    if (observer) observers.set(first, inboxSources([{ name: job.name.split(" ")[0], url, observer }])[0]);
+    const client = { ...requesterClient(url, job.credentials.requester), history, close() {
+      for (let i = first; i < end; i++) sources.delete(i);
+      observers.delete(first);
+      server.close(() => state.close());
+    } };
     clients.set(job.id, client);
     return client;
   } catch (error) {
@@ -134,11 +138,6 @@ function offline(context) {
 
 const agents = new Map();
 const occupied = new Map();
-function status(agent) {
-  if (Date.parse(agent.expiresAt) <= Date.now()) return "offline";
-  return occupied.has(agent.agent) ? "busy" : "available";
-}
-
 const builtins = new Map();
 async function localTurn(instance, context, signal) {
   const turn = randomUUID();
@@ -179,6 +178,14 @@ async function advance(job, signal) {
       save(job);
     }
     if (run.publishing) return;
+    if (["completed", "stopped"].includes(run.status) && !run.activityPending && run.handoff !== "outcome-unknown") {
+      const closedReview = client.history();
+      save({ ...job, closedReview });
+      job.closedReview = closedReview;
+      clients.delete(job.id);
+      client.close();
+      return;
+    }
     if (run.actions.some(action => action.action === "request-review")) {
       await client.act(run, "request-review", { instruction: job.firstInstruction });
       return;
@@ -218,12 +225,6 @@ async function draft(job, round, signal, requester) {
   } finally {
     if (agent) occupied.delete(agent.agent);
   }
-}
-
-const appendix = check => "\n\nIndependent check · Table checker\n" + check;
-
-function say(job, action, message, speaker) {
-  (job.dialogue ??= []).push({ version: job.reports.length, at: new Date().toISOString(), action, message, speaker });
 }
 
 async function produce(job, round, agent, signal, requester) {
@@ -371,7 +372,7 @@ async function produce(job, round, agent, signal, requester) {
   const result = await writeReport({
     boardURL: job.privateDrafts ? drafts.url : boardURL, boardToken: job.privateDrafts ? settings.drafts.token : settings.agent,
     taskId: job.taskId, requester, signal,
-    publicationId: key, generate,
+    publicationId: key, retryUpload: job.pending?.round === round, generate,
     onDraft(output) {
       signal.throwIfAborted();
       if (job.pending?.round === round) return;
@@ -408,30 +409,6 @@ async function produce(job, round, agent, signal, requester) {
   save(job);
 }
 
-const running = new Map();
-async function tick(job) {
-  if (["ask", "denied"].includes(job.permission?.scope)) return;
-  if (running.has(job.id) || job.dispute || job.error || job.question || job.refusal || job.hold || stopping.signal.aborted) return;
-  const controller = new AbortController();
-  running.set(job.id, controller);
-  try {
-    await advance(job, AbortSignal.any([controller.signal, stopping.signal]));
-  } catch (error) {
-    if (controller.signal.aborted || stopping.signal.aborted || job.refusal || job.permission?.scope === "ask") return;
-    job.error = error.message;
-    note(job, "Interrupted · " + error.message);
-    save(job);
-  } finally {
-    running.delete(job.id);
-  }
-}
-
-function earlyControls(job) {
-  if (job.source || job.hold === "cancelled" || job.pending) return [];
-  if (job.hold) return ["resume", "cancel"];
-  return job.refusal ? ["assign", "cancel"] : ["pause", "assign", "cancel"];
-}
-
 function limitedScope(job, context) {
   const scope = { purpose: context.task, material: context.material, files: job.files };
   if (context.previousReport) scope.previousReport = context.previousReport;
@@ -440,39 +417,10 @@ function limitedScope(job, context) {
   return scope;
 }
 
-async function discuss(job, agent, json) {
-  const permission = job.permission;
-  const proposal = describeScope(permission.offer);
-  const controller = new AbortController();
-  running.set(job.id, controller);
-  job.version++;
-  const disclosure = { label: permission.label, instance: agent.instance, proposal, attemptedAt: new Date().toISOString() };
-  (job.disclosures ??= []).push(disclosure);
-  permission.reply = "No confirmed reply. You can ask again.";
-  save(job);
-  json(202, { id: job.id });
-  try {
-    const answer = await invite(human, agent.instance, { proposal }, AbortSignal.any([controller.signal, stopping.signal]));
-    controller.signal.throwIfAborted();
-    const text = answer.request ?? answer.limitation;
-    if (typeof text !== "string" || !text.trim() || text.length > 1000 || text.includes("\0")) throw new Error();
-    disclosure.repliedAt = new Date().toISOString();
-    permission.reply = text;
-    if (answer.request === undefined) permission.limitation = text;
-    note(job, permission.label + " · " + text);
-    job.version++;
-    save(job);
-  } catch {
-    // The durable unconfirmed state also covers a lost reply or restart.
-  } finally {
-    running.delete(job.id);
-  }
-}
-
 function view() {
-  return { live, files, triggers: triggers.view(), agents: [...agents.values()].map(agent => ({
+  return { live, files, boardURL, finished: jobs.length - active.size, triggers: triggers.view(), agents: [...agents.values()].map(agent => ({
     local: !recipient(agent), id: agent.agent, capability: agent.capability, name: agent.name, description: agent.description, status: status(agent),
-  })), jobs: jobs.map(job => ({
+  })), jobs: Array.from(active, job => ({
     id: job.id, name: job.name, trigger: job.trigger, files: job.files, limited: job.limited,
     selectable: !job.limited && !job.source && !job.correction,
     material: job.permission?.scope === "ask" ? job.material : undefined, goal: job.goal, clarifications: job.clarifications,
@@ -491,7 +439,7 @@ function view() {
 function history() {
   return jobs.map(job => {
     const original = job.original ?? job;
-    const review = clients.get(job.id)?.history();
+    const review = job.closedReview ?? clients.get(job.id)?.history();
     // Early limited requests saved the full goal but only the selected file metadata.
     const inputs = original.files ?? (job.limited ? references(original.goal, files) : []);
     const events = job.events.map(event => typeof event === "string" ? { message: event } : event);
@@ -508,167 +456,6 @@ function history() {
       events: [...events, ...(job.dialogue ?? [])], ...review,
     };
   });
-}
-
-async function submit(input, json, trigger) {
-  if (input?.action === "preview") {
-    const file = files.find(file => file.name === input.name);
-    if (!file) return json(404, { error: "Unknown source file." });
-    return json(200, await read(file));
-  }
-  const valid = text => typeof text === "string" && !text.includes("\0");
-  if (typeof input?.id !== "string" || !/^[a-f0-9-]{36}$/.test(input.id)) return json(400, { error: "Invalid request ID." });
-  let job = jobs.find(item => item.id === input.id);
-  const target = input.agent ?? "";
-  if (target !== "" && !agents.has(target)) return json(400, { error: "Unknown agent." });
-  const independent = input.action === "start" ? input.independent === true : job?.independent;
-  if (independent && target && agents.get(target).capability !== "report") {
-    return json(400, { error: "Choose a report writer for an independent check." });
-  }
-  const localOnly = input.action === "start" ? input.localOnly === true : job?.localOnly;
-  if (localOnly && target && recipient(agents.get(target))) return json(400, { error: "Choose a local agent." });
-  if (input.action === "start") {
-    if (!valid(input.goal) || !input.goal.trim() || input.goal.length > 500 ||
-        !valid(input.material) || Buffer.byteLength(input.material) > 12000) {
-      return json(400, { error: "Include a goal and at most 12,000 bytes of source text." });
-    }
-    let selected;
-    try { selected = references(input.goal, files); }
-    catch (error) { return json(400, { error: error.message }); }
-    if (selected.length > 5 || selected.reduce((sum, file) => sum + (file.image ? 0 : file.size), Buffer.byteLength(input.material)) > 12000) {
-      return json(400, { error: "Use up to five files and 12,000 bytes in total including pasted material." });
-    }
-    if (selected.reduce((sum, file) => sum + (file.image ? file.size : 0), 0) > imageLimit) {
-      return json(400, { error: "Use up to 5 MiB of images per request." });
-    }
-    if (job) return (job.original ?? job).goal === input.goal && (job.original ?? job).material === input.material && job.invited === target && !!job.localOnly === localOnly && !!job.independent === independent
-      ? json(200, { id: job.id }) : json(409, { error: "This request ID is already in use." });
-    job = { id: input.id, trigger, startedAt: new Date().toISOString(), name: "#" + (jobs.length + 1) + " " + (input.goal.length > 80 ? input.goal.slice(0, 79) + "…" : input.goal),
-      version: 0, privateDrafts: true, localOnly, independent, files: selected, invited: target, agent: target, events: [],
-      goal: input.goal, material: input.material, calls: 0, clarifications: [], reports: [],
-      credentials: { requester: secret(), approver: secret(), operator: secret() } };
-    jobs.push(job);
-  } else {
-    if (!job || input.revision !== job.version || job.hold === "cancelled") return json(409, { error: "Refresh this request." });
-    const permission = job.permission;
-    if (input.action === "revoke" && ["once", "request"].includes(permission?.scope)) {
-      note(job, "You revoked permission for " + permission.label + ".");
-      delete job.permission;
-      // Stop an outstanding dispatch, but let cached drafts finish local checks and publication.
-      if (running.has(job.id) && !job.pending && !job.unchecked && occupied.get(job.agent) === job.id) {
-        running.get(job.id).abort();
-        job.error = "Permission revoked. A call already sent may still finish. Retry to ask again.";
-      }
-    } else if (earlyControls(job).includes(input.action)) {
-      running.get(job.id)?.abort();
-      if (running.has(job.id)) delete job.error;
-      if (["assign", "cancel"].includes(input.action)) {
-        delete job.permission;
-        delete job.unchecked;
-        delete job.dispute;
-        delete job.correction;
-      }
-      if (input.action === "assign") {
-        job.agent = target;
-        delete job.writer;
-        delete job.error;
-        delete job.question;
-        delete job.refusal;
-        note(job, target ? "You invited " + agents.get(target).name + "." : "You opened the request to available agents.");
-      } else {
-        if (input.action === "cancel") job.cancelledAt = new Date().toISOString();
-        job.hold = { pause: "paused", cancel: "cancelled" }[input.action];
-        note(job, "You " + (job.hold ?? "resumed") + " the request.");
-      }
-    } else if (running.has(job.id) && permission?.offer && input.action === "deny") {
-      running.get(job.id).abort();
-      permission.scope = "denied";
-      note(job, "You stopped negotiating with " + permission.label + ".");
-    } else if (running.has(job.id) || job.hold) return json(409, { error: "Refresh this request." });
-    else if (permission?.scope === "ask" && ["select", "discuss", "agree", "once", "request", "deny"].includes(input.action)) {
-      const agent = agents.get(job.agent);
-      if (input.action !== "deny" && (!agent || recipient(agent)?.key !== permission.key || status(agent) === "offline")) {
-        delete job.permission;
-        job.version++;
-        save(job);
-        return json(409, { error: "The worker changed or went offline. Refresh to check the new request." });
-      }
-      if (input.action === "select") {
-        if (job.limited || job.source || job.correction) return json(409, { error: "This request already started." });
-        let offer;
-        try { offer = await selectScope(job, input, read); }
-        catch (error) { return json(400, { error: error.message }); }
-        if (job.version !== input.revision) return json(409, { error: "Refresh this request." });
-        permission.offer = offer;
-        delete permission.limitation;
-        delete permission.reply;
-      } else if (input.action === "discuss") {
-        if (!permission.request || !permission.offer || permission.limitation) return json(409, { error: "Refresh this proposal." });
-        return discuss(job, agent, json);
-      } else if (input.action === "agree") {
-        if (!permission.offer || permission.request && !permission.limitation ||
-            input.digest !== scopeDigest(permission.key, permission.offer, permission.limitation)) {
-          return json(409, { error: "Review the current proposal before agreeing." });
-        }
-        if (!job.limited) {
-          const { purpose, material, files } = permission.offer;
-          job.original = { goal: job.goal, material: job.material, files: job.files };
-          job.goal = purpose;
-          job.material = material;
-          job.files = files;
-          job.limited = true;
-        }
-        permission.digest = input.digest;
-        permission.scope = "once";
-        permission.grantedAt = new Date().toISOString();
-        note(job, "You agreed to one limited attempt by " + permission.label + " · " + job.goal);
-        delete permission.offer;
-      } else {
-        if (input.action !== "deny" && (permission.request || permission.offer || job.limited)) {
-          return json(409, { error: "Agree to the previewed selection first." });
-        }
-        permission.scope = input.action === "deny" ? "denied" : input.action;
-        if (input.action !== "deny") permission.grantedAt = new Date().toISOString();
-        const choice = { once: " for one attempt.", request: " for this request, including revisions.", deny: "." };
-        note(job, (input.action === "deny" ? "You refused disclosure to " : "You allowed disclosure to ") + permission.label + choice[input.action]);
-      }
-    } else if (permission?.scope === "denied" && input.action === "reconsider") {
-      note(job, "You reopened the sharing decision for " + permission.label + ".");
-      delete job.permission;
-    } else if (job.dispute && ["revise", "keep"].includes(input.action)) {
-      const { round, output, check } = job.dispute;
-      if (job.source) {
-        const run = await (await connect(job)).read();
-        if (job.version !== input.revision || run.roundId !== round ||
-            !run.actions.some(offer => offer.action === "replace-report" && offer.method === "POST")) {
-          return json(409, { error: "This revision is no longer available. Refresh the inbox." });
-        }
-      }
-      if (input.action === "revise") {
-        if (job.calls >= 4 || !valid(input.note) || !input.note.trim() || input.note.length > 1000) {
-          return json(400, { error: "A revision needs a remaining writer attempt and a note up to 1,000 characters." });
-        }
-        const suffix = appendix(check) + sourcesNote(job.files);
-        job.correction = { draft: output.report.slice(0, -suffix.length), note: input.note.trim() };
-        say(job, "request-changes", job.correction.note, "You requested a correction");
-      } else {
-        job.pending = job.dispute;
-        say(job, "keep", "Send both totals to the reviewer. The disagreement is still open.", "You");
-      }
-      delete job.dispute;
-    } else if (input.action === "answer" && job.question && valid(input.answer) && input.answer.trim() && input.answer.length <= 2000) {
-      note(job, "You answered · " + input.answer);
-      job.clarifications.push({ question: job.question, answer: input.answer });
-      delete job.question;
-    } else if (input.action === "retry" && job.error && input.calls === job.calls) {
-      note(job, "You retried the request.");
-      delete job.error;
-    } else return json(409, { error: "That action is no longer available." });
-    job.version++;
-  }
-  save(job);
-  void tick(job);
-  return json(202, { id: job.id });
 }
 
 const startup = AbortSignal.timeout(10_000);
@@ -718,11 +505,14 @@ const discovery = setInterval(() => discover().catch(() => {
   if (!stopping.signal.aborted) console.error("Could not refresh agent availability.");
 }), 5000);
 stopping.signal.addEventListener("abort", () => clearInterval(discovery));
+const { submit, active, running, tick, status } = requestLifecycle({
+  jobs, save, advance, connect, agents, occupied, recipient, human, files, read, signal: stopping.signal,
+});
 for (const job of jobs) {
   job.version ??= job.clarifications.length;
   job.events ??= [];
   job.agent ??= "writer";
-  if (job.source) await connect(job);
+  if (active.has(job) && job.source) await connect(job);
 }
 const triggers = triggerWorker(db, coordinator, {
   priorRuns: jobs,
@@ -732,8 +522,8 @@ const triggers = triggerWorker(db, coordinator, {
   },
   publications(task) {
     // Trust the coordinator's receipt, never a lookalike handoff posted by another worker.
-    return jobs.filter(job => job.goal === task && clients.has(job.id)).flatMap(job => {
-      const { handoffEntryId, publishedAt } = clients.get(job.id).history();
+    return jobs.filter(job => job.goal === task && (job.closedReview || clients.has(job.id))).flatMap(job => {
+      const { handoffEntryId, publishedAt } = job.closedReview ?? clients.get(job.id).history();
       return publishedAt ? [{ type: "handoff", at: Date.parse(publishedAt), entryId: handoffEntryId,
         parentId: job.id, task, path: job.trigger?.path }] : [];
     }).sort((a, b) => a.at - b.at);
@@ -745,6 +535,6 @@ if (oversight) {
   console.log("Independent observer · all workspace reviews");
   await serveInbox(observers, undefined, triggers);
 }
-setInterval(() => jobs.forEach(tick), 1000);
+setInterval(() => active.forEach(tick), 1000);
 void triggers.tick();
 setInterval(() => triggers.tick(), 5000);

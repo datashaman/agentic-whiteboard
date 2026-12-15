@@ -92,10 +92,12 @@ async function inspect(source, index) {
 }
 
 export async function serveInbox(sources = configure(), workspace, observerTriggers) {
+  if (Array.isArray(sources)) sources = new Map(sources.entries());
   const session = randomBytes(32).toString("base64url");
   const assets = new Map([
     ["/", ["text/html", "linda-inbox.html"]],
-    ["/linda-inbox-page.mjs", ["text/javascript", "linda-inbox-page.mjs"]],
+    ...["page", "ui", "files", "triggers", "history"].map(name =>
+      ["/linda-inbox-" + name + ".mjs", ["text/javascript", "linda-inbox-" + name + ".mjs"]]),
     ["/linda-inbox.css", ["text/css", "linda-inbox.css"]],
   ]);
   const server = createServer({ requestTimeout: 15_000 }, async (request, response) => {
@@ -118,11 +120,12 @@ export async function serveInbox(sources = configure(), workspace, observerTrigg
       if (request.headers.authorization !== "Bearer " + session) return json(401, { error: "Open the private inbox link." });
       if (workspace && request.method === "GET" && request.url === "/history") return json(200, workspace.history());
       if (request.method === "GET" && request.url === "/inbox") {
-        const runs = await Promise.all(sources.map(inspect));
+        const runs = await Promise.all(Array.from(sources, ([index, source]) => inspect(source, index)));
         return json(200, { runs: runs.filter(Boolean), workspace: workspace?.view(), oversight: observerTriggers?.view(true) });
       }
       const match = request.method === "POST" && /^\/inbox\/(\d+)(\/run\/[a-f0-9-]+\/[a-z-]+)$/.exec(request.url);
-      const source = match && sources[Number(match[1])];
+      const source = match && sources.get(Number(match[1]));
+      if (match && !source && workspace) return json(409, { error: "That action is no longer available. Refresh the inbox." });
       const trigger = (workspace || observerTriggers) && request.method === "POST" && /^\/triggers(?:\/[a-z0-9-]+\/\d+\/[a-z]+)?$/.test(request.url);
       const work = workspace && request.method === "POST" && request.url === "/work";
       const upload = workspace && request.method === "PUT" && /^\/attachments\/([^/]+)$/.exec(request.url);

@@ -151,7 +151,11 @@ jobs:
           node e2e/standalone.mjs dist/whiteboard
           node e2e/standalone.mjs dist/whiteboard-linda --linda
       - name: Rehearse recovery after a lost handoff reply
-        run: node e2e/rehearsal.mjs dist/whiteboard-linda
+        run: |
+          node e2e/rehearsal.mjs dist/whiteboard-linda --oversight &
+          oversight=$!
+          node e2e/rehearsal.mjs dist/whiteboard-linda
+          wait "$oversight"
       - name: Restore a persistent Linda workspace
         run: node e2e/workspace.mjs dist/whiteboard-linda
       - name: Test MCP and operator CLI
