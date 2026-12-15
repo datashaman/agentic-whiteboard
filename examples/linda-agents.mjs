@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { exchange } from "./linda-exchange.mjs";
 import { randomUUID } from "node:crypto";
 
@@ -11,8 +12,8 @@ export async function serveAgent(board, profile, respond, signal, negotiate) {
   await advertise();
   const timer = setInterval(() => advertise().catch(() => {}), 30_000);
   async function listen() {
-    try {
-      while (!signal.aborted) {
+    while (!signal.aborted) {
+      try {
         const entry = await board.take({ pattern: { kind: "agent-invitation", instance }, waitMs: 10_000 }, { signal });
         if (!entry || Date.parse(entry.expiresAt) <= Date.now()) continue;
         const { sender, turn } = entry.payload;
@@ -35,12 +36,17 @@ export async function serveAgent(board, profile, respond, signal, negotiate) {
         }
         if (signal.aborted || await cancelled()) continue;
         await board.post({ kind: "agent-response", turn, instance, answer: await channel.seal("answer", answer) }, { expiresAt: expires(90), signal });
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) throw error;
+        // Resume listening without repeating a writer call whose reply was lost.
+        await delay(1000, undefined, { signal });
       }
-    } finally {
-      clearInterval(timer);
     }
   }
-  listen().catch(() => { if (!signal.aborted) console.error(profile.name + " disconnected."); });
+  listen().catch(() => {
+    if (!signal.aborted) console.error(profile.name + " disconnected.");
+  }).finally(() => clearInterval(timer));
   return instance;
 }
 

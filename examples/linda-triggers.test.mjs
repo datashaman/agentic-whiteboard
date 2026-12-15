@@ -144,3 +144,22 @@ test("restart counts a saved run even if the worker lost its reply and the scan 
   assert.equal(rule.state, "active");
   assert.equal(recovered.view().warning, undefined);
 });
+
+test("approval during a history read does not lose the first matching Post", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const page = Promise.withResolvers();
+  const starts = [];
+  const worker = triggerWorker(db, { history: () => page.promise }, {
+    now: () => 1000, start: id => starts.push(id),
+  });
+  const scanning = worker.tick();
+  const ok = status => assert.equal(status, 200);
+  worker.change("/triggers", { id: randomUUID(), spec: trigger }, ok);
+  worker.change(worker.view().rules[0].actions[0].href, {}, ok);
+  page.resolve({ events: [{ id: "1", operation: "post", at: new Date(1100).toISOString(),
+    entry: { id: "1", payload: trigger.on } }] });
+  await scanning;
+  await worker.tick();
+  assert.equal(starts.length, 1);
+});

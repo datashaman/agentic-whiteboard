@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkTable, compareTotals, consultingWriter } from "./linda-agents.mjs";
+import { checkTable, compareTotals, consultingWriter, serveAgent } from "./linda-agents.mjs";
 
 const compareTotal = (report, count) => compareTotals(report, count).message;
 const count = material => checkTable({ independent: true, material, clarifications: [] });
@@ -54,4 +54,21 @@ test("draft messages are bound to the two endpoints, turn and direction", async 
   const changed = Buffer.from(message, "base64url");
   changed[14] ^= 1;
   await assert.rejects(receive.open("context", changed.toString("base64url")));
+});
+
+test("a worker resumes listening after a temporary board failure", { timeout: 3000 }, async t => {
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const resumed = Promise.withResolvers();
+  let attempts = 0;
+  await serveAgent({
+    async post() {},
+    async take() {
+      if (++attempts === 1) throw new TypeError("fetch failed");
+      controller.abort();
+      resumed.resolve();
+    },
+  }, { name: "Test worker" }, null, controller.signal);
+  await resumed.promise;
+  assert.equal(attempts, 2);
 });
