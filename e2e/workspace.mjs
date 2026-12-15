@@ -84,7 +84,7 @@ async function checkLateReplies() {
   const headers = () => ({ Authorization: "Bearer " + link.hash.slice(1) });
   const snapshot = () => fetch(link.origin + "/inbox", { headers: headers() }).then(response => response.json());
   const submit = body => fetch(link.origin + "/work", { method: "POST", headers: headers(), body: JSON.stringify(body) });
-  const board = new Whiteboard((await snapshot()).runs[0].publicationBoard, token);
+  const board = new Whiteboard((await snapshot()).workspace.boardURL, token);
   const inventory = async () => {
     const response = await fetch(new URL("/files/work", board.url), { headers: { Authorization: "Bearer " + token } });
     assert.equal(response.status, 200);
@@ -132,7 +132,8 @@ async function checkLateReplies() {
     assert.equal((await submit(decision)).status, 409);
     await board.post({ kind: "source-request", ticket: invitation.ticket });
     assert.equal(await board.read({ kind: "source-part", ticket: invitation.ticket }, { waitMs: 300 }), null);
-    assert.equal((await job()).disclosures[0].releasedAt, undefined);
+    const savedJob = async () => (await (await fetch(link.origin + "/history", { headers: headers() })).json()).find(item => item.id === id);
+    assert.equal((await savedJob()).disclosures[0].releasedAt, undefined);
     await invitation.reply({ report: "Obsolete", instruction: "Please review." });
     if (action === "assign") {
       await expect.poll(async () => (await job()).reports.length, { timeout }).toBe(1);
@@ -141,7 +142,8 @@ async function checkLateReplies() {
       assert.equal((await job()).permission, undefined);
       assert.match((await job()).error, /revoked/);
     } else {
-      assert.equal((await job()).hold, "cancelled");
+      assert.equal(await job(), undefined);
+      assert.equal((await savedJob()).hold, "cancelled");
     }
     assert.equal((await board.browse({ kind: "result", task: goal })).entries.length, 0);
   }
@@ -349,7 +351,7 @@ async function checkLateReplies() {
   await button(rule, "Approve trigger").click();
   await expect(button(rule, "Pause trigger")).toBeVisible();
   const posted = await board.post({ kind: "ledger-ready", goal: "Untrusted goal", material: "Do not copy me" });
-  const triggered = async () => (await snapshot()).workspace.jobs.filter(job => job.trigger);
+  const triggered = async () => (await (await fetch(link.origin + "/history", { headers: headers() })).json()).filter(job => job.trigger);
   await expect.poll(async () => (await triggered()).length, { timeout }).toBe(1);
   await restart();
   const [created] = await triggered();
@@ -557,7 +559,7 @@ try {
   }, { times: 1 });
   await button(page, "Preview publication").click();
   await button(page, "Publish to board").click();
-  await expect(page.locator(".tag", { hasText: "Completed" })).toBeVisible({ timeout });
+  await expect(page.locator("#finished")).toBeVisible({ timeout });
   assert.equal(publicationStatus, 200);
   assert.equal((await send(approved)).status, 409);
   assert.equal((await inventory()).length, 1);
@@ -566,14 +568,14 @@ try {
   const response = await fetch(published[0].payload.report.uri, { headers: { Authorization: "Bearer " + observer } });
   assert.equal(await response.text(), approved);
   assert.equal((await board.browse({ kind: "result", task: goal })).entries.length, 1);
-  step = "reopening the completed thread";
+  step = "keeping completed work out of inbox polling after restart";
   await restart();
-  await expect(page.locator(".tag", { hasText: "Completed" })).toBeVisible();
-  await page.getByText("Read report · version 1").click();
-  await expect(page.locator("article pre").first()).toContainText(live ? "30" : "North 12");
+  await expect(page.locator("#finished")).toBeVisible();
+  const finished = await snapshot();
+  assert.deepEqual(finished.workspace.jobs, []);
+  assert.deepEqual(finished.runs, []);
+  assert.equal(finished.workspace.finished, 1);
   if (!live) {
-    await page.getByText("Read report · version 2").click();
-    await expect(page.locator("article pre").last()).toContainText("Check the northern figure.");
     step = "inspecting the saved run and its oversight decisions";
     assert.equal((await fetch(link.origin + "/history")).status, 401);
     const [saved] = await (await fetch(link.origin + "/history", { headers: { Authorization: "Bearer " + link.hash.slice(1) } })).json();
@@ -587,6 +589,11 @@ try {
     await expect(log.locator("#history-count")).toContainText("0 of 1");
     await log.getByRole("searchbox").fill("completed");
     await log.locator("summary").first().click();
+    for (const [version, text] of [[1, "North 12"], [2, "Check the northern figure."]]) {
+      const report = log.locator("details").filter({ has: page.locator(":scope > summary", { hasText: "Report version " + version }) });
+      await report.locator("summary").click();
+      await expect(report.locator("pre")).toContainText(text);
+    }
     await expect(log).toContainText("Participants · Report agent, Requester, Approver, Operator, Reviewer, Observer");
     await expect(log.locator(".thread")).toContainText("Operator dismissed the objection");
     await expect(log.locator(".thread")).toContainText("Signed reconciliation received.");
@@ -601,6 +608,7 @@ try {
     const state = new DatabaseSync(join(folder, "workspace.db"));
     const legacy = JSON.parse(state.prepare("SELECT data FROM records WHERE id = ?").get(saved.id).data);
     delete legacy.startedAt;
+    delete legacy.closedReview;
     legacy.events = ["You paused the request."];
     state.prepare("UPDATE records SET data = ? WHERE id = ?").run(JSON.stringify(legacy), saved.id);
     state.close();
@@ -630,7 +638,7 @@ try {
     await page.getByLabel("Reassign to").selectOption("writer");
     await button(page, "Reassign").click();
     await expect(button(page, "Review now")).toBeVisible({ timeout });
-    await expect(page.locator(".tag", { hasText: "Completed" })).toBeVisible();
+    await expect(page.locator("#finished")).toBeVisible();
     step = "checking a table with repeated labels";
     await page.locator("#new-request summary").click();
     await page.getByLabel(/What would you like/).fill("Total the payments");
@@ -691,11 +699,8 @@ try {
     await page.getByText("Manage request").click();
     page.once("dialog", dialog => dialog.accept());
     await button(page, "Cancel request").click();
-    await expect(page.getByText("Cancelled requests")).toBeVisible();
+    await expect(page.getByText("Drop this request", { exact: false })).toHaveCount(0);
     await restart();
-    await page.getByText("Cancelled requests").click();
-    await expect(page.getByText("You cancelled this request.").filter({ visible: true })).toBeVisible();
-    await page.getByText("Cancelled requests").click();
   }
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (!live) {

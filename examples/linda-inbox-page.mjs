@@ -789,8 +789,7 @@ function pendingCard(job, agents) {
   const item = node("li", null, "card");
   const { id, revision, calls, controls, hold, agentName } = job;
   const waiting = ["ask", "denied"].includes(job.permission?.scope) ? "Waiting for your decision." : agentName ? "Waiting for " + agentName + "." : "Waiting for a matching agent.";
-  const summary = hold === "cancelled" ? "You cancelled this request." :
-    hold === "paused" ? "Work is paused. Resume when you’re ready." :
+  const summary = hold === "paused" ? "Work is paused. Resume when you’re ready." :
     job.refusal || job.error || job.question || (job.dispute ? "The totals disagree." : job.checking ? "The table checker is checking the figures." : job.writing ? agentName + " is writing." : waiting);
   item.append(node("h3", job.name), node("p", summary));
   if (job.trigger) item.append(node("p", originLabel(job.trigger), "hint"));
@@ -1015,7 +1014,7 @@ function render(snapshot) {
     if (get("new-request").hidden) {
       get("history").hidden = false;
       get("new-request").hidden = false;
-      get("new-request").open = workspace.jobs.length === 0;
+      get("new-request").open = !workspace.finished && !workspace.jobs.length;
       document.querySelector(".wordmark span").textContent = workspace.live ? "Live · OpenAI" : "Offline";
       document.querySelector("h1").textContent = "Your workspace";
       document.title = "Linda · Your workspace";
@@ -1043,10 +1042,9 @@ function render(snapshot) {
     get("mode").textContent = (workspace.live ? "The live report agent asks before sending to OpenAI. " :
       "The offline report agent collects notes and cannot read images. ") +
       "Connected workers require consent. Publication shares the goal and confirmed report with all board readers.";
-    const cancelled = workspace.jobs.filter(job => job.hold === "cancelled");
-    get("cancelled").hidden = !cancelled.length;
-    get("cancelled-items").replaceChildren(...cancelled.map(job => pendingCard(job, workspace.agents)));
-    const pending = workspace.jobs.filter(job => job.hold !== "cancelled" && (job.error || !runs.some(run => run.name === job.name)));
+    get("finished").hidden = !workspace.finished;
+    get("finished").textContent = workspace.finished + (workspace.finished === 1 ? " finished request" : " finished requests") + " in Run history.";
+    const pending = workspace.jobs.filter(job => job.error || !runs.some(run => run.name === job.name));
     get("pending").hidden = !pending.length;
     get("pending-items").replaceChildren(...pending.map(job => pendingCard(job, workspace.agents)));
     for (const run of runs) {

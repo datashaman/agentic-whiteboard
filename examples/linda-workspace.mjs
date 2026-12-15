@@ -82,8 +82,10 @@ process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 process.on("exit", () => service.kill());
 service.once("exit", () => process.exit(stopping.signal.aborted ? 0 : 1));
-const sources = [];
-const observers = [];
+const sources = new Map();
+const observers = new Map();
+let nextSource = 0;
+const active = new Set(jobs.filter(job => !job.closedReview && job.hold !== "cancelled"));
 const clients = new Map();
 
 function note(job, message) {
@@ -104,9 +106,16 @@ async function connect(job) {
     job.port = server.address().port;
     save(job);
     const url = "http://127.0.0.1:" + job.port;
-    if (observer) observers.push(...inboxSources([{ name: job.name.split(" ")[0], url, observer }]));
-    sources.push(...inboxSources([{ name: job.name, url, ...job.credentials }]));
-    const client = { ...requesterClient(url, job.credentials.requester), history };
+    // Never reuse an inbox URL for a different coordinator in this session.
+    const first = nextSource;
+    for (const source of inboxSources([{ name: job.name, url, ...job.credentials }])) sources.set(nextSource++, source);
+    const end = nextSource;
+    if (observer) observers.set(first, inboxSources([{ name: job.name.split(" ")[0], url, observer }])[0]);
+    const client = { ...requesterClient(url, job.credentials.requester), history, close() {
+      for (let i = first; i < end; i++) sources.delete(i);
+      observers.delete(first);
+      server.close(() => state.close());
+    } };
     clients.set(job.id, client);
     return client;
   } catch (error) {
@@ -179,6 +188,15 @@ async function advance(job, signal) {
       save(job);
     }
     if (run.publishing) return;
+    if (["completed", "stopped"].includes(run.status) && !run.activityPending && run.handoff !== "outcome-unknown") {
+      const closedReview = client.history();
+      save({ ...job, closedReview });
+      job.closedReview = closedReview;
+      active.delete(job);
+      clients.delete(job.id);
+      client.close();
+      return;
+    }
     if (run.actions.some(action => action.action === "request-review")) {
       await client.act(run, "request-review", { instruction: job.firstInstruction });
       return;
@@ -470,9 +488,9 @@ async function discuss(job, agent, json) {
 }
 
 function view() {
-  return { live, files, triggers: triggers.view(), agents: [...agents.values()].map(agent => ({
+  return { live, files, boardURL, finished: jobs.length - active.size, triggers: triggers.view(), agents: [...agents.values()].map(agent => ({
     local: !recipient(agent), id: agent.agent, capability: agent.capability, name: agent.name, description: agent.description, status: status(agent),
-  })), jobs: jobs.map(job => ({
+  })), jobs: Array.from(active, job => ({
     id: job.id, name: job.name, trigger: job.trigger, files: job.files, limited: job.limited,
     selectable: !job.limited && !job.source && !job.correction,
     material: job.permission?.scope === "ask" ? job.material : undefined, goal: job.goal, clarifications: job.clarifications,
@@ -491,7 +509,7 @@ function view() {
 function history() {
   return jobs.map(job => {
     const original = job.original ?? job;
-    const review = clients.get(job.id)?.history();
+    const review = job.closedReview ?? clients.get(job.id)?.history();
     // Early limited requests saved the full goal but only the selected file metadata.
     const inputs = original.files ?? (job.limited ? references(original.goal, files) : []);
     const events = job.events.map(event => typeof event === "string" ? { message: event } : event);
@@ -549,7 +567,7 @@ async function submit(input, json, trigger) {
       credentials: { requester: secret(), approver: secret(), operator: secret() } };
     jobs.push(job);
   } else {
-    if (!job || input.revision !== job.version || job.hold === "cancelled") return json(409, { error: "Refresh this request." });
+    if (!job || job.closedReview || input.revision !== job.version || job.hold === "cancelled") return json(409, { error: "Refresh this request." });
     const permission = job.permission;
     if (input.action === "revoke" && ["once", "request"].includes(permission?.scope)) {
       note(job, "You revoked permission for " + permission.label + ".");
@@ -667,7 +685,11 @@ async function submit(input, json, trigger) {
     job.version++;
   }
   save(job);
-  void tick(job);
+  if (job.hold === "cancelled") active.delete(job);
+  else {
+    active.add(job);
+    void tick(job);
+  }
   return json(202, { id: job.id });
 }
 
@@ -722,7 +744,7 @@ for (const job of jobs) {
   job.version ??= job.clarifications.length;
   job.events ??= [];
   job.agent ??= "writer";
-  if (job.source) await connect(job);
+  if (active.has(job) && job.source) await connect(job);
 }
 const triggers = triggerWorker(db, coordinator, {
   priorRuns: jobs,
@@ -732,8 +754,8 @@ const triggers = triggerWorker(db, coordinator, {
   },
   publications(task) {
     // Trust the coordinator's receipt, never a lookalike handoff posted by another worker.
-    return jobs.filter(job => job.goal === task && clients.has(job.id)).flatMap(job => {
-      const { handoffEntryId, publishedAt } = clients.get(job.id).history();
+    return jobs.filter(job => job.goal === task && (job.closedReview || clients.has(job.id))).flatMap(job => {
+      const { handoffEntryId, publishedAt } = job.closedReview ?? clients.get(job.id).history();
       return publishedAt ? [{ type: "handoff", at: Date.parse(publishedAt), entryId: handoffEntryId,
         parentId: job.id, task, path: job.trigger?.path }] : [];
     }).sort((a, b) => a.at - b.at);
@@ -745,6 +767,6 @@ if (oversight) {
   console.log("Independent observer · all workspace reviews");
   await serveInbox(observers, undefined, triggers);
 }
-setInterval(() => jobs.forEach(tick), 1000);
+setInterval(() => active.forEach(tick), 1000);
 void triggers.tick();
 setInterval(() => triggers.tick(), 5000);
