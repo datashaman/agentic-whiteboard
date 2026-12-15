@@ -95,6 +95,17 @@ const showRevokedTokens = element<HTMLInputElement>('show-revoked-tokens');
 const issuedToken = element('issued-token');
 const issuedTokenValue = element<HTMLInputElement>('issued-token-value');
 const accessBoardURL = element<HTMLInputElement>('access-board-url');
+const subscriptionDialog = element<HTMLDialogElement>('subscription-dialog');
+const subscriptionForm = element<HTMLFormElement>('subscription-form');
+const createSubscriptionButton = element<HTMLButtonElement>('create-subscription');
+const cancelSubscription = element<HTMLButtonElement>('cancel-subscription');
+const subscriptionSecret = element<HTMLInputElement>('subscription-secret');
+const subscriptionSecretResult = element('subscription-secret-result');
+const subscriptionError = element('subscription-error');
+const subscriptionCopyStatus = element('subscription-copy-status');
+const subscriptionsList = element('subscriptions-list');
+const subscriptionsStatus = element('subscriptions-status');
+const subscriptionsError = element('subscriptions-error');
 const schemaDialog = element<HTMLDialogElement>('schema-dialog');
 const entryViewDialog = element<HTMLDialogElement>('entry-view-dialog');
 const entryViewForm = element<HTMLFormElement>('entry-view-form');
@@ -237,6 +248,11 @@ function disconnect(reason = '') {
   fileForm.reset();
   tokenDialog.close();
   tokenList.replaceChildren();
+  subscriptionSecret.value = '';
+  subscriptionDialog.close();
+  subscriptionsList.replaceChildren();
+  message(subscriptionsStatus);
+  message(subscriptionsError);
   schemaDialog.close();
   entryViewDialog.close();
   newRunDialog.close();
@@ -729,7 +745,11 @@ async function refresh(session: Session) {
   const accessSelected = session.view.current.view === 'access';
   const schemasSelected = session.view.current.view === 'schemas';
   try {
-    if (accessSelected) message(tokenStatus, 'Loading tokens…');
+    if (accessSelected) {
+      message(tokenStatus, 'Loading tokens…');
+      message(subscriptionsStatus, 'Loading webhooks…');
+      message(subscriptionsError);
+    }
     if (filesSelected) message(fileStatus, has(session, 'read') ? 'Loading files…' : 'Read access is required to list files.');
     if (schemasSelected) {
       schemaPagination.hidden = true;
@@ -744,7 +764,7 @@ async function refresh(session: Session) {
       return;
     }
     if (accessSelected && has(session, 'manage')) {
-      await loadTokens(session, load.signal);
+      await Promise.all([loadTokens(session, load.signal), loadSubscriptions(session, load.signal)]);
       return;
     }
     if (schemasSelected && has(session, 'manage')) {
@@ -1191,6 +1211,120 @@ tokenDialog.onclose = () => {
   message(tokenCopyStatus);
   message(tokenError);
 };
+
+element('open-subscription-dialog').onclick = () => subscriptionDialog.showModal();
+cancelSubscription.onclick = () => subscriptionDialog.close();
+element('done-subscription').onclick = () => subscriptionDialog.close();
+subscriptionDialog.oncancel = event => {
+  if (createSubscriptionButton.disabled) event.preventDefault();
+};
+subscriptionDialog.onclose = () => {
+  subscriptionForm.reset();
+  subscriptionForm.hidden = false;
+  subscriptionSecretResult.hidden = true;
+  subscriptionSecret.value = '';
+  element('subscription-dialog-title').textContent = 'Add webhook';
+  message(subscriptionError);
+  message(subscriptionCopyStatus);
+};
+
+element('copy-subscription-secret').onclick = async () => {
+  const secret = subscriptionSecret.value;
+  message(subscriptionError);
+  message(subscriptionCopyStatus);
+  try {
+    await navigator.clipboard.writeText(secret);
+    if (subscriptionDialog.open && subscriptionSecret.value === secret) message(subscriptionCopyStatus, 'Signing secret copied.');
+  } catch {
+    if (!subscriptionDialog.open || subscriptionSecret.value !== secret) return;
+    subscriptionSecret.select();
+    message(subscriptionError, 'Clipboard access failed. Copy the selected secret.');
+  }
+};
+
+function showSubscriptionSecret(secret: string) {
+  element('subscription-dialog-title').textContent = 'Webhook signing secret';
+  subscriptionSecret.value = secret;
+  subscriptionForm.hidden = true;
+  subscriptionSecretResult.hidden = false;
+  if (!subscriptionDialog.open) subscriptionDialog.showModal();
+  element('copy-subscription-secret').focus();
+}
+
+subscriptionForm.onsubmit = event => {
+  event.preventDefault();
+  const session = active;
+  if (!session || !has(session, 'manage')) return;
+  void mutate(session, createSubscriptionButton, async () => {
+    cancelSubscription.disabled = true;
+    message(subscriptionError);
+    try {
+      const url = element<HTMLInputElement>('subscription-url').value.trim();
+      const pattern = element<HTMLTextAreaElement>('subscription-pattern').value.trim();
+      const created = await session.api.createSubscription(url, pattern ? jsonObject(pattern) : undefined);
+      if (active !== session) return;
+      showSubscriptionSecret(created.secret);
+      await refresh(session);
+    } catch (error) {
+      report(session, error, subscriptionError);
+    } finally {
+      cancelSubscription.disabled = false;
+    }
+  });
+};
+
+async function loadSubscriptions(session: Session, signal: AbortSignal) {
+  try {
+    const subscriptions = await session.api.listSubscriptions({ signal });
+    if (signal.aborted || active !== session) return;
+    subscriptionsList.replaceChildren(...subscriptions.map(subscription => {
+      const row = node('li', 'file-row');
+      const details = node('div', 'stack subscription-detail');
+      const pattern = Object.keys(subscription.pattern).length
+        ? node('pre', 'hint', JSON.stringify(subscription.pattern))
+        : node('span', 'hint', 'All new entries');
+      details.append(node('strong', '', subscription.url), pattern, node('span', 'hint', 'ID ' + subscription.id));
+      const controls = node('div', 'controls');
+      const rotate = button('Rotate secret', control => {
+        if (!window.confirm('Rotate this signing secret? Update the receiver with the new value to keep accepting deliveries.')) return;
+        void mutate(session, control, async () => {
+          message(subscriptionsError);
+          try {
+            const { secret } = await session.api.rotateSubscription(subscription.id);
+            if (active === session) showSubscriptionSecret(secret);
+          } catch (error) {
+            report(session, error, subscriptionsError);
+          }
+        });
+      });
+      const remove = button('Delete webhook', control => {
+        if (!window.confirm('Delete this webhook and cancel its pending deliveries?')) return;
+        void mutate(session, control, async () => {
+          message(subscriptionsError);
+          try {
+            await session.api.deleteSubscription(subscription.id);
+            if (active !== session) return;
+            await refresh(session);
+            if (active === session) announce('Webhook deleted.');
+          } catch (error) {
+            report(session, error, subscriptionsError);
+          }
+        });
+      });
+      rotate.setAttribute('aria-label', 'Rotate secret for ' + subscription.url);
+      remove.setAttribute('aria-label', 'Delete webhook for ' + subscription.url);
+      controls.append(rotate, remove);
+      row.append(details, controls);
+      return row;
+    }));
+    subscriptionsList.hidden = subscriptions.length === 0;
+    message(subscriptionsStatus, subscriptions.length ? '' : 'No outbound webhooks.');
+  } catch (error) {
+    if (signal.aborted || active !== session) return;
+    message(subscriptionsStatus);
+    report(session, error, subscriptionsError);
+  }
+}
 
 function filterTokens() {
   const revoked = tokenList.querySelectorAll<HTMLElement>('[data-revoked]');

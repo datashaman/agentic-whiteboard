@@ -150,3 +150,55 @@ test("Access manages both UI-issued and CLI-issued credentials", async ({ page, 
   expect(competing.map(response => response.status()).sort()).toEqual([204, 401]);
 
 });
+
+test("a board manager manages outbound webhooks from Access", async ({ page, request }) => {
+  const path = "/boards/" + process.env.WHITEBOARD_E2E_BOARD;
+  const manager = process.env.WHITEBOARD_E2E_MANAGER_TOKEN;
+  const headers = { Authorization: "Bearer " + manager };
+  const url = "https://relay.example.com/inbox";
+  const pattern = '{"priority":9007199254740993}';
+
+  await page.goto(path + "/access");
+  await page.getByLabel("Access token").fill(manager);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Outbound webhooks" });
+  await expect(panel.getByRole("status")).toHaveText("No outbound webhooks.");
+  await panel.getByRole("button", { name: "Add webhook" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Destination URL")).toBeFocused();
+  await dialog.getByLabel("Destination URL").fill("https://127.0.0.1/inbox");
+  await dialog.getByRole("button", { name: "Add webhook" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("webhook URL must use a public address");
+  await dialog.getByLabel("Destination URL").fill(url);
+  await dialog.getByLabel("Entry pattern (optional)").fill(pattern);
+  await dialog.getByRole("button", { name: "Add webhook" }).click();
+
+  const secretField = dialog.getByLabel("Signing secret", { exact: true });
+  await expect(secretField).not.toHaveValue("");
+  const firstSecret = await secretField.inputValue();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await dialog.getByRole("button", { name: "Copy signing secret" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Signing secret copied.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(firstSecret);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.locator("#subscription-secret")).toHaveValue("");
+
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const row = panel.getByRole("listitem").filter({ hasText: url });
+  await expect(row.getByText(pattern, { exact: true })).toBeVisible();
+  const listed = await request.get("/api" + path + "/subscriptions", { headers });
+  expect(listed.status()).toBe(200);
+  expect(await listed.text()).not.toContain(firstSecret);
+  page.once("dialog", prompt => prompt.accept());
+  await row.getByRole("button", { name: "Rotate secret for " + url }).click();
+  await expect(secretField).not.toHaveValue("");
+  await expect(secretField).not.toHaveValue(firstSecret);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.locator("#subscription-secret")).toHaveValue("");
+
+  page.once("dialog", prompt => prompt.accept());
+  await row.getByRole("button", { name: "Delete webhook for " + url }).click();
+  await expect(panel.getByRole("status")).toHaveText("No outbound webhooks.");
+  expect(await (await request.get("/api" + path + "/subscriptions", { headers })).json()).toEqual([]);
+});
